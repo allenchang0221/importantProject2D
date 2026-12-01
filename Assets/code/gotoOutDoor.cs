@@ -42,4 +42,8 @@ public class gotoOutDoor : MonoBehaviour
             }
         }
     }
+    public void gotoBapabapack()
+    {
+        SceneManager.LoadScene("bapabapack");
+    }
 }

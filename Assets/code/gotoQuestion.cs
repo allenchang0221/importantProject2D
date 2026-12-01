@@ -37,6 +37,13 @@ public class gotoQuestion : MonoBehaviour
     public void hunt()
     {
         playerControl.playerPos = GameObject.Find("player").transform.position;
+
+        // 記住這次挑戰的是哪一隻怪獸，答對後放進背包
+        Sprite[] sprites = Resources.LoadAll<Sprite>("monsterImage");
+        backpack.pendingMonster = sprites.Length > 0
+            ? createMonster.SpriteFor(createMonster.monstersPos[beHunted], sprites).name
+            : null;
+
         createMonster.monstersPos.RemoveAt(beHunted);
         SceneManager.LoadScene("question");
     }

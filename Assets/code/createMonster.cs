@@ -24,6 +24,12 @@ public class createMonster : MonoBehaviour
     }
     private List<MonsterSway> monsters = new List<MonsterSway>();
 
+    // 依位置決定怪獸圖片（gotoQuestion 也用這個來知道抓到的是哪一隻）
+    public static Sprite SpriteFor(Vector2 pos, Sprite[] sprites)
+    {
+        return sprites[(int)Mathf.Abs(pos.x * pos.y * 100) % sprites.Length];
+    }
+
     void Start()
     {
         Application.targetFrameRate = 60;
@@ -43,8 +49,7 @@ public class createMonster : MonoBehaviour
         {
             GameObject copy = Instantiate(monster);
             copy.transform.position = pos;
-            copy.GetComponent<SpriteRenderer>().sprite =
-                sprites[(int)Mathf.Abs(pos.x * pos.y * 100) % sprites.Length];
+            copy.GetComponent<SpriteRenderer>().sprite = SpriteFor(pos, sprites);
 
             monsters.Add(new MonsterSway
             {

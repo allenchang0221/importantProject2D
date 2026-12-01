@@ -10,7 +10,15 @@ public class showIsTrue : MonoBehaviour
     // Start is called before the first frame update
     void Start()
     {
-        text.text = (showImage.correct==showImage.ans).ToString();
+        bool isCorrect = showImage.correct == showImage.ans;
+        text.text = isCorrect.ToString();
+
+        // 答對：把剛才挑戰的怪獸放進背包
+        if (isCorrect && backpack.pendingMonster != null)
+        {
+            backpack.Add(backpack.pendingMonster);
+        }
+        backpack.pendingMonster = null;
     }
 
     // Update is called once per frame
