@@ -29692,8 +29692,8 @@ MonoBehaviour:
   m_fontMaterials: []
   m_fontColor32:
     serializedVersion: 2
-    rgba: 4281479730
-  m_fontColor: {r: 0.19607843, g: 0.19607843, b: 0.19607843, a: 1}
+    rgba: 4288663501
+  m_fontColor: {r: 0.80545676, g: 0.8113208, b: 0.62379855, a: 1}
   m_enableVertexGradient: 0
   m_colorMode: 3
   m_fontColorGradient:
@@ -73482,7 +73482,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: 
   m_Material: {fileID: 0}
-  m_Color: {r: 1, g: 1, b: 1, a: 1}
+  m_Color: {r: 0.37700105, g: 0.38679248, b: 0.093049124, a: 1}
   m_RaycastTarget: 1
   m_RaycastPadding: {x: 0, y: 0, z: 0, w: 0}
   m_Maskable: 1
@@ -115026,6 +115026,8 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: 
   monster: {fileID: 5768608373716754905, guid: fe76bd68d7426de43b660bdbf87d3854, type: 3}
+  swayAmplitude: 0.125
+  swaySpeed: 8
 --- !u!114 &1123423375
 MonoBehaviour:
   m_ObjectHideFlags: 0
