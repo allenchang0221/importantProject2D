@@ -1,210 +1,334 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Text;
+using System.Text.RegularExpressions;
+using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
 using UnityEngine;
 using UnityEngine.Networking;
 
+/// <summary>
+/// 呼叫 Google Gemini 產生題目解析。
+/// - 每個模型會自動重試（網路錯誤、逾時、429、5xx），採指數退避並遵守 Retry-After。
+/// - 一個模型失敗（重試用完、找不到模型、沒有回傳文字）就換下一個備用模型。
+/// - API 金鑰無效 / 沒權限 這種換模型也沒用的錯誤會直接停止。
+/// </summary>
 public class aiFeedBack : MonoBehaviour
 {
-    private string apiKey;
-    private string modelName = "gemini-3.8-flash";
-
-    [Serializable]
-    public class Part
+    [Header("模型（由上到下依序嘗試）")]
+    public List<string> models = new List<string>
     {
-        public string text;
-    }
+        "gemini-3.5-flash-lite",   // 實測約 2～4 秒
+        "gemini-3.1-flash-lite",   // 備用，實測約 3～4 秒
+        "gemini-flash-lite-latest",
+    };
 
-    [Serializable]
-    public class Content
+    [Header("重試設定")]
+    [Min(1)] public int attemptsPerModel = 2;
+    [Min(0.1f)] public float baseDelaySeconds = 1f;
+    [Min(0.1f)] public float maxDelaySeconds = 4f;
+    [Min(5)] public int requestTimeoutSeconds = 10;
+
+    [Header("API 金鑰")]
+    [Tooltip("會先讀取這個環境變數（使用者層級或目前程序）。")]
+    public string environmentVariable = "GEMINI_API_KEY";
+    [Tooltip("只在本機測試時填，不要提交到 Git。環境變數有值時會忽略這裡。")]
+    public string apiKeyOverride = "";
+
+    [Header("圖片")]
+    [Min(256)] public int maxImageSide = 1280;
+
+    const string Endpoint = "https://generativelanguage.googleapis.com/v1beta/models/";
+
+    enum Outcome { Success, Retry, NextModel, Fatal }
+
+    public string ResolveApiKey()
     {
-        public Part[] parts;
-    }
-
-    [Serializable]
-    public class RequestData
-    {
-        public Content[] contents;
-    }
-
-    [Serializable]
-    public class Candidate
-    {
-        public Content content;
-    }
-
-    [Serializable]
-    public class ResponseData
-    {
-        public Candidate[] candidates;
-    }
-
-    void Start()
-    {
-        //Debug.Log("① Start() 已執行");
-
-        //string key = System.Environment.GetEnvironmentVariable(
-        //    "GEMINI_API_KEY",
-        //    System.EnvironmentVariableTarget.User
-        //);
-
-        //Debug.Log(
-        //    string.IsNullOrWhiteSpace(key)
-        //        ? "② 使用者環境變數讀取失敗"
-        //        : "② 成功讀取使用者環境變數"
-        //);
-
-        //if (string.IsNullOrWhiteSpace(key))
-        //    return;
-
-        //apiKey = key;
-
-        //Debug.Log("③ 準備呼叫 Gemini");
-        //StartCoroutine(SendToGemini("你好"));
-    }
-
-    IEnumerator SendToGemini(string prompt)
-    {
-        Debug.Log("④ SendToGemini 協程已開始");
-        string url =
-            "https://generativelanguage.googleapis.com/" +
-            "v1beta/models/" + modelName + ":generateContent";
-
-        // 建立請求 JSON
-        RequestData data = new RequestData
+        string key = null;
+        try
         {
-            contents = new Content[]
-            {
-                new Content
-                {
-                    parts = new Part[]
-                    {
-                        new Part { text = prompt }
-                    }
-                }
-            }
-        };
+            key = Environment.GetEnvironmentVariable(environmentVariable, EnvironmentVariableTarget.User);
+        }
+        catch (Exception) { /* 非 Windows 平台不支援 User 層級 */ }
+        if (string.IsNullOrWhiteSpace(key))
+            key = Environment.GetEnvironmentVariable(environmentVariable);
+        if (string.IsNullOrWhiteSpace(key))
+            key = apiKeyOverride;
+        return string.IsNullOrWhiteSpace(key) ? null : key.Trim();
+    }
 
-        string jsonBody = JsonUtility.ToJson(data);
-        byte[] bodyRaw = Encoding.UTF8.GetBytes(jsonBody);
-
-        using (UnityWebRequest request =
-            new UnityWebRequest(url, "POST"))
+    /// <param name="onStatus">進度訊息（例如「第 2 次重試」）</param>
+    /// <param name="onSuccess">Gemini 回傳的原始文字（Markdown）</param>
+    /// <param name="onFail">所有模型都失敗時的錯誤說明</param>
+    public IEnumerator Explain(string prompt, byte[] jpg,
+        Action<string> onStatus, Action<string> onSuccess, Action<string> onFail)
+    {
+        string key = ResolveApiKey();
+        if (key == null)
         {
-            request.uploadHandler =
-                new UploadHandlerRaw(bodyRaw);
+            onFail?.Invoke("找不到 Gemini API 金鑰。\n請設定環境變數 " + environmentVariable +
+                           "，然後重新開啟 Unity（或 Unity Hub）。");
+            yield break;
+        }
 
-            request.downloadHandler =
-                new DownloadHandlerBuffer();
+        byte[] body = Encoding.UTF8.GetBytes(BuildBody(prompt, jpg));
+        string lastError = "沒有可用的模型";
+        bool first = true;
+        onStatus?.Invoke("Gemini 解析中…"); // 重試、換模型的細節只寫在 Console
 
-            request.SetRequestHeader(
-                "Content-Type", "application/json");
+        foreach (string rawModel in models)
+        {
+            string model = rawModel == null ? "" : rawModel.Trim();
+            if (model.Length == 0) continue;
+            if (!first) Debug.Log("[Gemini] 改用備用模型 " + model);
+            first = false;
 
-            request.SetRequestHeader(
-                "x-goog-api-key", apiKey);
-            request.timeout = 60;
-
-            Debug.Log("⑤ URL 已建立，準備送出請求");
-            Debug.Log("⑥ JSON 長度：" + bodyRaw.Length);
-
-            UnityWebRequestAsyncOperation operation;
-
-            try
+            for (int attempt = 1; attempt <= attemptsPerModel; attempt++)
             {
-                operation = request.SendWebRequest();
-                Debug.Log("⑦ 已呼叫 SendWebRequest()");
-            }
-            catch (Exception e)
-            {
-                Debug.LogError("送出請求時發生例外：" + e);
-                yield break;
-            }
-            float elapsed = 0f;
+                Debug.Log("[Gemini] 呼叫 " + model + "，第 " + attempt + " 次");
 
-            while (!operation.isDone && elapsed < 70f)
-            {
-                Debug.Log(
-                    "請求進行中，已等待：" +
-                    elapsed.ToString("F0") +
-                    " 秒"
-                );
+                Outcome outcome;
+                string text, err;
+                float retryAfter;
 
-                yield return new WaitForSecondsRealtime(1f);
-                elapsed += 1f;
-            }
-
-            if (!operation.isDone)
-            {
-                Debug.LogError("請求超過 70 秒仍未完成，準備中止。");
-                request.Abort();
-
-                yield return null;
-            }
-
-            Debug.Log("⑧ 協程恢復執行");
-            Debug.Log("HTTP 狀態碼：" + request.responseCode);
-            Debug.Log("請求結果：" + request.result);
-            Debug.Log("錯誤訊息：" + request.error);
-
-            Debug.Log("⑧ 請求已完成");
-            Debug.Log("HTTP 狀態碼：" + request.responseCode);
-            Debug.Log("請求結果：" + request.result);
-            Debug.Log("錯誤訊息：" + request.error);
-            Debug.Log("⑨ API 原始回應：" +
-    request.downloadHandler.text);
-            if (request.result ==
-                UnityWebRequest.Result.Success)
-            {
-                string jsonResponse =
-                    request.downloadHandler.text;
-
-                ResponseData result = null;
-
-                try
+                using (var req = new UnityWebRequest(Endpoint + model + ":generateContent", "POST"))
                 {
-                    result = JsonUtility.FromJson<ResponseData>(
-                        jsonResponse
-                    );
-                }
-                catch (Exception e)
-                {
-                    Debug.LogError("JSON 解析失敗：" + e.Message);
+                    req.uploadHandler = new UploadHandlerRaw(body);
+                    req.downloadHandler = new DownloadHandlerBuffer();
+                    req.SetRequestHeader("Content-Type", "application/json");
+                    req.SetRequestHeader("x-goog-api-key", key);
+                    req.timeout = requestTimeoutSeconds;
+
+                    yield return req.SendWebRequest();
+                    outcome = Classify(req, out text, out err, out retryAfter);
                 }
 
-                if (result != null &&
-                    result.candidates != null &&
-                    result.candidates.Length > 0 &&
-                    result.candidates[0].content != null &&
-                    result.candidates[0].content.parts != null)
+                if (outcome == Outcome.Success)
                 {
-                    StringBuilder answer = new StringBuilder();
-
-                    foreach (Part part in
-                        result.candidates[0].content.parts)
-                    {
-                        if (part != null && part.text != null)
-                            answer.Append(part.text);
-                    }
-
-                    Debug.Log("Gemini 回答：" + answer);
+                    onSuccess?.Invoke(text);
+                    yield break;
                 }
-                else
+
+                lastError = model + "：" + err;
+                Debug.LogWarning("[Gemini] " + lastError);
+
+                if (outcome == Outcome.Fatal)
                 {
-                    Debug.LogWarning(
-                        "API 有回應，但沒有可顯示的文字：" +
-                        jsonResponse
-                    );
+                    onFail?.Invoke(err);
+                    yield break;
                 }
-            }
-            else
-            {
-                Debug.LogError(
-                    "HTTP 狀態碼：" + request.responseCode +
-                    "\n錯誤：" + request.error +
-                    "\n回應：" + request.downloadHandler.text
-                );
+                if (outcome == Outcome.NextModel || attempt == attemptsPerModel)
+                    break;
+
+                float delay = retryAfter > 0f
+                    ? retryAfter
+                    : baseDelaySeconds * Mathf.Pow(2f, attempt - 1);
+                delay = Mathf.Min(maxDelaySeconds, delay) * UnityEngine.Random.Range(0.85f, 1.15f);
+                Debug.Log("[Gemini] " + Mathf.CeilToInt(delay) + " 秒後重試");
+                yield return new WaitForSecondsRealtime(delay);
             }
         }
+
+        onFail?.Invoke("所有模型目前都無法回應，請稍後再試。\n最後的錯誤：" + lastError);
+    }
+
+    Outcome Classify(UnityWebRequest req, out string text, out string err, out float retryAfter)
+    {
+        text = null;
+        err = null;
+        retryAfter = 0f;
+        string resp = req.downloadHandler != null ? req.downloadHandler.text : "";
+
+        if (req.result == UnityWebRequest.Result.Success)
+        {
+            string reason;
+            text = ExtractText(resp, out reason);
+            if (!string.IsNullOrWhiteSpace(text)) return Outcome.Success;
+            err = "模型沒有回傳文字（" + (reason ?? "原因不明") + "）";
+            return Outcome.NextModel;
+        }
+
+        long code = req.responseCode;
+        if (req.result == UnityWebRequest.Result.ConnectionError || code == 0)
+        {
+            err = "網路連線失敗或逾時（" + req.error + "）";
+            return Outcome.Retry;
+        }
+
+        string apiMsg = ExtractError(resp);
+        string header = req.GetResponseHeader("Retry-After");
+        if (!string.IsNullOrEmpty(header))
+            float.TryParse(header, NumberStyles.Float, CultureInfo.InvariantCulture, out retryAfter);
+
+        switch (code)
+        {
+            case 429:
+                err = "請求太頻繁或額度已用完（429）";
+                return Outcome.Retry;
+            case 408:
+            case 500:
+            case 502:
+            case 503:
+            case 504:
+                err = "伺服器忙碌（" + code + "）";
+                return Outcome.Retry;
+            case 404:
+                err = "找不到這個模型（404）";
+                return Outcome.NextModel;
+            case 401:
+            case 403:
+                err = "API 金鑰沒有權限（" + code + "）：" + apiMsg;
+                return Outcome.Fatal;
+            case 400:
+                if (apiMsg.IndexOf("API key", StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    err = "API 金鑰無效（400）";
+                    return Outcome.Fatal;
+                }
+                err = "請求格式不被這個模型接受（400）：" + apiMsg;
+                return Outcome.NextModel;
+            default:
+                err = "HTTP " + code + "：" + apiMsg;
+                return Outcome.NextModel;
+        }
+    }
+
+    static string BuildBody(string prompt, byte[] jpg)
+    {
+        var parts = new JArray { new JObject { ["text"] = prompt } };
+        if (jpg != null && jpg.Length > 0)
+        {
+            parts.Add(new JObject
+            {
+                ["inline_data"] = new JObject
+                {
+                    ["mime_type"] = "image/jpeg",
+                    ["data"] = Convert.ToBase64String(jpg),
+                }
+            });
+        }
+
+        var body = new JObject
+        {
+            ["contents"] = new JArray { new JObject { ["role"] = "user", ["parts"] = parts } },
+            ["generationConfig"] = new JObject { ["temperature"] = 0.4 },
+        };
+        return body.ToString(Formatting.None);
+    }
+
+    static string ExtractText(string json, out string reason)
+    {
+        reason = null;
+        try
+        {
+            JObject root = JObject.Parse(json);
+            string block = (string)root.SelectToken("promptFeedback.blockReason");
+            if (!string.IsNullOrEmpty(block)) { reason = "被擋下：" + block; return null; }
+
+            JToken cand = root["candidates"]?.First;
+            if (cand == null) { reason = "沒有候選回答"; return null; }
+            reason = (string)cand["finishReason"];
+
+            var sb = new StringBuilder();
+            JToken parts = cand.SelectToken("content.parts");
+            if (parts != null)
+            {
+                foreach (JToken p in parts)
+                {
+                    if ((bool?)p["thought"] == true) continue; // 跳過思考過程
+                    string t = (string)p["text"];
+                    if (t != null) sb.Append(t);
+                }
+            }
+            return sb.ToString();
+        }
+        catch (Exception e)
+        {
+            reason = "回應解析失敗：" + e.Message;
+            return null;
+        }
+    }
+
+    static string ExtractError(string json)
+    {
+        if (string.IsNullOrEmpty(json)) return "";
+        try
+        {
+            string msg = (string)JObject.Parse(json).SelectToken("error.message");
+            if (!string.IsNullOrEmpty(msg)) return msg;
+        }
+        catch (Exception) { }
+        return json.Length > 200 ? json.Substring(0, 200) : json;
+    }
+
+    // ---------- 工具 ----------
+
+    /// <summary>把任何 Texture2D（就算不是 Read/Write）縮圖後轉成 JPG。</summary>
+    public static byte[] EncodeToJpg(Texture2D src, int maxSide, int quality = 85)
+    {
+        if (src == null) return null;
+        float scale = Mathf.Min(1f, (float)maxSide / Mathf.Max(src.width, src.height));
+        int w = Mathf.Max(1, Mathf.RoundToInt(src.width * scale));
+        int h = Mathf.Max(1, Mathf.RoundToInt(src.height * scale));
+
+        RenderTexture rt = RenderTexture.GetTemporary(w, h, 0, RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB);
+        RenderTexture prev = RenderTexture.active;
+        // 先鋪白底，透明 PNG 才不會變黑
+        RenderTexture.active = rt;
+        GL.Clear(true, true, Color.white);
+        Graphics.Blit(src, rt);
+        var copy = new Texture2D(w, h, TextureFormat.RGB24, false);
+        copy.ReadPixels(new Rect(0, 0, w, h), 0, 0);
+        copy.Apply();
+        RenderTexture.active = prev;
+        RenderTexture.ReleaseTemporary(rt);
+
+        byte[] bytes = copy.EncodeToJPG(quality);
+        Destroy(copy);
+        return bytes;
+    }
+
+    /// <summary>避免文字中的 &lt; 被 TextMeshPro 當成標籤。</summary>
+    public static string EscapeRich(string s)
+    {
+        return string.IsNullOrEmpty(s) ? s : s.Replace("<", "<noparse><</noparse>");
+    }
+
+    /// <summary>把 Gemini 常用的 Markdown 轉成 TextMeshPro 的 Rich Text。</summary>
+    public static string ToRichText(string md)
+    {
+        if (string.IsNullOrEmpty(md)) return md;
+        string s = EscapeRich(md.Replace("\r\n", "\n").Trim());
+
+        // 簡單的 LaTeX 清理（提示詞已要求不要用，但以防萬一）
+        s = s.Replace("\\Omega", "Ω").Replace("\\times", "×").Replace("\\cdot", "·")
+             .Replace("\\mu", "μ").Replace("\\pi", "π").Replace("\\approx", "≈")
+             .Replace("\\leq", "≤").Replace("\\geq", "≥")
+             .Replace("\\le", "≤").Replace("\\ge", "≥").Replace("\\rightarrow", "→");
+        s = Regex.Replace(s, @"\\frac\{([^{}]*)\}\{([^{}]*)\}", "($1)/($2)");
+        s = s.Replace("$", "");
+
+        var lines = s.Split('\n');
+        for (int i = 0; i < lines.Length; i++)
+        {
+            string line = lines[i];
+            Match h = Regex.Match(line, @"^\s*#{1,6}\s*(.+)$");
+            if (h.Success)
+            {
+                lines[i] = "<size=115%><b>" + h.Groups[1].Value.Trim() + "</b></size>";
+                continue;
+            }
+            if (Regex.IsMatch(line, @"^\s*(-{3,}|\*{3,})\s*$")) { lines[i] = ""; continue; }
+            lines[i] = Regex.Replace(line, @"^(\s*)[\*\-]\s+", "$1• ");
+        }
+        s = string.Join("\n", lines);
+        s = Regex.Replace(s, @"\n[ \t]*(\n[ \t]*)+", "\n\n"); // 多個空行合併成一個
+
+        s = Regex.Replace(s, @"\*\*(.+?)\*\*", "<b>$1</b>");
+        s = Regex.Replace(s, @"__(.+?)__", "<b>$1</b>");
+        s = Regex.Replace(s, @"`([^`]+)`", "$1");
+        return s;
     }
 }

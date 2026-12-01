@@ -1,7 +1,7 @@
-using System.Collections;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Text.RegularExpressions;
 using TMPro;
 using UnityEngine;
 using UnityEngine.SceneManagement;
@@ -13,42 +13,95 @@ public class showImage : MonoBehaviour
     public TextMeshProUGUI showYourAns;
     Texture2D texture;
     public static char correct = 'A';
-    public Vector2 Vector2 = new Vector2();
-
     public static char ans = 'Z';
+    public static string currentQuestionName; // 結果畫面用來載入同一張題目圖給 Gemini
+
+    [Header("介面")]
+    public TextMeshProUGUI questionInfo;
+    public Button[] optionButtons;
+    public Button submitButton;
+    [Tooltip("題目圖最多放大幾倍（太大會糊）")]
+    public float maxImageUpscale = 1.6f;
+    public Color optionNormal = new Color32(30, 41, 59, 255);
+    public Color optionSelected = new Color32(99, 102, 241, 255);
+    public Color optionTextNormal = new Color32(203, 213, 225, 255);
+    public Color optionTextSelected = Color.white;
+
     void Start()
     {
-        int n = 2;
+        ans = 'Z'; // 每題重新開始，避免沿用上一題的答案
         //List<Texture2D> files = Resources.LoadAll<Texture2D>("electronic").ToList();
         //string allFileName = string.Join("{", files.Select(f => f.name));
         //File.WriteAllText(Path.Combine(Application.dataPath, "Resources/electronic.txt"), allFileName);
-        List<string> allFilesName =File.ReadAllText(Path.Combine(Application.dataPath, "Resources/electronic.txt")).Split("{",System.StringSplitOptions.RemoveEmptyEntries).ToList();
-        //���J Resources ��Ƨ����W�� electronic ���Ϥ�
+        List<string> allFilesName = File.ReadAllText(Path.Combine(Application.dataPath, "Resources/electronic.txt")).Split("{", System.StringSplitOptions.RemoveEmptyEntries).ToList();
+        // 載入 Resources/electronic 資料夾裡隨機一張題目圖
         texture = Resources.Load<Texture2D>($"electronic/{allFilesName[Random.Range(0, allFilesName.Count)]}");
 
         if (texture != null)
         {
             myRawImage.texture = texture;
-            //myRawImage.GetComponent<AspectRatioFitter>().aspectRatio = texture.width / texture.height;
-            //myRawImage.SetNativeSize();
-            float longSide = Mathf.Max((float)texture.width, (float)texture.height);
-            myRawImage.transform.localScale =10* new Vector2((float)texture.width / longSide, (float)texture.height*2 / longSide);
-            //Vector2 = myRawImage.rectTransform.sizeDelta;
-
+            UIFit.FitRawImage(myRawImage, texture, maxImageUpscale);
+            correct = texture.name.Last();
         }
-        correct = texture.name.Last();
-        //Debug.Log(texture.name);
+        currentQuestionName = texture != null ? texture.name : null;
+
+        if (questionInfo != null)
+            questionInfo.text = DescribeQuestion(currentQuestionName);
+        RefreshSelection();
     }
-    private void Update()
-    {
-    }
+
     public void chooseAnswer(GameObject gameObject)
     {
         ans = gameObject.name[0];
-        showYourAns.text = "YOUR ANSWER:  "+ans.ToString();
+        RefreshSelection();
     }
+
     public void submit()
     {
         SceneManager.LoadScene("showIsTrue");
+    }
+
+    void RefreshSelection()
+    {
+        if (showYourAns != null)
+            showYourAns.text = ans == 'Z' ? "請選擇一個答案" : "你的答案：<b>" + ans + "</b>";
+
+        if (optionButtons != null)
+        {
+            foreach (Button b in optionButtons)
+            {
+                if (b == null) continue;
+                bool selected = b.name.Length > 0 && b.name[0] == ans;
+                if (b.image != null) b.image.color = selected ? optionSelected : optionNormal;
+                foreach (TMP_Text t in b.GetComponentsInChildren<TMP_Text>())
+                    t.color = selected ? optionTextSelected : optionTextNormal;
+            }
+        }
+
+        if (submitButton != null)
+            submitButton.interactable = ans != 'Z';
+    }
+
+    /// <summary>從檔名（例如「易_ch6+實習+1+A」「中_ch1_07_B」）整理出難度與章節。</summary>
+    public static string DescribeQuestion(string name)
+    {
+        if (string.IsNullOrEmpty(name)) return "";
+        string diff = "", color = "#94A3B8";
+        switch (name[0])
+        {
+            case '易': diff = "簡單"; color = "#34D399"; break;
+            case '中': diff = "中等"; color = "#FBBF24"; break;
+            case '難': diff = "困難"; color = "#F87171"; break;
+        }
+
+        var parts = new List<string>();
+        Match m = Regex.Match(name, @"ch(\d+)");
+        if (m.Success) parts.Add("第 " + int.Parse(m.Groups[1].Value) + " 章");
+        string[] tokens = name.Split('+', '_');   // 例如 [易, ch6, 實習, 1, A] 或 [中, ch2, 歷屆, 02, B]
+        if (tokens.Length >= 4 && !Regex.IsMatch(tokens[2], @"^\d+$")) parts.Add(tokens[2]);
+
+        string s = diff.Length > 0 ? "<color=" + color + ">● " + diff + "</color>" : "";
+        if (parts.Count > 0) s += (s.Length > 0 ? "　　" : "") + string.Join(" · ", parts);
+        return s;
     }
 }
