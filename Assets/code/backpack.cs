@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using UnityEngine;
@@ -36,11 +36,15 @@ public class backpack : MonoBehaviour
         }
     }
 
+    /// <summary>重新從 PlayerPrefs 讀取（還原存檔代碼後呼叫）</summary>
+    public static void ReloadFromPrefs() { items = null; }
+
     public static void Add(string spriteName)
     {
         if (string.IsNullOrEmpty(spriteName)) return;
         Items.Add(spriteName);
         Save();
+        monsterBook.Register(spriteName);   // 同時登記到圖鑑
     }
 
     public static void Clear()
@@ -100,6 +104,9 @@ public class backpack : MonoBehaviour
     RectTransform bagRect;
     Text pageText, previewName, previewCount, emptyHint;
     Image previewImage;
+    Text previewRarity;
+    Outline previewBorder;
+    RawImage previewHalo;
     Button prevBtn, nextBtn;
     readonly List<GameObject> slotObjects = new List<GameObject>();
     int page = 0;
@@ -110,12 +117,23 @@ public class backpack : MonoBehaviour
             new[] { "Microsoft JhengHei", "Microsoft YaHei", "PingFang TC", "Noto Sans CJK TC", "Arial" }, 32);
         BuildUI();
         SceneManager.sceneLoaded += OnSceneLoaded;
+        SceneManager.sceneLoaded += OnReturnHome;   // 只在切換場景時觸發，遊戲剛啟動不會清空
         OnSceneLoaded(SceneManager.GetActiveScene(), LoadSceneMode.Single);
     }
 
     void OnDestroy()
     {
         SceneManager.sceneLoaded -= OnSceneLoaded;
+        SceneManager.sceneLoaded -= OnReturnHome;
+    }
+
+    // 回到主畫面（home）：把背包裡的怪獸登錄到圖鑑，然後清空背包
+    const string HomeScene = "home";
+    void OnReturnHome(Scene scene, LoadSceneMode mode)
+    {
+        if (scene.name != HomeScene || Items.Count == 0) return;
+        foreach (var n in Items) monsterBook.Register(n);
+        Clear();
     }
 
     void OnSceneLoaded(Scene scene, LoadSceneMode mode)
@@ -162,6 +180,7 @@ public class backpack : MonoBehaviour
 
     void OpenPanel()
     {
+        uiLayoutFix.BringToFront(canvasGO, true);   // 開著的視窗蓋在其他按鈕上面
         panelGO.SetActive(true);
         previewGO.SetActive(false);
         page = 0;
@@ -170,6 +189,7 @@ public class backpack : MonoBehaviour
 
     void ClosePanel()
     {
+        uiLayoutFix.BringToFront(canvasGO, false);   // 開著的視窗蓋在其他按鈕上面
         if (panelGO != null) panelGO.SetActive(false);
         if (previewGO != null) previewGO.SetActive(false);
     }
@@ -212,12 +232,27 @@ public class backpack : MonoBehaviour
             btn.transition = Selectable.Transition.None;
             btn.onClick.AddListener(() => ShowPreview(monsterName));
 
+            // 稀有度：背後光暈 + 左上角星星
+            var tier = monsterRarity.Get(monsterName);
+            var halo = NewUI("halo", slot);
+            Stretch(halo, -6f);
+            var haloImg = halo.gameObject.AddComponent<RawImage>();
+            haloImg.texture = monsterRarity.Halo(tier);
+            haloImg.raycastTarget = false;
+
             var icon = NewUI("icon", slot);
             Stretch(icon, 14f);
             var img = icon.gameObject.AddComponent<Image>();
             img.sprite = GetSprite(monsterName);
             img.preserveAspect = true;
             img.raycastTarget = false;
+
+            var stars = NewText(slot, monsterRarity.Stars(tier), 32, TextAnchor.UpperLeft);
+            stars.color = monsterRarity.Color(tier);
+            var so = stars.gameObject.AddComponent<Outline>();
+            so.effectColor = new Color(0f, 0f, 0f, 0.9f);
+            so.effectDistance = new Vector2(2f, -2f);
+            Stretch(stars.rectTransform, 10f);
 
             if (count > 1)
             {
@@ -234,6 +269,11 @@ public class backpack : MonoBehaviour
     {
         previewImage.sprite = GetSprite(monsterName);
         previewName.text = DisplayName(monsterName);
+        var tier = monsterRarity.Get(monsterName);
+        previewRarity.text = monsterRarity.Tag(tier);
+        previewRarity.color = monsterRarity.Color(tier);
+        previewBorder.effectColor = monsterRarity.Color(tier);
+        previewHalo.texture = monsterRarity.Halo(tier);
         previewCount.text = "已收集 " + Items.Count(n => n == monsterName) + " 隻";
         previewGO.SetActive(true);
     }
@@ -269,7 +309,7 @@ public class backpack : MonoBehaviour
         var scaler = canvasGO.AddComponent<CanvasScaler>();
         scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
         scaler.referenceResolution = new Vector2(1920, 1080);
-        scaler.matchWidthOrHeight = 0.5f;
+        scaler.screenMatchMode = CanvasScaler.ScreenMatchMode.Expand;   // 任何螢幕比例都完整顯示
         canvasGO.AddComponent<GraphicRaycaster>();
         var root = canvasGO.transform;
 
@@ -327,9 +367,16 @@ public class backpack : MonoBehaviour
         var border = box.gameObject.AddComponent<Outline>();
         border.effectColor = new Color(0.85f, 0.6f, 0.35f, 1f);
         border.effectDistance = new Vector2(6f, -6f);
+        previewBorder = border;
+
+        var phalo = NewUI("halo", box);
+        phalo.anchorMin = new Vector2(0.08f, 0.34f); phalo.anchorMax = new Vector2(0.92f, 0.95f);
+        phalo.offsetMin = phalo.offsetMax = Vector2.zero;
+        previewHalo = phalo.gameObject.AddComponent<RawImage>();
+        previewHalo.raycastTarget = false;
 
         var pimg = NewUI("image", box);
-        pimg.anchorMin = new Vector2(0.08f, 0.28f); pimg.anchorMax = new Vector2(0.92f, 0.95f);
+        pimg.anchorMin = new Vector2(0.08f, 0.34f); pimg.anchorMax = new Vector2(0.92f, 0.95f);
         pimg.offsetMin = pimg.offsetMax = Vector2.zero;
         previewImage = pimg.gameObject.AddComponent<Image>();
         previewImage.preserveAspect = true;
@@ -340,6 +387,15 @@ public class backpack : MonoBehaviour
         previewName.rectTransform.anchorMax = new Vector2(1f, 0.28f);
         previewName.rectTransform.offsetMin = previewName.rectTransform.offsetMax = Vector2.zero;
         previewName.gameObject.AddComponent<Outline>().effectColor = Color.black;
+
+        previewRarity = NewText(box, "", 34, TextAnchor.MiddleCenter);
+        previewRarity.fontStyle = FontStyle.Bold;
+        previewRarity.rectTransform.anchorMin = new Vector2(0f, 0.27f);
+        previewRarity.rectTransform.anchorMax = new Vector2(1f, 0.34f);
+        previewRarity.rectTransform.offsetMin = previewRarity.rectTransform.offsetMax = Vector2.zero;
+        var pro = previewRarity.gameObject.AddComponent<Outline>();
+        pro.effectColor = new Color(0f, 0f, 0f, 0.9f);
+        pro.effectDistance = new Vector2(2f, -2f);
 
         previewCount = NewText(box, "", 30, TextAnchor.MiddleCenter);
         previewCount.color = new Color(1f, 0.9f, 0.5f);

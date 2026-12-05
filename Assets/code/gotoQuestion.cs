@@ -1,4 +1,4 @@
-using System.Collections;
+﻿using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
 using UnityEngine;
@@ -12,27 +12,26 @@ public class gotoQuestion : MonoBehaviour
     {
         button = GameObject.Find("hunt");
         monsters = GameObject.FindGameObjectsWithTag("monster").ToList();
-        huntButtonOriginalPos = button.transform.position;
+        if (button != null) button.SetActive(false);   // 靠近怪物才顯示（用顯示/隱藏，不再搬到畫面外，任何解析度都正確）
     }
-    Vector2 huntButtonOriginalPos;
     int beHunted = 0;
     List<GameObject> monsters;
     // Update is called once per frame
     void Update()
     {
-        foreach (Vector2 pos in createMonster.monstersPos)
+        if (button == null) return;
+        bool near = false;
+        Vector2 me = transform.position;
+        for (int i = 0; i < createMonster.monstersPos.Count; i++)
         {
-            if ((pos - new Vector2(transform.position.x,transform.position.y)).magnitude < 0.5)
+            if ((createMonster.monstersPos[i] - me).magnitude < 0.5f)
             {
-                button.transform.position = huntButtonOriginalPos;
-                beHunted = createMonster.monstersPos.IndexOf(pos);
+                beHunted = i;
+                near = true;
                 break;
             }
-            else
-            {
-                button.transform.position = new Vector2(10000, 1000);
-            }
         }
+        if (button.activeSelf != near) button.SetActive(near);
     }
     public void hunt()
     {

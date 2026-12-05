@@ -1,4 +1,4 @@
-using System.Collections.Generic;
+﻿using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text.RegularExpressions;
@@ -15,6 +15,7 @@ public class showImage : MonoBehaviour
     public static char correct = 'A';
     public static char ans = 'Z';
     public static string currentQuestionName; // 結果畫面用來載入同一張題目圖給 Gemini
+    public static string forceQuestion;       // 測試用：指定下一題要出哪一張（用完自動清除）
 
     [Header("介面")]
     public TextMeshProUGUI questionInfo;
@@ -27,15 +28,45 @@ public class showImage : MonoBehaviour
     public Color optionTextNormal = new Color32(203, 213, 225, 255);
     public Color optionTextSelected = Color.white;
 
+    [Header("點題目放大（和 showIsTrue 一樣）")]
+    public Button questionZoomButton;   // 點題目卡片可以放大
+    public GameObject zoomOverlay;
+    public RawImage zoomImage;
+
+    [Header("文字題目（Resources/questionText.json 有資料的題目）")]
+    [Tooltip("勾選後只抽有文字資料的題目，方便預覽文字版介面")]
+    public bool onlyTextQuestions = false;
+    public Color stemColor = new Color32(30, 41, 59, 255);
+    public float stemFontSize = 34f;
+    public float optionFontMax = 28f;
+    public float optionFontMin = 18f;
+
     void Start()
     {
         ans = 'Z'; // 每題重新開始，避免沿用上一題的答案
         //List<Texture2D> files = Resources.LoadAll<Texture2D>("electronic").ToList();
         //string allFileName = string.Join("{", files.Select(f => f.name));
         //File.WriteAllText(Path.Combine(Application.dataPath, "Resources/electronic.txt"), allFileName);
-        List<string> allFilesName = File.ReadAllText(Path.Combine(Application.dataPath, "Resources/electronic.txt")).Split("{", System.StringSplitOptions.RemoveEmptyEntries).ToList();
+        // 題目清單（用 Resources 讀，打包後也讀得到）
+        TextAsset listAsset = Resources.Load<TextAsset>("electronic");
+        string listText = listAsset != null ? listAsset.text : File.ReadAllText(Path.Combine(Application.dataPath, "Resources/electronic.txt"));
+        List<string> allFilesName = listText.Split("{", System.StringSplitOptions.RemoveEmptyEntries).Select(s => s.Trim()).Where(s => s.Length > 0).ToList();
+        if (onlyTextQuestions)
+        {
+            var textOnly = allFilesName.Where(QuestionBank.Has).ToList();
+            if (textOnly.Count > 0) allFilesName = textOnly;
+        }
+        // 依正在挑戰的怪物稀有度決定題目難度：越稀有的怪物，題目越難
+        if (!string.IsNullOrEmpty(backpack.pendingMonster))
+        {
+            string diff = monsterRarity.PickDifficulty(monsterRarity.Get(backpack.pendingMonster));
+            var pool = allFilesName.Where(n => n.StartsWith(diff)).ToList();
+            if (pool.Count > 0) allFilesName = pool;
+        }
         // 載入 Resources/electronic 資料夾裡隨機一張題目圖
-        texture = Resources.Load<Texture2D>($"electronic/{allFilesName[Random.Range(0, allFilesName.Count)]}");
+        string pick = !string.IsNullOrEmpty(forceQuestion) ? forceQuestion : allFilesName[Random.Range(0, allFilesName.Count)];
+        forceQuestion = null;
+        texture = Resources.Load<Texture2D>($"electronic/{pick}");
 
         if (texture != null)
         {
@@ -47,7 +78,46 @@ public class showImage : MonoBehaviour
 
         if (questionInfo != null)
             questionInfo.text = DescribeQuestion(currentQuestionName);
+
+        // 有文字資料：題幹、選項改成文字，圖表另外顯示
+        Texture2D zoomTexture = texture;
+        QuestionBank.Question data = QuestionBank.Get(currentQuestionName);
+        if (data != null)
+        {
+            Texture2D fig = ApplyTextLayout(data);
+            if (fig != null) zoomTexture = fig;
+        }
+
+        // 點題目卡片放大，點任何地方關閉（文字題放大的是圖表）
+        if (zoomImage != null) zoomImage.texture = zoomTexture;
+        if (questionZoomButton != null) questionZoomButton.onClick.AddListener(() => SetZoom(true));
+        if (zoomOverlay != null)
+        {
+            Button close = zoomOverlay.GetComponent<Button>();
+            if (close != null) close.onClick.AddListener(() => SetZoom(false));
+            zoomOverlay.SetActive(false);
+        }
+
         RefreshSelection();
+    }
+
+    void Update()
+    {
+        // 放大中：Esc / Enter / 空白鍵關掉放大畫面
+        if (zoomOverlay != null && zoomOverlay.activeSelf &&
+            (Input.GetKeyDown(KeyCode.Escape) || Input.GetKeyDown(KeyCode.Return) || Input.GetKeyDown(KeyCode.KeypadEnter) || Input.GetKeyDown(KeyCode.Space)))
+            SetZoom(false);
+    }
+
+    public void SetZoom(bool on)
+    {
+        if (zoomOverlay == null) return;
+        zoomOverlay.SetActive(on);
+        if (on && zoomImage != null && zoomImage.texture != null)
+        {
+            Canvas.ForceUpdateCanvases();
+            UIFit.FitRawImage(zoomImage, zoomImage.texture, 2.2f);
+        }
     }
 
     public void chooseAnswer(GameObject gameObject)
@@ -80,6 +150,217 @@ public class showImage : MonoBehaviour
 
         if (submitButton != null)
             submitButton.interactable = ans != 'Z';
+    }
+
+    // ───────────── 文字題目版面 ─────────────
+    // 卡片縮窄、選項按鈕加寬，讓選項文字放得下
+    const float CardX = 80f, CardW = 1000f, OptionX = 1120f, OptionW = 720f;
+
+    Texture2D ApplyTextLayout(QuestionBank.Question q)
+    {
+        RectTransform card = myRawImage != null ? myRawImage.GetComponentInParent<Button>()?.transform as RectTransform : null;
+        if (card == null && questionZoomButton != null) card = questionZoomButton.transform as RectTransform;
+        if (card == null) return null;
+        Transform canvas = card.parent;
+
+        // 1. 版面：卡片 / 陰影 / 右側欄
+        SetX(card, CardX, CardW);
+        SetX(canvas.Find("QuestionCard Shadow") as RectTransform, CardX - 30f, CardW + 60f);
+        foreach (string n in new[] { "PickLabel", "YourAnswer", "submit" })
+            SetX(canvas.Find(n) as RectTransform, OptionX, OptionW);
+        if (optionButtons != null)
+            foreach (Button b in optionButtons)
+                if (b != null) SetX((RectTransform)b.transform, OptionX, OptionW);
+
+        // 2. 題目卡片：隱藏整張題目圖，改放題幹文字＋圖表
+        myRawImage.gameObject.SetActive(false);
+        TMP_FontAsset font = showYourAns != null ? showYourAns.font : null;
+
+        var content = NewRect("TextQuestion", card);
+        content.anchorMin = Vector2.zero; content.anchorMax = Vector2.one;
+        content.offsetMin = new Vector2(44f, 44f); content.offsetMax = new Vector2(-44f, -44f);
+        Canvas.ForceUpdateCanvases();
+        float areaW = CardW - 88f, areaH = card.rect.height - 88f;
+
+        var stem = NewRect("Stem", content).gameObject.AddComponent<TextMeshProUGUI>();
+        if (font != null) stem.font = font;
+        stem.text = q.stem;
+        stem.color = stemColor;
+        stem.fontSize = stemFontSize;
+        stem.enableWordWrapping = true;
+        stem.alignment = TextAlignmentOptions.TopLeft;
+        stem.lineSpacing = 8f;
+        stem.raycastTarget = false;
+
+        Texture2D fig = QuestionBank.LoadFigure(q.figure);
+        float maxStemH = fig != null ? areaH * 0.42f : areaH;
+        float prefH = stem.GetPreferredValues(q.stem, areaW, 0f).y;
+        if (prefH > maxStemH)
+        {
+            stem.enableAutoSizing = true;
+            stem.fontSizeMin = 20f;
+            stem.fontSizeMax = stemFontSize;
+            prefH = maxStemH;
+        }
+        var srt = stem.rectTransform;
+        srt.anchorMin = new Vector2(0f, 1f); srt.anchorMax = new Vector2(1f, 1f); srt.pivot = new Vector2(0.5f, 1f);
+        srt.sizeDelta = new Vector2(0f, Mathf.Ceil(prefH) + 4f);
+        srt.anchoredPosition = Vector2.zero;
+
+        if (fig == null && HasOptionFigures(q))
+        {
+            // 沒有題目圖、但選項是圖：卡片空白處放大顯示 A~D 四張圖，方便看清楚
+            var grid = NewRect("OptionPreview", content);
+            grid.anchorMin = Vector2.zero; grid.anchorMax = Vector2.one;
+            grid.offsetMin = Vector2.zero; grid.offsetMax = new Vector2(0f, -(prefH + 28f));
+            Canvas.ForceUpdateCanvases();
+            Vector2 gs = grid.rect.size; const float g = 16f;
+            float cw = (gs.x - g) / 2f, ch = (gs.y - g) / 2f;
+            for (int i = 0; i < 4 && i < q.optionFigures.Length; i++)
+            {
+                Texture2D t = QuestionBank.LoadFigure(q.optionFigures[i]);
+                if (t == null) continue;
+                var cell = NewRect("Preview" + (char)('A' + i), grid);
+                cell.anchorMin = cell.anchorMax = cell.pivot = new Vector2(0f, 1f);
+                cell.sizeDelta = new Vector2(cw, ch);
+                cell.anchoredPosition = new Vector2((i % 2) * (cw + g), -(i / 2) * (ch + g));
+                var lab = NewRect("Letter", cell).gameObject.AddComponent<TextMeshProUGUI>();
+                if (font != null) lab.font = font;
+                lab.text = "(" + (char)('A' + i) + ")"; lab.color = stemColor; lab.fontSize = 28f;
+                lab.alignment = TextAlignmentOptions.TopLeft; lab.raycastTarget = false;
+                var lr = lab.rectTransform; lr.anchorMin = new Vector2(0f, 0f); lr.anchorMax = new Vector2(0f, 1f);
+                lr.pivot = new Vector2(0f, 0.5f); lr.sizeDelta = new Vector2(52f, 0f); lr.anchoredPosition = Vector2.zero;
+                var pa = NewRect("Area", cell); pa.anchorMin = Vector2.zero; pa.anchorMax = Vector2.one;
+                pa.offsetMin = new Vector2(52f, 0f); pa.offsetMax = Vector2.zero;
+                var pr = NewRect("Img", pa).gameObject.AddComponent<RawImage>();
+                pr.texture = t; pr.raycastTarget = false;
+                Canvas.ForceUpdateCanvases();
+                UIFit.FitRawImage(pr, t, 1.8f);
+            }
+        }
+        else if (fig == null)
+        {
+            // 沒有圖表：卡片高度縮到剛好放下題幹，不留一大片空白
+            float h = Mathf.Max(300f, prefH + 88f + 16f);
+            card.sizeDelta = new Vector2(card.sizeDelta.x, h);
+            var shadow = canvas.Find("QuestionCard Shadow") as RectTransform;
+            if (shadow != null) shadow.sizeDelta = new Vector2(shadow.sizeDelta.x, h + 60f);
+        }
+        else
+        {
+            var figArea = NewRect("FigureArea", content);
+            figArea.anchorMin = Vector2.zero; figArea.anchorMax = Vector2.one;
+            figArea.offsetMin = Vector2.zero; figArea.offsetMax = new Vector2(0f, -(prefH + 28f));
+            var raw = NewRect("Figure", figArea).gameObject.AddComponent<RawImage>();
+            raw.texture = fig;
+            raw.raycastTarget = false;
+            Canvas.ForceUpdateCanvases();
+            UIFit.FitRawImage(raw, fig, 1.8f);
+        }
+
+        // 3. 選項按鈕：左邊字母，右邊選項文字（選項是圖就放小圖）
+        bool gridOpts = HasOptionFigures(q) && optionButtons != null;
+        if (gridOpts) LayoutOptionGrid();
+        if (optionButtons != null)
+        {
+            foreach (Button b in optionButtons)
+            {
+                if (b == null || b.name.Length == 0) continue;
+                int i = b.name[0] - 'A';
+                if (i < 0 || i >= 4) continue;
+
+                TMP_Text letter = b.GetComponentInChildren<TMP_Text>();
+                if (letter != null)
+                {
+                    var lrt = letter.rectTransform;
+                    lrt.anchorMin = new Vector2(0f, 0f); lrt.anchorMax = new Vector2(0f, 1f); lrt.pivot = new Vector2(0f, 0.5f);
+                    lrt.sizeDelta = new Vector2(gridOpts ? 44f : 80f, 0f); lrt.anchoredPosition = new Vector2(gridOpts ? 4f : 8f, 0f);
+                    letter.fontSize = gridOpts ? 36f : 46f;
+                }
+
+                Texture2D optFig = q.optionFigures != null && i < q.optionFigures.Length ? QuestionBank.LoadFigure(q.optionFigures[i]) : null;
+                if (optFig != null)
+                {
+                    var area = NewRect("OptionFigureArea", b.transform);
+                    area.anchorMin = Vector2.zero; area.anchorMax = Vector2.one;
+                    area.offsetMin = gridOpts ? new Vector2(48f, 8f) : new Vector2(96f, 8f);
+                    area.offsetMax = gridOpts ? new Vector2(-8f, -8f) : new Vector2(-14f, -8f);
+                    var bg = area.gameObject.AddComponent<Image>();
+                    bg.color = Color.white; bg.raycastTarget = false;
+                    var raw = NewRect("OptionFigure", area).gameObject.AddComponent<RawImage>();
+                    raw.texture = optFig; raw.raycastTarget = false;
+                    Canvas.ForceUpdateCanvases();
+                    UIFit.FitRawImage(raw, optFig, 1.5f);
+                }
+                else if (q.options != null && i < q.options.Length)
+                {
+                    var t = NewRect("OptionText", b.transform).gameObject.AddComponent<TextMeshProUGUI>();
+                    if (font != null) t.font = font;
+                    t.text = q.options[i];
+                    t.enableWordWrapping = true;
+                    t.enableAutoSizing = true;
+                    t.fontSizeMin = optionFontMin;
+                    t.fontSizeMax = optionFontMax;
+                    t.alignment = TextAlignmentOptions.MidlineLeft;
+                    t.raycastTarget = false;
+                    var trt = t.rectTransform;
+                    trt.anchorMin = Vector2.zero; trt.anchorMax = Vector2.one;
+                    trt.offsetMin = new Vector2(96f, 6f); trt.offsetMax = new Vector2(-18f, -6f);
+                }
+            }
+        }
+        return fig;
+    }
+
+    static bool HasOptionFigures(QuestionBank.Question q)
+    {
+        if (q.optionFigures == null) return false;
+        foreach (string n in q.optionFigures) if (!string.IsNullOrEmpty(n)) return true;
+        return false;
+    }
+
+    // 選項是圖時：四個按鈕改成 2×2 方格，讓小圖大一點、看得清楚
+    void LayoutOptionGrid()
+    {
+        RectTransform[] rts = new RectTransform[4];
+        foreach (Button b in optionButtons)
+        {
+            if (b == null || b.name.Length == 0) continue;
+            int i = b.name[0] - 'A';
+            if (i >= 0 && i < 4) rts[i] = (RectTransform)b.transform;
+        }
+        float top = float.MinValue, bottom = float.MaxValue;
+        foreach (var r in rts)
+        {
+            if (r == null) return;
+            top = Mathf.Max(top, r.anchoredPosition.y + (1f - r.pivot.y) * r.sizeDelta.y);
+            bottom = Mathf.Min(bottom, r.anchoredPosition.y - r.pivot.y * r.sizeDelta.y);
+        }
+        const float gap = 14f;
+        float w = (OptionW - gap) / 2f, h = (top - bottom - gap) / 2f;
+        for (int i = 0; i < 4; i++)
+        {
+            var r = rts[i];
+            float left = OptionX - r.pivot.x * OptionW + (i % 2) * (w + gap);   // 跟 SetX 一樣以原按鈕左緣為基準
+            float tileTop = top - (i / 2) * (h + gap);
+            r.sizeDelta = new Vector2(w, h);
+            r.anchoredPosition = new Vector2(left + r.pivot.x * w, tileTop - (1f - r.pivot.y) * h);
+        }
+    }
+
+    static void SetX(RectTransform r, float x, float w)
+    {
+        if (r == null) return;
+        r.anchoredPosition = new Vector2(x, r.anchoredPosition.y);
+        r.sizeDelta = new Vector2(w, r.sizeDelta.y);
+    }
+
+    static RectTransform NewRect(string name, Transform parent)
+    {
+        var go = new GameObject(name, typeof(RectTransform));
+        go.layer = parent.gameObject.layer;
+        go.transform.SetParent(parent, false);
+        return (RectTransform)go.transform;
     }
 
     /// <summary>從檔名（例如「易_ch6+實習+1+A」「中_ch1_07_B」）整理出難度與章節。</summary>

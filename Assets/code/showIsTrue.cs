@@ -1,4 +1,4 @@
-using System.Collections;
+﻿using System.Collections;
 using System.Collections.Generic;
 using System.Text.RegularExpressions;
 using TMPro;
@@ -45,6 +45,9 @@ public class showIsTrue : MonoBehaviour
     [Header("繼續")]
     public Button continueButton;
     public string nextScene = "outDoor";
+    [Tooltip("背包超過這個數量時，按繼續會回到主畫面")]
+    public int MaxBackpackItems = 6;
+    public string homeScene = "home";
 
     bool leaving;
     readonly List<GameObject> dynamicBlocks = new List<GameObject>();
@@ -55,9 +58,16 @@ public class showIsTrue : MonoBehaviour
         bool isCorrect = answered && showImage.correct == showImage.ans;
         Color accent = isCorrect ? correctColor : answered ? wrongColor : unansweredColor;
 
+        // 記到做題紀錄（主畫面「做題紀錄」按鈕會列出）
+        questionHistory.Add(showImage.currentQuestionName, showImage.ans, showImage.correct);
+
         // 答對：把剛才挑戰的怪獸放進背包
         if (isCorrect && backpack.pendingMonster != null)
+        {
+            bool isNew = !monsterBook.IsCaught(backpack.pendingMonster);
             backpack.Add(backpack.pendingMonster);
+            capturePopup.Show(backpack.pendingMonster, isNew);   // 顯示捕獲到的怪物、名稱和稀有度
+        }
         backpack.pendingMonster = null;
 
         if (text != null)
@@ -312,6 +322,15 @@ public class showIsTrue : MonoBehaviour
     {
         if (leaving) return;
         leaving = true;
+
+        // 背包超過 6 隻怪獸：回到主畫面（home）
+        if (backpack.Items.Count > MaxBackpackItems)
+        {
+            playerControl.playerPos = new Vector2(0, 23);   // 和 gotoOutDoor 回家時的出生點一致
+            SceneManager.LoadScene(homeScene);
+            return;
+        }
+
         SceneManager.LoadScene(nextScene);
     }
 }

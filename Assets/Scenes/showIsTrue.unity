@@ -1587,7 +1587,7 @@ MonoBehaviour:
   m_OnCullStateChanged:
     m_PersistentCalls:
       m_Calls: []
-  m_text: "\u6309 Enter \u4E5F\u53EF\u4EE5\u7E7C\u7E8C"
+  m_text: "Enter \u7E7C\u7E8C"
   m_isRightToLeft: 0
   m_fontAsset: {fileID: 11400000, guid: a00cb68c4813f3548ac87cee684697d9, type: 2}
   m_sharedMaterial: {fileID: -6142707956557054925, guid: a00cb68c4813f3548ac87cee684697d9, type: 2}
@@ -1914,7 +1914,7 @@ MonoBehaviour:
   m_OnCullStateChanged:
     m_PersistentCalls:
       m_Calls: []
-  m_text: "<color=#818CF8>\u25CF</color>  Gemini \u89E3\u6790"
+  m_text: "<color=#818CF8>\u25CF</color> \u89E3\u6790"
   m_isRightToLeft: 0
   m_fontAsset: {fileID: 11400000, guid: a00cb68c4813f3548ac87cee684697d9, type: 2}
   m_sharedMaterial: {fileID: -6142707956557054925, guid: a00cb68c4813f3548ac87cee684697d9, type: 2}
@@ -3152,6 +3152,8 @@ MonoBehaviour:
   chartHeight: 460
   continueButton: {fileID: 965411476}
   nextScene: outDoor
+  MaxBackpackItems: 6
+  homeScene: home
 --- !u!114 &1723652362
 MonoBehaviour:
   m_ObjectHideFlags: 0

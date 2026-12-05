@@ -1,49 +1,276 @@
-using System.Collections;
-using System.Collections.Generic;
-using UnityEngine;
-using UnityEngine.Experimental.AI;
+﻿using UnityEngine;
+using UnityEngine.EventSystems;
 using UnityEngine.SceneManagement;
+using UnityEngine.UI;
 
+/// <summary>
+/// 傳送門（前往戶外 / 回家）。
+/// 玩家靠近傳送門時，傳送門上方會出現「傳送」按鈕（傳送圖示），按下按鈕（或按 E）就傳送到目的地。
+/// 目的地 = 這個物件的名稱（"home" 或 "outDoor"）。
+/// </summary>
 public class gotoOutDoor : MonoBehaviour
 {
-    /*
-     OR BACK HOME
-     
-     */
-    static int world = 1;
+    [Tooltip("玩家距離傳送門多近時出現按鈕")]
+    public float showDistance = 2f;
+    [Tooltip("按鈕在傳送門圖片上緣再往上多高（世界座標）")]
+    public float buttonHeight = 0.3f;
+    public KeyCode hotkey = KeyCode.E;
+
     GameObject player;
-    Vector3 eP;
     public ParticleSystem particle;
-    // Start is called before the first frame update
+
+    GameObject canvasGO;
+    Vector3 portalTop;   // 傳送門圖片的上緣（按鈕放在這上面）
+    RectTransform buttonRT;
+    bool near;
+
     void Start()
     {
         player = GameObject.Find("player");
-        eP = particle.transform.position;   
+        var psr = GetComponent<SpriteRenderer>();
+        portalTop = psr != null ? new Vector3(psr.bounds.center.x, psr.bounds.max.y, 0f) : transform.position + Vector3.up * 1.2f;
+        ConfigureParticle();
+        BuildButton();
+        SetNear(false);
     }
 
-    // Update is called once per frame
     void Update()
     {
-        if ((player.transform.position - transform.position).magnitude < 2 && Input.GetMouseButtonDown(0))
+        if (player == null) return;
+        bool isNear = (player.transform.position - transform.position).magnitude < showDistance;
+        if (isNear != near) SetNear(isNear);
+        if (!near) return;
+
+        // 按鈕跟著傳送門在畫面上的位置
+        Camera cam = Camera.main;
+        if (cam != null)
         {
-            playerControl.playerPos = new Vector2(0,0);
-            if (gameObject.name == "home")
-            {
-                playerControl.playerPos = new Vector2(0, 23);
-            }
-            SceneManager.LoadScene(gameObject.name);
+            // 跟著傳送門，但不超出螢幕邊緣（窄螢幕時傳送門靠邊也看得到整顆按鈕）
+            Vector3 p = cam.WorldToScreenPoint(portalTop + Vector3.up * buttonHeight);
+            float s = buttonRT.lossyScale.x;
+            float hw = buttonRT.rect.width * 0.5f * s, h = buttonRT.rect.height * s;
+            p.x = Mathf.Clamp(p.x, hw + 8f, Screen.width - hw - 8f);
+            p.y = Mathf.Clamp(p.y, 8f, Screen.height - h - 8f);
+            buttonRT.position = p;
+        }
+
+        if (Input.GetKeyDown(hotkey)) Teleport();
+    }
+
+    void SetNear(bool v)
+    {
+        near = v;
+        if (canvasGO != null) canvasGO.SetActive(v);
+        if (particle == null) return;
+        if (v)
+        {
+            if (!particle.isEmitting) particle.Play(true);
         }
         else
         {
-            if((player.transform.position - transform.position).magnitude < 2){ particle.transform.position = transform.position;if(!particle.isPlaying)particle.Play(); }
-            else {
-                particle.transform.position = new Vector3(1000f, 1000f, 1000f);
-                particle.Stop();
-            }
+            // 只停止產生新粒子，已經飄起來的讓它自然淡出，不會突然消失或跑到別的地方
+            particle.Stop(true, ParticleSystemStopBehavior.StopEmitting);
         }
     }
+
+    // ───────────── 粒子特效 ─────────────
+    // 原本的設定：粒子很大（5）、速度 5、壽命 5 秒，會變成一長串白色大圓球衝出畫面。
+    // 改成：沿著傳送門圓盤邊緣冒出小小的藍紫色光點，慢慢往上飄並淡出。
+    void ConfigureParticle()
+    {
+        if (particle == null) return;
+        particle.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
+
+        // 傳送門圓盤的中心和大小（有 SpriteRenderer 就用圖片範圍）
+        var sr = GetComponent<SpriteRenderer>();
+        Vector3 center = sr != null ? sr.bounds.center : transform.position;
+        Vector2 size = sr != null ? (Vector2)sr.bounds.size : new Vector2(2.5f, 2f);
+        var t = particle.transform;
+        t.SetParent(transform, true);
+        t.position = new Vector3(center.x, center.y, transform.position.z);
+        t.rotation = Quaternion.identity;
+        t.localScale = Vector3.one;
+
+        var main = particle.main;
+        main.loop = true;
+        main.playOnAwake = false;
+        main.duration = 2f;
+        main.startLifetime = new ParticleSystem.MinMaxCurve(1.2f, 2.0f);
+        main.startSpeed = 0f;
+        main.startSize = new ParticleSystem.MinMaxCurve(0.18f, 0.36f);
+        main.startColor = new ParticleSystem.MinMaxGradient(new Color(0.55f, 0.95f, 1f), new Color(0.80f, 0.60f, 1f));
+        main.gravityModifier = 0f;
+        main.simulationSpace = ParticleSystemSimulationSpace.World;
+        main.scalingMode = ParticleSystemScalingMode.Local;
+        main.maxParticles = 150;
+
+        var em = particle.emission;
+        em.enabled = true;
+        em.rateOverTime = 40f;
+        em.SetBursts(new ParticleSystem.Burst[0]);
+
+        // 圓盤邊緣：橢圓（2D 俯視角的圓）
+        var sh = particle.shape;
+        sh.enabled = true;
+        sh.shapeType = ParticleSystemShapeType.Circle;
+        sh.radius = 1f;
+        sh.radiusThickness = 0.15f;
+        sh.arc = 360f;
+        sh.rotation = Vector3.zero;
+        sh.position = Vector3.zero;
+        sh.scale = new Vector3(size.x * 0.36f, size.y * 0.22f, 1f);
+
+        // 慢慢往上飄，左右輕微飄動
+        var vel = particle.velocityOverLifetime;
+        vel.enabled = true;
+        vel.space = ParticleSystemSimulationSpace.World;
+        vel.x = new ParticleSystem.MinMaxCurve(-0.15f, 0.15f);
+        vel.y = new ParticleSystem.MinMaxCurve(0.4f, 0.8f);
+        vel.z = new ParticleSystem.MinMaxCurve(0f, 0f);
+
+        // 淡入→淡出
+        var col = particle.colorOverLifetime;
+        col.enabled = true;
+        var g = new Gradient();
+        g.SetKeys(
+            new[] { new GradientColorKey(Color.white, 0f), new GradientColorKey(Color.white, 1f) },
+            new[] { new GradientAlphaKey(0f, 0f), new GradientAlphaKey(1f, 0.2f), new GradientAlphaKey(0.8f, 0.6f), new GradientAlphaKey(0f, 1f) });
+        col.color = g;
+
+        // 越飄越小
+        var sol = particle.sizeOverLifetime;
+        sol.enabled = true;
+        sol.size = new ParticleSystem.MinMaxCurve(1f, AnimationCurve.Linear(0f, 1f, 1f, 0.3f));
+
+        var noise = particle.noise;
+        noise.enabled = false;
+
+        var r = particle.GetComponent<ParticleSystemRenderer>();
+        if (r != null)
+        {
+            r.renderMode = ParticleSystemRenderMode.Billboard;
+            r.sortingOrder = 61;   // 在傳送門和玩家前面一點
+        }
+    }
+
+    public void Teleport()
+    {
+        playerControl.playerPos = new Vector2(0, 0);
+        if (gameObject.name == "home")
+            playerControl.playerPos = new Vector2(0, 23);
+        SceneManager.LoadScene(gameObject.name);
+    }
+
     public void gotoBapabapack()
     {
         SceneManager.LoadScene("bapabapack");
+    }
+
+    string DestinationLabel()
+    {
+        switch (gameObject.name)
+        {
+            case "home": return "Back to the Homepage";
+            case "outDoor": return "Go to Hunting Ground";
+            default: return "Teleport";
+        }
+    }
+
+    // ───────────── 按鈕 ─────────────
+    void BuildButton()
+    {
+        canvasGO = new GameObject("TeleportCanvas", typeof(RectTransform));
+        var canvas = canvasGO.AddComponent<Canvas>();
+        canvas.renderMode = RenderMode.ScreenSpaceOverlay;
+        canvas.sortingOrder = 60;   // 在圖鑑、背包等視窗之下
+        var scaler = canvasGO.AddComponent<CanvasScaler>();
+        scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
+        scaler.referenceResolution = new Vector2(1920, 1080);
+        scaler.screenMatchMode = CanvasScaler.ScreenMatchMode.Expand;   // 任何螢幕比例都完整顯示
+        canvasGO.AddComponent<GraphicRaycaster>();
+        if (FindObjectOfType<EventSystem>() == null)
+            new GameObject("EventSystem", typeof(EventSystem), typeof(StandaloneInputModule));
+
+        Color bg = new Color(0.18f, 0.22f, 0.45f, 0.95f);
+        Color accent = new Color(0.55f, 0.45f, 1f, 1f);
+        Color text = new Color(0.92f, 0.94f, 1f, 1f);
+
+        buttonRT = NewUI("TeleportButton", canvasGO.transform);
+        buttonRT.anchorMin = buttonRT.anchorMax = Vector2.zero;
+        buttonRT.pivot = new Vector2(0.5f, 0f);
+        buttonRT.sizeDelta = new Vector2(450f, 84f);
+        var img = buttonRT.gameObject.AddComponent<Image>();
+        img.color = bg;
+        var btn = buttonRT.gameObject.AddComponent<Button>();
+        btn.targetGraphic = img;
+        btn.onClick.AddListener(Teleport);
+        var ol = buttonRT.gameObject.AddComponent<Outline>();
+        ol.effectColor = accent;
+        ol.effectDistance = new Vector2(3f, -3f);
+
+        var icon = NewUI("icon", buttonRT);
+        icon.anchorMin = icon.anchorMax = new Vector2(0f, 0.5f);
+        icon.pivot = new Vector2(0f, 0.5f);
+        icon.anchoredPosition = new Vector2(14f, 0f);
+        icon.sizeDelta = new Vector2(60f, 60f);
+        var ri = icon.gameObject.AddComponent<RawImage>();
+        ri.texture = MakeTeleportIcon(64, accent, text);
+        ri.raycastTarget = false;
+
+        var label = NewUI("label", buttonRT);
+        label.anchorMin = Vector2.zero; label.anchorMax = Vector2.one;
+        label.offsetMin = new Vector2(84f, 0f); label.offsetMax = new Vector2(-18f, 0f);
+        var t = label.gameObject.AddComponent<Text>();
+        t.font = Font.CreateDynamicFontFromOSFont(new[] { "Microsoft JhengHei", "Microsoft YaHei", "PingFang TC", "Noto Sans CJK TC", "Arial" }, 32);
+        // 手機沒有鍵盤，不顯示按鍵提示
+        t.text = Application.isMobilePlatform ? DestinationLabel()
+               : DestinationLabel() + "\n<size=20><color=#A8B0D0>(Press " + hotkey + ")</color></size>";
+        t.fontSize = 30;
+        t.fontStyle = FontStyle.Bold;
+        t.alignment = TextAnchor.MiddleCenter;
+        t.color = text;
+        t.supportRichText = true;
+        t.raycastTarget = false;
+        t.horizontalOverflow = HorizontalWrapMode.Overflow;
+    }
+
+    void OnDestroy()
+    {
+        if (canvasGO != null) Destroy(canvasGO);
+    }
+
+    static RectTransform NewUI(string name, Transform parent)
+    {
+        var go = new GameObject(name, typeof(RectTransform));
+        go.transform.SetParent(parent, false);
+        return (RectTransform)go.transform;
+    }
+
+    // 用程式畫「傳送」圖示：外圈漩渦光環 + 中間向上箭頭
+    static Texture2D MakeTeleportIcon(int n, Color ring, Color arrow)
+    {
+        var tex = new Texture2D(n, n, TextureFormat.RGBA32, false);
+        tex.filterMode = FilterMode.Bilinear;
+        tex.wrapMode = TextureWrapMode.Clamp;
+        var px = new Color32[n * n];
+        float s = n / 64f;
+        for (int y = 0; y < n; y++)
+            for (int x = 0; x < n; x++)
+            {
+                float fx = x / s - 32f, fy = y / s - 32f;
+                Color c = Color.clear;
+                // 橢圓光環（傳送門），兩圈
+                float e = Mathf.Sqrt(fx * fx / (28f * 28f) + fy * fy / (14f * 14f)) ;
+                float shifted = Mathf.Sqrt(fx * fx / (28f * 28f) + (fy + 16f) * (fy + 16f) / (12f * 12f));
+                if (Mathf.Abs(shifted - 1f) < 0.12f) c = ring;
+                if (Mathf.Abs(shifted - 0.62f) < 0.12f) c = new Color(ring.r, ring.g, ring.b, 0.7f);
+                // 向上箭頭
+                if (fx >= -4f && fx <= 4f && fy >= -14f && fy <= 14f) c = arrow;
+                if (fy >= 6f && fy <= 28f && Mathf.Abs(fx) <= (28f - fy) * 0.7f) c = arrow;
+                px[y * n + x] = c;
+            }
+        tex.SetPixels32(px);
+        tex.Apply();
+        return tex;
     }
 }

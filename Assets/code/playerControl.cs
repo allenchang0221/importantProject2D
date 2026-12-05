@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.IO;
 using System.Collections;
 using System.Collections.Generic;
@@ -30,7 +30,10 @@ public class playerControl : MonoBehaviour
         rigidbody2D = GetComponent<Rigidbody2D>();
         animator = GetComponent<Animator>();
         Input.imeCompositionMode = IMECompositionMode.Off;
-        data = File.ReadAllText(Path.Combine(Application.dataPath, "Resources/beginDialog.txt")).Replace("\r", "").Split("\n", StringSplitOptions.RemoveEmptyEntries);
+        // 用 Resources 讀對話（手機 / 打包後也讀得到）
+        TextAsset dialogAsset = Resources.Load<TextAsset>("beginDialog");
+        string dialogText = dialogAsset != null ? dialogAsset.text : File.ReadAllText(Path.Combine(Application.dataPath, "Resources/beginDialog.txt"));
+        data = dialogText.Replace("\r", "").Split("\n", StringSplitOptions.RemoveEmptyEntries);
     }
     int clock = 0, subStringIdx = 0;
     // Update is called once per frame
@@ -85,22 +88,30 @@ public class playerControl : MonoBehaviour
         if (!isTalking)
         {
             animator.speed = 1;
-            if (Input.GetKey(KeyCode.W))
+            // 觸控搖桿：取比較大的那個方向（和鍵盤一樣一次只走上下左右其中一個方向）
+            Vector2 joy = touchJoystick.Direction;
+            bool jUp = false, jDown = false, jLeft = false, jRight = false;
+            if (joy != Vector2.zero)
+            {
+                if (Mathf.Abs(joy.y) >= Mathf.Abs(joy.x)) { jUp = joy.y > 0; jDown = joy.y < 0; }
+                else { jRight = joy.x > 0; jLeft = joy.x < 0; }
+            }
+            if (Input.GetKey(KeyCode.W) || jUp)
             {
                 transform.Translate(0, 1 / 15f, 0);
                 //rigidbody2D.AddForce(new Vector2(0, 1) * 50);
             }
-            else if (Input.GetKey(KeyCode.A))
+            else if (Input.GetKey(KeyCode.A) || jLeft)
             {
                 transform.Translate(-1 / 15f, 0, 0);
                 //rigidbody2D.AddForce(new Vector2(-1, 0) * 50);
             }
-            else if (Input.GetKey(KeyCode.S))
+            else if (Input.GetKey(KeyCode.S) || jDown)
             {
                 transform.Translate(0, -1 / 15f, 0);
                 //rigidbody2D.AddForce(new Vector2(0, -1) * 50);
             }
-            else if (Input.GetKey(KeyCode.D))
+            else if (Input.GetKey(KeyCode.D) || jRight)
             {
                 transform.Translate(1 / 15f, 0, 0);
                 //rigidbody2D.AddForce(new Vector2(1, 0) * 50);
