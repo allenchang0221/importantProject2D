@@ -122,6 +122,7 @@ public class showIsTrue : MonoBehaviour
 
     void Update()
     {
+        if (studyGuard.IsBlocked) return;
         // 放大中：Esc / Enter / 空白鍵先關掉放大畫面
         if (zoomOverlay != null && zoomOverlay.activeSelf)
         {

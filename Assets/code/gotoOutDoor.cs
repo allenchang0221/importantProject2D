@@ -36,7 +36,7 @@ public class gotoOutDoor : MonoBehaviour
 
     void Update()
     {
-        if (player == null) return;
+        if (studyGuard.IsBlocked || player == null) return;
         bool isNear = (player.transform.position - transform.position).magnitude < showDistance;
         if (isNear != near) SetNear(isNear);
         if (!near) return;

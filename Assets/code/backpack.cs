@@ -163,7 +163,7 @@ public class backpack : MonoBehaviour
 
     void Update()
     {
-        if (!canvasGO.activeSelf) return;
+        if (studyGuard.IsBlocked || !canvasGO.activeSelf) return;
         if (Input.GetKeyDown(KeyCode.B)) TogglePanel();
         if (Input.GetKeyDown(KeyCode.Escape))
         {

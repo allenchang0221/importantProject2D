@@ -39,6 +39,7 @@ public class playerControl : MonoBehaviour
     // Update is called once per frame
     void Update()
     {
+        if (studyGuard.IsBlocked) return;
         clock++;
         if (isTalking && controlNPC == null)
         {
