@@ -103,7 +103,15 @@ public class studyGuard : MonoBehaviour
             }
         }
 
-        // 2. 偵測玩家操作
+        // 2. 在起始畫面還未進入練習時，暫停掛機與練習時間累計（強制休息中仍鎖定）
+        if (UnityEngine.SceneManagement.SceneManager.GetActiveScene().name == "start")
+        {
+            idleTimer = 0f;
+            if (isIdle) { isIdle = false; SyncPanels(); }
+            return;
+        }
+
+        // 3. 偵測玩家操作
         bool active = DetectActivity();
         if (active)
         {

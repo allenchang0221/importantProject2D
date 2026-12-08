@@ -16,7 +16,7 @@ public class backpack : MonoBehaviour
     const string SaveKey = "backpack_monsters";
 
     // 這些場景不顯示背包按鈕
-    static readonly string[] hiddenScenes = { "question", "showIsTrue" };
+    static readonly string[] hiddenScenes = { "start", "question", "showIsTrue" };
 
     // 正在挑戰的怪獸（由 gotoQuestion.hunt() 設定，showIsTrue 判斷答對後放入背包）
     public static string pendingMonster = null;

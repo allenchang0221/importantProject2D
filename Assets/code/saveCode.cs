@@ -18,7 +18,7 @@ using UnityEngine.UI;
 public class saveCode : MonoBehaviour
 {
     const string Prefix = "EQ1-";
-    static readonly string[] visibleScenes = { "home" };
+    static readonly string[] visibleScenes = { "start" };
 
     // 要打包的 PlayerPrefs 鍵（和 monsterBook / questionHistory / backpack 用的一樣）
     const string KeyDex = "monster_dex";
@@ -91,6 +91,33 @@ public class saveCode : MonoBehaviour
         monsterBook.ReloadFromPrefs();
     }
 
+    /// <summary>清除目前玩家的本機紀錄（圖鑑、做題紀錄、背包與場上怪獸）。</summary>
+    public static void ClearRecords()
+    {
+        PlayerPrefs.DeleteKey(KeyDex);
+        PlayerPrefs.DeleteKey(KeyHistory);
+        PlayerPrefs.DeleteKey(KeyBackpack);
+        PlayerPrefs.Save();
+        backpack.ReloadFromPrefs();
+        questionHistory.ReloadFromPrefs();
+        monsterBook.ReloadFromPrefs();
+        createMonster.monstersPos.Clear();
+    }
+
+    /// <summary>開啟上傳（複製存檔代碼）視窗。</summary>
+    public static void ShowUpload()
+    {
+        if (instance == null) Init();
+        instance.OpenPanel();
+    }
+
+    /// <summary>開啟下載（貼上代碼還原）視窗。</summary>
+    public static void ShowRestore()
+    {
+        if (instance == null) Init();
+        instance.OpenRestore();
+    }
+
     static int CountItems(string s, char sep) =>
         string.IsNullOrEmpty(s) ? 0 : s.Split(new[] { sep }, StringSplitOptions.RemoveEmptyEntries).Length;
 
@@ -127,6 +154,7 @@ public class saveCode : MonoBehaviour
     Text summaryText, copyLabel;
     string currentCode = "";
     float copiedUntil;
+    bool clearedThisOpen;
 
     void Awake()
     {
@@ -145,6 +173,8 @@ public class saveCode : MonoBehaviour
         CloseRestore();
         bool visible = visibleScenes.Contains(scene.name);
         canvasGO.SetActive(visible);
+        if (openButtonGO != null) openButtonGO.SetActive(false);
+        if (restoreButtonGO != null) restoreButtonGO.SetActive(false);
         if (visible && FindObjectOfType<EventSystem>() == null)
             new GameObject("EventSystem", typeof(EventSystem), typeof(StandaloneInputModule));
     }
@@ -163,45 +193,43 @@ public class saveCode : MonoBehaviour
         if (copiedUntil > 0f && Time.unscaledTime > copiedUntil)
         {
             copiedUntil = 0f;
-            copyLabel.text = "複製代碼";
+            copyLabel.text = "複製代碼並清除紀錄";
         }
     }
 
     public void OpenPanel()
     {
         uiLayoutFix.BringToFront(canvasGO, true);   // 開著的視窗蓋在其他按鈕上面
+        canvasGO.SetActive(true);
         var d = Collect();
         currentCode = Encode(d);
+        clearedThisOpen = false;
         codeField.text = currentCode;
         summaryText.text =
             $"圖鑑 {CountItems(d.dex, '|')} 隻　·　做題紀錄 {CountItems(d.history, '\n')} 筆　·　背包 {CountItems(d.backpack, '|')} 隻" +
             $"　·　代碼長度 {currentCode.Length} 字\n<color=#{ColorUtility.ToHtmlStringRGB(TextDim)}>產生時間 {d.created}</color>";
-        copyLabel.text = "複製代碼";
+        copyLabel.text = "複製代碼並清除紀錄";
         copiedUntil = 0f;
         panelGO.SetActive(true);
-        openButtonGO.SetActive(false);
-        restoreButtonGO.SetActive(false);
     }
 
     void ClosePanel()
     {
         uiLayoutFix.BringToFront(canvasGO, false);   // 開著的視窗蓋在其他按鈕上面
         if (panelGO != null) panelGO.SetActive(false);
-        if (openButtonGO != null) openButtonGO.SetActive(true);
-        if (restoreButtonGO != null) restoreButtonGO.SetActive(true);
+        startScreen.RefreshSummary();
     }
 
     // ───────────── 還原 ─────────────
     public void OpenRestore()
     {
         uiLayoutFix.BringToFront(canvasGO, true);   // 開著的視窗蓋在其他按鈕上面
+        canvasGO.SetActive(true);
         pasteField.text = "";
         pending = null;
         confirming = false;
         UpdateRestoreState();
         restorePanelGO.SetActive(true);
-        openButtonGO.SetActive(false);
-        restoreButtonGO.SetActive(false);
         pasteField.ActivateInputField();
     }
 
@@ -209,8 +237,7 @@ public class saveCode : MonoBehaviour
     {
         uiLayoutFix.BringToFront(canvasGO, false);   // 開著的視窗蓋在其他按鈕上面
         if (restorePanelGO != null) restorePanelGO.SetActive(false);
-        if (openButtonGO != null) openButtonGO.SetActive(true);
-        if (restoreButtonGO != null) restoreButtonGO.SetActive(true);
+        startScreen.RefreshSummary();
     }
 
     void PasteFromClipboard()
@@ -263,8 +290,17 @@ public class saveCode : MonoBehaviour
     void CopyCode()
     {
         GUIUtility.systemCopyBuffer = currentCode;
-        copyLabel.text = "✓ 已複製！";
-        copiedUntil = Time.unscaledTime + 2f;
+        if (!clearedThisOpen)
+        {
+            ClearRecords();
+            clearedThisOpen = true;
+            startScreen.RefreshSummary();
+        }
+        summaryText.text =
+            $"<color=#{ColorUtility.ToHtmlStringRGB(Good)}>✓ 已複製代碼到剪貼簿，並已清除目前的本機玩家紀錄！</color>\n" +
+            $"<color=#{ColorUtility.ToHtmlStringRGB(TextDim)}>請妥善保存這串代碼，下次可在起始畫面點「下載遊戲資料」還原。</color>";
+        copyLabel.text = "✓ 已複製並清除紀錄！";
+        copiedUntil = Time.unscaledTime + 2.5f;
         codeField.ActivateInputField();
         codeField.selectionAnchorPosition = 0;
         codeField.selectionFocusPosition = currentCode.Length;
@@ -334,7 +370,7 @@ public class saveCode : MonoBehaviour
         crt.anchoredPosition = new Vector2(-24f, -24f);
         crt.sizeDelta = new Vector2(64f, 64f);
 
-        var desc = NewText(win, "這串代碼包含你的怪物圖鑑、做題紀錄和背包內容。複製下來保存或傳給老師即可。", 26, TextAnchor.UpperLeft, TextDim);
+        var desc = NewText(win, "這串代碼包含你的怪物圖鑑、做題紀錄和背包內容。按「複製代碼並清除紀錄」後，會複製代碼並清除目前的本機玩家紀錄。", 24, TextAnchor.UpperLeft, TextDim);
         Place(desc.rectTransform, 0f, 1f, 1f, 1f, 50f, -50f, -140f, -95f);
 
         summaryText = NewText(win, "", 26, TextAnchor.UpperLeft, TextMain);
@@ -469,7 +505,7 @@ public class saveCode : MonoBehaviour
     }
 
     // 用程式畫圖示：up=true「上傳」（箭頭朝上）、up=false「下載」（箭頭朝下），底部都有托盤
-    static Texture2D MakeIcon(int n, Color c, bool up)
+    public static Texture2D MakeIcon(int n, Color c, bool up)
     {
         var tex = new Texture2D(n, n, TextureFormat.RGBA32, false);
         tex.filterMode = FilterMode.Bilinear;
