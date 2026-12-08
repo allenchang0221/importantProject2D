@@ -39,12 +39,19 @@ public class createMonster : MonoBehaviour
     public float dotSize = 0.9f;
     public float pulseSpeed = 3f;
 
+    [Tooltip("無邊界模式下，怪物離玩家太遠時會重新分布到玩家周圍（在畫面外生成）")]
+    public bool followPlayerInInfiniteMap = true;
+    [Tooltip("超過這個距離（世界座標）的怪物會被回收到玩家附近")]
+    public float recycleDistance = 30f;
+
     Transform player;
+    Sprite[] cachedSprites;
     static Sprite glowSprite;
 
     // 記錄每隻怪物的物件、原始位置、相位與速度
     private class MonsterSway
     {
+        public int index;
         public Transform tf;
         public Vector2 basePos;
         public float phase;
@@ -64,24 +71,38 @@ public class createMonster : MonoBehaviour
     {
         Application.targetFrameRate = 60;
 
-        // 補滿怪物：環繞中心分布
+        Vector2 spawnCenter = followPlayerInInfiniteMap ? playerControl.playerPos : center;
+
+        // 若上次留下的怪物已經離玩家太遠，先清掉並重新在玩家周圍補滿
+        if (followPlayerInInfiniteMap && monstersPos.Count > 0)
+        {
+            float maxSqr = recycleDistance * recycleDistance;
+            for (int i = monstersPos.Count - 1; i >= 0; i--)
+            {
+                if ((spawnCenter - monstersPos[i]).sqrMagnitude > maxSqr)
+                    monstersPos.RemoveAt(i);
+            }
+        }
+
+        // 補滿怪物：環繞中心或玩家分布
         int guard = 0;
         while (monstersPos.Count < monsterCount && guard++ < monsterCount * 4)
-            monstersPos.Add(NewMonsterPos());
+            monstersPos.Add(NewMonsterPos(spawnCenter, innerRadius));
 
         var playerGO = GameObject.Find("player");
         if (playerGO != null) player = playerGO.transform;
 
         // 圖片只載入一次
-        Sprite[] sprites = Resources.LoadAll<Sprite>("monsterImage");
+        cachedSprites = Resources.LoadAll<Sprite>("monsterImage");
 
-        foreach (var pos in monstersPos)
+        for (int i = 0; i < monstersPos.Count; i++)
         {
+            Vector2 pos = monstersPos[i];
             GameObject copy = Instantiate(monster);
             copy.transform.position = pos;
-            copy.GetComponent<SpriteRenderer>().sprite = SpriteFor(pos, sprites);
-
             var body = copy.GetComponent<SpriteRenderer>();
+            body.sprite = SpriteFor(pos, cachedSprites);
+
             SpriteRenderer dot = null;
             if (showAsGlowDot)
             {
@@ -98,6 +119,7 @@ public class createMonster : MonoBehaviour
 
             monsters.Add(new MonsterSway
             {
+                index = i,
                 tf = copy.transform,
                 basePos = pos,
                 phase = Random.Range(0f, Mathf.PI * 2f),   // 每隻起始點不同
@@ -111,6 +133,7 @@ public class createMonster : MonoBehaviour
     void Update()
     {
         float t = Time.time;
+        float recycleSqr = recycleDistance * recycleDistance;
         for (int i = monsters.Count - 1; i >= 0; i--)
         {
             var m = monsters[i];
@@ -119,6 +142,19 @@ public class createMonster : MonoBehaviour
                 monsters.RemoveAt(i);
                 continue;
             }
+
+            // 玩家走遠後，把畫面外太遠的怪物回收到玩家周圍（畫面外環狀區）
+            if (followPlayerInInfiniteMap && player != null &&
+                ((Vector2)player.position - m.basePos).sqrMagnitude > recycleSqr)
+            {
+                Vector2 newPos = NewMonsterPos(player.position, Mathf.Max(innerRadius, 15f), m.index);
+                m.basePos = newPos;
+                if (m.index >= 0 && m.index < monstersPos.Count)
+                    monstersPos[m.index] = newPos;
+                if (m.body != null && cachedSprites != null && cachedSprites.Length > 0)
+                    m.body.sprite = SpriteFor(newPos, cachedSprites);
+            }
+
             float offsetX = Mathf.Sin(t * swaySpeed * m.speedMul + m.phase) * swayAmplitude;
             m.tf.position = new Vector3(m.basePos.x + offsetX, m.basePos.y, m.tf.position.z);
 
@@ -144,39 +180,47 @@ public class createMonster : MonoBehaviour
 
 
     // 產生一個新位置：選怪物最少的方向區塊，在內外圈之間取點，並和其他怪物保持距離
-    Vector2 NewMonsterPos()
+    Vector2 NewMonsterPos(Vector2 spawnCenter, float minRadius, int ignoreIndex = -1)
     {
         int sectorCount = Mathf.Max(1, sectors);
         int[] counts = new int[sectorCount];
-        foreach (var p in monstersPos)
-            counts[SectorOf(p, sectorCount)]++;
+        for (int i = 0; i < monstersPos.Count; i++)
+        {
+            if (i == ignoreIndex) continue;
+            counts[SectorOf(monstersPos[i], spawnCenter, sectorCount)]++;
+        }
         int min = counts.Min();
         var candidates = Enumerable.Range(0, sectorCount).Where(i => counts[i] == min).ToList();
         int sector = candidates[Random.Range(0, candidates.Count)];
 
         float sectorSize = Mathf.PI * 2f / sectorCount;
-        Vector2 best = center;
+        Vector2 best = spawnCenter;
         float bestGap = -1f;
         for (int tries = 0; tries < 30; tries++)
         {
             float ang = (sector + Random.value) * sectorSize;
             // 面積均勻地在內外圈之間取半徑比例
-            float rIn = Mathf.Clamp01(innerRadius / Mathf.Max(0.01f, Mathf.Min(outerRadiusX, outerRadiusY)));
+            float rIn = Mathf.Clamp01(minRadius / Mathf.Max(0.01f, Mathf.Min(outerRadiusX, outerRadiusY)));
             float t = Mathf.Sqrt(Random.Range(rIn * rIn, 1f));
-            Vector2 pos = center + new Vector2(Mathf.Cos(ang) * outerRadiusX, Mathf.Sin(ang) * outerRadiusY) * t;
+            Vector2 pos = spawnCenter + new Vector2(Mathf.Cos(ang) * outerRadiusX, Mathf.Sin(ang) * outerRadiusY) * t;
 
             float gap = float.MaxValue;
-            foreach (var q in monstersPos) gap = Mathf.Min(gap, (q - pos).magnitude);
-            gap = Mathf.Min(gap, (playerControl.playerPos - pos).magnitude + minSpacing - 2f); // 別生在玩家腳邊
+            for (int i = 0; i < monstersPos.Count; i++)
+            {
+                if (i == ignoreIndex) continue;
+                gap = Mathf.Min(gap, (monstersPos[i] - pos).magnitude);
+            }
+            gap = Mathf.Min(gap, (spawnCenter - pos).magnitude + minSpacing - 2f); // 別生在玩家腳邊
+            gap = Mathf.Min(gap, pos.magnitude + minSpacing - 2.5f);               // 別生在中心傳送門上
             if (gap >= minSpacing) return pos;
             if (gap > bestGap) { bestGap = gap; best = pos; }
         }
         return best;   // 太擠時退而求其次，選離大家最遠的點
     }
 
-    int SectorOf(Vector2 p, int sectorCount)
+    int SectorOf(Vector2 p, Vector2 spawnCenter, int sectorCount)
     {
-        Vector2 d = p - center;
+        Vector2 d = p - spawnCenter;
         float ang = Mathf.Atan2(d.y / Mathf.Max(0.01f, outerRadiusY), d.x / Mathf.Max(0.01f, outerRadiusX));
         if (ang < 0) ang += Mathf.PI * 2f;
         return Mathf.Clamp((int)(ang / (Mathf.PI * 2f / sectorCount)), 0, sectorCount - 1);
