@@ -89,42 +89,31 @@ public class playerControl : MonoBehaviour
         if (!isTalking)
         {
             animator.speed = 1;
-            // 觸控搖桿：取比較大的那個方向（和鍵盤一樣一次只走上下左右其中一個方向）
             Vector2 joy = touchJoystick.Direction;
-            bool jUp = false, jDown = false, jLeft = false, jRight = false;
             if (joy != Vector2.zero)
             {
-                if (Mathf.Abs(joy.y) >= Mathf.Abs(joy.x)) { jUp = joy.y > 0; jDown = joy.y < 0; }
-                else { jRight = joy.x > 0; jLeft = joy.x < 0; }
+                // 搖桿支援 360 度各方向自由移動，速度依推動幅度線性調整
+                transform.Translate(joy.x / 15f, joy.y / 15f, 0);
+                animator.speed = Mathf.Clamp(joy.magnitude, 0.4f, 1f);
             }
-            if (Input.GetKey(KeyCode.W) || jUp)
+            else if (Input.GetKey(KeyCode.W))
             {
                 transform.Translate(0, 1 / 15f, 0);
-                //rigidbody2D.AddForce(new Vector2(0, 1) * 50);
             }
-            else if (Input.GetKey(KeyCode.A) || jLeft)
+            else if (Input.GetKey(KeyCode.A))
             {
                 transform.Translate(-1 / 15f, 0, 0);
-                //rigidbody2D.AddForce(new Vector2(-1, 0) * 50);
             }
-            else if (Input.GetKey(KeyCode.S) || jDown)
+            else if (Input.GetKey(KeyCode.S))
             {
                 transform.Translate(0, -1 / 15f, 0);
-                //rigidbody2D.AddForce(new Vector2(0, -1) * 50);
             }
-            else if (Input.GetKey(KeyCode.D) || jRight)
+            else if (Input.GetKey(KeyCode.D))
             {
                 transform.Translate(1 / 15f, 0, 0);
-                //rigidbody2D.AddForce(new Vector2(1, 0) * 50);
             }
-            //if (rigidbody2D.totalForce.magnitude == 0)
-            //{
-            //    rigidbody2D.velocity *= 0f;
-            //}
             else
             {
-                //if(rigidbody2D.velocity.magnitude>0)
-                //rigidbody2D.velocity = Vector2.zero;
                 animator.speed = 0;
             }
         }

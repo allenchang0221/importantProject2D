@@ -18,7 +18,8 @@ public class touchJoystick : MonoBehaviour, IPointerDownHandler, IDragHandler, I
 
     const float BaseSize = 280f;     // 搖桿底座直徑（以 1920×1080 為基準）
     const float KnobSize = 120f;
-    const float DeadZone = 0.2f;
+    const float DeadZone = 0.08f;    // 較小的死區，輕推就有反應
+    const float FullSpeedRatio = 0.70f; // 拖到 70% 半徑即達滿速，手機操作更靈敏
 
     static touchJoystick instance;
     GameObject canvasGO;
@@ -80,9 +81,22 @@ public class touchJoystick : MonoBehaviour, IPointerDownHandler, IDragHandler, I
         Vector2 local;
         if (!RectTransformUtility.ScreenPointToLocalPointInRectangle(baseRT, e.position, e.pressEventCamera, out local)) return;
         float radius = BaseSize * 0.5f;
-        Vector2 v = Vector2.ClampMagnitude(local / radius, 1f);
-        knobRT.anchoredPosition = v * (radius - KnobSize * 0.35f);
-        Direction = v.magnitude < DeadZone ? Vector2.zero : v;
+        Vector2 raw = local / radius;
+        Vector2 clamped = Vector2.ClampMagnitude(raw, 1f);
+        knobRT.anchoredPosition = clamped * (radius - KnobSize * 0.35f);
+
+        float mag = clamped.magnitude;
+        if (mag < DeadZone)
+        {
+            Direction = Vector2.zero;
+        }
+        else
+        {
+            // 扣除死區並縮放到 FullSpeedRatio，讓所有角度都能線性、靈敏地達到滿速
+            float scaled = Mathf.Clamp01((mag - DeadZone) / (FullSpeedRatio - DeadZone));
+            Direction = clamped.normalized * scaled;
+        }
+
         knobImg.color = new Color(1f, 1f, 1f, 0.95f);
         baseImg.color = new Color(1f, 1f, 1f, 0.55f);
     }
