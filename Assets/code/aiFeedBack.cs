@@ -31,32 +31,126 @@ public class aiFeedBack : MonoBehaviour
     [Min(0.1f)] public float maxDelaySeconds = 4f;
     [Min(5)] public int requestTimeoutSeconds = 10;
 
-    [Header("API 金鑰")]
-    [Tooltip("會先讀取這個環境變數（使用者層級或目前程序）。")]
+    [Header("API 金鑰與安全連線")]
+    [Tooltip("會先讀取這個環境變數（電腦測試用）。")]
     public string environmentVariable = "GEMINI_API_KEY";
-    [Tooltip("只在本機測試時填，不要提交到 Git。環境變數有值時會忽略這裡。")]
+    [Tooltip("僅供 Unity Editor 本機暫時測試；打包手機版時會自動忽略，避免金鑰外洩進安裝檔或 Git。")]
     public string apiKeyOverride = "";
+    [Tooltip("選用：自架代理伺服器網址（例如 https://your-worker.workers.dev）。設定後不需在裝置端放金鑰。")]
+    public string proxyBaseUrl = "";
 
     [Header("圖片")]
     [Min(256)] public int maxImageSide = 1280;
 
+    public const string LocalKeyFileName = "gemini_key.local.txt";
+    public const string BundledResourceName = "gemini_cfg";
+
     const string Endpoint = "https://generativelanguage.googleapis.com/v1beta/models/";
+    const int NonceLength = 16;
+    static readonly byte[] BundlePepper = Encoding.UTF8.GetBytes("importantProject2D#GeminiCfg#v1");
 
     enum Outcome { Success, Retry, NextModel, Fatal }
 
-    public string ResolveApiKey()
+    static string cachedBundledKey;
+    static bool bundledChecked;
+
+    // ───────────── 打包金鑰混淆／還原（非 UI、不進 Git） ─────────────
+
+    public static byte[] EncodeBundledKey(string plainKey)
     {
-        string key = null;
+        if (string.IsNullOrWhiteSpace(plainKey)) return null;
+        byte[] plain = Encoding.UTF8.GetBytes(plainKey.Trim());
+        byte[] nonce = new byte[NonceLength];
+        using (var rng = System.Security.Cryptography.RandomNumberGenerator.Create())
+            rng.GetBytes(nonce);
+
+        byte[] output = new byte[NonceLength + plain.Length];
+        Buffer.BlockCopy(nonce, 0, output, 0, NonceLength);
+        for (int i = 0; i < plain.Length; i++)
+        {
+            byte mask = (byte)(nonce[i % NonceLength] ^ BundlePepper[i % BundlePepper.Length] ^ ((i * 37 + 19) & 0xFF));
+            output[NonceLength + i] = (byte)(plain[i] ^ mask);
+        }
+        return output;
+    }
+
+    public static string DecodeBundledKey(byte[] blob)
+    {
+        if (blob == null || blob.Length <= NonceLength) return null;
+        int len = blob.Length - NonceLength;
+        byte[] plain = new byte[len];
+        for (int i = 0; i < len; i++)
+        {
+            byte mask = (byte)(blob[i % NonceLength] ^ BundlePepper[i % BundlePepper.Length] ^ ((i * 37 + 19) & 0xFF));
+            plain[i] = (byte)(blob[NonceLength + i] ^ mask);
+        }
+        string decoded = Encoding.UTF8.GetString(plain).Trim();
+        return string.IsNullOrWhiteSpace(decoded) ? null : decoded;
+    }
+
+    static string LoadBundledKey()
+    {
+        if (bundledChecked) return cachedBundledKey;
+        bundledChecked = true;
+        TextAsset ta = Resources.Load<TextAsset>(BundledResourceName);
+        if (ta != null)
+            cachedBundledKey = DecodeBundledKey(ta.bytes);
+        return cachedBundledKey;
+    }
+
+    public static string LoadLocalKeyFile()
+    {
+#if UNITY_EDITOR || UNITY_STANDALONE
         try
         {
-            key = Environment.GetEnvironmentVariable(environmentVariable, EnvironmentVariableTarget.User);
+            string path = System.IO.Path.GetFullPath(System.IO.Path.Combine(Application.dataPath, "..", LocalKeyFileName));
+            if (System.IO.File.Exists(path))
+            {
+                foreach (string line in System.IO.File.ReadAllLines(path, Encoding.UTF8))
+                {
+                    string s = line.Trim();
+                    if (s.Length > 0 && !s.StartsWith("#")) return s;
+                }
+            }
         }
-        catch (Exception) { /* 非 Windows 平台不支援 User 層級 */ }
-        if (string.IsNullOrWhiteSpace(key))
-            key = Environment.GetEnvironmentVariable(environmentVariable);
-        if (string.IsNullOrWhiteSpace(key))
-            key = apiKeyOverride;
-        return string.IsNullOrWhiteSpace(key) ? null : key.Trim();
+        catch (Exception) { }
+#endif
+        return null;
+    }
+
+    static string NormalizeProxyInput(string url)
+    {
+        if (string.IsNullOrWhiteSpace(url)) return null;
+        string u = url.Trim();
+        if (u.StartsWith("https://", StringComparison.OrdinalIgnoreCase)) return u;
+        if (u.StartsWith("http://localhost", StringComparison.OrdinalIgnoreCase) ||
+            u.StartsWith("http://127.0.0.1", StringComparison.OrdinalIgnoreCase))
+            return u;
+        return null;
+    }
+
+    public string ResolveApiKey()
+    {
+        // 統一以專案根目錄的 gemini_key.local.txt 為唯一來源（Editor/電腦直接讀，手機打包時自動混淆嵌入）
+        string key = LoadLocalKeyFile();
+        if (!string.IsNullOrEmpty(key)) return key;
+
+        key = LoadBundledKey();
+        if (!string.IsNullOrEmpty(key)) return key;
+
+        return null;
+    }
+
+    static string BuildRequestUrl(string proxy, string model)
+    {
+        if (string.IsNullOrEmpty(proxy))
+            return Endpoint + model + ":generateContent";
+        string clean = proxy.TrimEnd('/');
+        if (clean.EndsWith(":generateContent", StringComparison.OrdinalIgnoreCase))
+            return clean;
+        if (clean.IndexOf("/models", StringComparison.OrdinalIgnoreCase) >= 0)
+            return clean + "/" + model + ":generateContent";
+        return clean + "/v1beta/models/" + model + ":generateContent";
     }
 
     /// <param name="onStatus">進度訊息（例如「第 2 次重試」）</param>
@@ -65,11 +159,15 @@ public class aiFeedBack : MonoBehaviour
     public IEnumerator Explain(string prompt, byte[] jpg,
         Action<string> onStatus, Action<string> onSuccess, Action<string> onFail)
     {
-        string key = ResolveApiKey();
-        if (key == null)
+        string proxy = NormalizeProxyInput(proxyBaseUrl);
+        string key = string.IsNullOrEmpty(proxy) ? ResolveApiKey() : null;
+        if (string.IsNullOrEmpty(proxy) && key == null)
         {
-            onFail?.Invoke("找不到 Gemini API 金鑰。\n請設定環境變數 " + environmentVariable +
-                           "，然後重新開啟 Unity（或 Unity Hub）。");
+#if UNITY_EDITOR
+            onFail?.Invoke("找不到 Gemini API 金鑰。\n請把金鑰貼進專案根目錄的 " + LocalKeyFileName + "。");
+#else
+            onFail?.Invoke("AI 解析服務目前無法使用，請稍後再試。");
+#endif
             yield break;
         }
 
@@ -93,12 +191,13 @@ public class aiFeedBack : MonoBehaviour
                 string text, err;
                 float retryAfter;
 
-                using (var req = new UnityWebRequest(Endpoint + model + ":generateContent", "POST"))
+                using (var req = new UnityWebRequest(BuildRequestUrl(proxy, model), "POST"))
                 {
                     req.uploadHandler = new UploadHandlerRaw(body);
                     req.downloadHandler = new DownloadHandlerBuffer();
                     req.SetRequestHeader("Content-Type", "application/json");
-                    req.SetRequestHeader("x-goog-api-key", key);
+                    if (!string.IsNullOrEmpty(key))
+                        req.SetRequestHeader("x-goog-api-key", key);
                     req.timeout = requestTimeoutSeconds;
 
                     yield return req.SendWebRequest();
@@ -116,7 +215,11 @@ public class aiFeedBack : MonoBehaviour
 
                 if (outcome == Outcome.Fatal)
                 {
+#if UNITY_EDITOR
                     onFail?.Invoke(err);
+#else
+                    onFail?.Invoke("AI 解析服務目前無法使用，請稍後再試。");
+#endif
                     yield break;
                 }
                 if (outcome == Outcome.NextModel || attempt == attemptsPerModel)

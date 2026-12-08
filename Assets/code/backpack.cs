@@ -281,12 +281,8 @@ public class backpack : MonoBehaviour
     static Sprite LoadBagSprite()
     {
         Sprite s = Resources.Load<Sprite>("bapackBack");
-#if UNITY_EDITOR
         if (s == null)
-            s = UnityEditor.AssetDatabase.LoadAssetAtPath<Sprite>("Assets/object/bapackBack.png");
-#endif
-        if (s == null)
-            Debug.LogWarning("找不到 bapackBack.png（若要打包遊戲，請把它移到 Assets/Resources/）");
+            Debug.LogWarning("找不到 Resources/bapackBack.png，背包將使用純色底框。");
         return s;
     }
 
@@ -330,6 +326,8 @@ public class backpack : MonoBehaviour
         var bagImg = bagRect.gameObject.AddComponent<Image>();
         bagImg.sprite = LoadBagSprite();
         bagImg.preserveAspect = true;
+        if (bagImg.sprite == null)
+            bagImg.color = new Color(0.38f, 0.22f, 0.12f, 0.96f);
 
         // 關閉鈕（背包右上角）
         var close = NewButton(bagRect, "X", new Color(0.45f, 0.15f, 0.1f, 1f), ClosePanel, 34);
