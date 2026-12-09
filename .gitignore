@@ -74,7 +74,8 @@ crashlytics-build.properties
 /[Aa]ssets/[Ss]treamingAssets/aa.meta
 /[Aa]ssets/[Ss]treamingAssets/aa/*
 
-# Local Gemini API key & transient build-time bundle (never commit)
+# Local plaintext Gemini key & transient build-time bundle (never commit)
 gemini_key.local.txt
+# gemini_key.enc is encrypted and intentionally tracked for device sync.
 /[Aa]ssets/[Rr]esources/gemini_cfg.bytes
 /[Aa]ssets/[Rr]esources/gemini_cfg.bytes.meta

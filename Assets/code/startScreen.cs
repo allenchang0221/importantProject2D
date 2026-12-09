@@ -34,6 +34,9 @@ public class startScreen : MonoBehaviour
 
     Font font;
     GameObject canvasGO;
+    GameObject keyDialog;
+    InputField passphraseInput;
+    Text keyErrorText;
 
     void Awake()
     {
@@ -62,8 +65,49 @@ public class startScreen : MonoBehaviour
     void StartGame()
     {
         if (studyGuard.IsBlocked) return;
+        keyDialog.SetActive(true);
+        passphraseInput.text = "";
+        keyErrorText.text = "";
+        passphraseInput.ActivateInputField();
+    }
+
+    void ConfirmPassphrase()
+    {
+        string passphrase = passphraseInput.text;
+        try
+        {
+            if (!string.Equals(passphrase, GeminiKeyEncryption.ProductPassphrase, System.StringComparison.Ordinal))
+                throw new System.Security.Cryptography.CryptographicException();
+            GeminiKeyEncryption.SetPassphrase(passphrase);
+            if (GeminiKeyEncryption.HasEncryptedKeyFile())
+            {
+                string path = System.IO.Path.GetFullPath(System.IO.Path.Combine(Application.dataPath, "..", "gemini_key.enc"));
+                string key = GeminiKeyEncryption.Decrypt(System.IO.File.ReadAllText(path));
+                if (string.IsNullOrEmpty(key)) throw new System.Security.Cryptography.CryptographicException();
+            }
+            keyDialog.SetActive(false);
+            EnterHome();
+        }
+        catch
+        {
+            GeminiKeyEncryption.SetPassphrase(null);
+            keyErrorText.text = "產品金鑰錯誤，請重新輸入。";
+            passphraseInput.Select();
+            passphraseInput.ActivateInputField();
+        }
+    }
+
+    void EnterHome()
+    {
         playerControl.playerPos = new Vector2(0f, 0f);
         SceneManager.LoadScene(HomeScene);
+    }
+
+    void ContinueWithoutProductKey()
+    {
+        GeminiKeyEncryption.SetPassphrase(null);
+        keyDialog.SetActive(false);
+        EnterHome();
     }
 
     void BuildUI()
@@ -129,7 +173,67 @@ public class startScreen : MonoBehaviour
         var note = NewText(card, "提示：複製存檔代碼（上傳）後，會自動清除目前的本機玩家紀錄", 22, TextAnchor.MiddleCenter, TextDim);
         Place(note.rectTransform, 0.06f, 0.94f, 0.04f, 0.13f);
 
+        BuildKeyDialog();
         canvasGO.SetActive(false);
+    }
+
+    void BuildKeyDialog()
+    {
+        keyDialog = new GameObject("ProductKeyDialog", typeof(RectTransform));
+        keyDialog.transform.SetParent(canvasGO.transform, false);
+        var shade = keyDialog.AddComponent<Image>();
+        shade.color = new Color(0f, 0f, 0f, 0.72f);
+        Stretch((RectTransform)keyDialog.transform);
+
+        var panel = NewUI("Panel", keyDialog.transform);
+        panel.anchorMin = panel.anchorMax = panel.pivot = new Vector2(0.5f, 0.5f);
+        panel.sizeDelta = new Vector2(760f, 560f);
+        panel.gameObject.AddComponent<Image>().color = new Color(CardBg.r, CardBg.g, CardBg.b, 1f);
+        var heading = NewText(panel, "輸入產品金鑰", 42, TextAnchor.MiddleCenter, TextMain);
+        Place(heading.rectTransform, 0.06f, 0.94f, 0.80f, 0.95f);
+        var hint = NewText(panel, "輸入可享有完整功能", 24, TextAnchor.MiddleCenter, TextDim);
+        Place(hint.rectTransform, 0.06f, 0.94f, 0.65f, 0.78f);
+
+        var inputRect = NewUI("PassphraseInput", panel);
+        inputRect.anchorMin = inputRect.anchorMax = inputRect.pivot = new Vector2(0.5f, 0.5f);
+        inputRect.anchoredPosition = new Vector2(0f, 20f);
+        inputRect.sizeDelta = new Vector2(600f, 74f);
+        var inputImage = inputRect.gameObject.AddComponent<Image>();
+        inputImage.color = new Color(0.96f, 0.91f, 0.79f, 1f);
+        passphraseInput = inputRect.gameObject.AddComponent<InputField>();
+        passphraseInput.contentType = InputField.ContentType.Standard;
+        passphraseInput.lineType = InputField.LineType.SingleLine;
+        passphraseInput.targetGraphic = inputImage;
+        var inputText = NewText(inputRect, "", 28, TextAnchor.MiddleLeft, new Color(0.18f, 0.12f, 0.08f));
+        Stretch(inputText.rectTransform);
+        inputText.rectTransform.offsetMin = new Vector2(18f, 8f);
+        inputText.rectTransform.offsetMax = new Vector2(-18f, -8f);
+        passphraseInput.textComponent = inputText;
+        var placeholder = NewText(inputRect, "同步密碼", 26, TextAnchor.MiddleLeft, new Color(0.48f, 0.40f, 0.32f));
+        Stretch(placeholder.rectTransform);
+        placeholder.rectTransform.offsetMin = new Vector2(18f, 8f);
+        placeholder.rectTransform.offsetMax = new Vector2(-18f, -8f);
+        passphraseInput.placeholder = placeholder;
+        passphraseInput.onValueChanged.AddListener(_ => passphraseInput.ForceLabelUpdate());
+
+        keyErrorText = NewText(panel, "", 22, TextAnchor.MiddleCenter, new Color(1f, 0.48f, 0.34f));
+        Place(keyErrorText.rectTransform, 0.08f, 0.92f, 0.22f, 0.29f);
+        var skip = NewButton(panel, "不輸入繼續", AccentSub, ContinueWithoutProductKey, 24);
+        var skipRect = (RectTransform)skip.transform;
+        skipRect.anchorMin = skipRect.anchorMax = skipRect.pivot = new Vector2(0.5f, 0.5f);
+        skipRect.anchoredPosition = new Vector2(0f, -70f);
+        skipRect.sizeDelta = new Vector2(560f, 58f);
+        var confirm = NewButton(panel, "確認並進入", Accent, ConfirmPassphrase, 28);
+        var confirmRect = (RectTransform)confirm.transform;
+        confirmRect.anchorMin = confirmRect.anchorMax = confirmRect.pivot = new Vector2(0.5f, 0.5f);
+        confirmRect.anchoredPosition = new Vector2(150f, -220f);
+        confirmRect.sizeDelta = new Vector2(270f, 72f);
+        var cancel = NewButton(panel, "取消", AccentSub, () => keyDialog.SetActive(false), 28);
+        var cancelRect = (RectTransform)cancel.transform;
+        cancelRect.anchorMin = cancelRect.anchorMax = cancelRect.pivot = new Vector2(0.5f, 0.5f);
+        cancelRect.anchoredPosition = new Vector2(-150f, -220f);
+        cancelRect.sizeDelta = new Vector2(230f, 72f);
+        keyDialog.SetActive(false);
     }
 
     Button NewIconButton(Transform parent, string title, string subtitle, Color bg, Texture2D iconTex, UnityAction onClick)

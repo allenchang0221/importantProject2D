@@ -15,6 +15,10 @@ public class gotoOutDoor : MonoBehaviour
     [Tooltip("按鈕在傳送門圖片上緣再往上多高（世界座標）")]
     public float buttonHeight = 0.3f;
     public KeyCode hotkey = KeyCode.E;
+    [Tooltip("Leave empty to use this portal object's name as the destination scene.")]
+    public string destinationScene = "";
+    [Tooltip("Leave empty to use the default label for the destination.")]
+    public string buttonText = "";
 
     GameObject player;
     public ParticleSystem particle;
@@ -155,10 +159,11 @@ public class gotoOutDoor : MonoBehaviour
 
     public void Teleport()
     {
+        string targetScene = string.IsNullOrWhiteSpace(destinationScene) ? gameObject.name : destinationScene.Trim();
         playerControl.playerPos = new Vector2(0, 0);
-        if (gameObject.name == "home")
+        if (targetScene == "home")
             playerControl.playerPos = new Vector2(0, 23);
-        SceneManager.LoadScene(gameObject.name);
+        SceneManager.LoadScene(targetScene);
     }
 
     public void gotoBapabapack()
@@ -168,6 +173,7 @@ public class gotoOutDoor : MonoBehaviour
 
     string DestinationLabel()
     {
+        if (!string.IsNullOrWhiteSpace(buttonText)) return buttonText;
         switch (gameObject.name)
         {
             case "home": return "Back to the Homepage";

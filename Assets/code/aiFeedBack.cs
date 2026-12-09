@@ -104,6 +104,12 @@ public class aiFeedBack : MonoBehaviour
         try
         {
             string path = System.IO.Path.GetFullPath(System.IO.Path.Combine(Application.dataPath, "..", LocalKeyFileName));
+            string encryptedPath = System.IO.Path.GetFullPath(System.IO.Path.Combine(Application.dataPath, "..", "gemini_key.enc"));
+            if (System.IO.File.Exists(encryptedPath))
+            {
+                string encrypted = GeminiKeyEncryption.Decrypt(System.IO.File.ReadAllText(encryptedPath, Encoding.UTF8));
+                if (!string.IsNullOrWhiteSpace(encrypted)) return encrypted.Trim();
+            }
             if (System.IO.File.Exists(path))
             {
                 foreach (string line in System.IO.File.ReadAllLines(path, Encoding.UTF8))
@@ -163,11 +169,7 @@ public class aiFeedBack : MonoBehaviour
         string key = string.IsNullOrEmpty(proxy) ? ResolveApiKey() : null;
         if (string.IsNullOrEmpty(proxy) && key == null)
         {
-#if UNITY_EDITOR
-            onFail?.Invoke("找不到 Gemini API 金鑰。\n請把金鑰貼進專案根目錄的 " + LocalKeyFileName + "。");
-#else
-            onFail?.Invoke("AI 解析服務目前無法使用，請稍後再試。");
-#endif
+            onFail?.Invoke("未輸入產品金鑰，輸入後享有完整功能");
             yield break;
         }
 
