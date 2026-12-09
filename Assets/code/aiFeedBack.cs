@@ -169,7 +169,7 @@ public class aiFeedBack : MonoBehaviour
         string key = string.IsNullOrEmpty(proxy) ? ResolveApiKey() : null;
         if (string.IsNullOrEmpty(proxy) && key == null)
         {
-            onFail?.Invoke("未輸入產品金鑰，輸入後享有完整功能");
+            onFail?.Invoke("請輸入產品金鑰享有完整功能");
             yield break;
         }
 

@@ -117,7 +117,9 @@ public sealed class statueAdvisor : MonoBehaviour
             {
                 requestRunning = false;
                 lastHistoryKey = null;
-                cachedAdvice = "暫時無法取得建議，請確認 AI API 設定後再靠近石像。";
+                cachedAdvice = error == "請輸入產品金鑰享有完整功能"
+                    ? "請輸入產品金鑰享有完整功能"
+                    : "暫時無法取得建議，請確認 AI API 設定後再靠近石像。";
                 if (nearStatue && message != null) SetMessage(cachedAdvice);
                 Debug.LogWarning("Statue advisor request failed: " + error);
             }));

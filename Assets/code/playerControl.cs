@@ -17,6 +17,7 @@ public class playerControl : MonoBehaviour
     TextMeshProUGUI textBoxContain, textBoxContainControl = null;
     GameObject controlNPC = null, controlTextBox;
     Animator animator;
+    Vector2 movementVelocity;
     int idx = 0;
     bool dialogAuto = false;
     string[] data;
@@ -42,6 +43,7 @@ public class playerControl : MonoBehaviour
     // Update is called once per frame
     void Update()
     {
+        movementVelocity = Vector2.zero;
         if (studyGuard.IsBlocked) return;
         clock++;
         if (isTalking && controlNPC == null)
@@ -95,30 +97,36 @@ public class playerControl : MonoBehaviour
             Vector2 joy = touchJoystick.Direction;
             if (joy != Vector2.zero)
             {
-                // 搖桿支援 360 度各方向自由移動，速度依推動幅度線性調整
-                transform.Translate(joy.x / 15f, joy.y / 15f, 0);
+                // 交由 Rigidbody2D 移動，確保牆壁碰撞生效。
+                movementVelocity = joy * 4f;
                 animator.speed = Mathf.Clamp(joy.magnitude, 0.4f, 1f);
             }
             else if (Input.GetKey(KeyCode.W))
             {
-                transform.Translate(0, 1 / 15f, 0);
+                movementVelocity = Vector2.up * 4f;
             }
             else if (Input.GetKey(KeyCode.A))
             {
-                transform.Translate(-1 / 15f, 0, 0);
+                movementVelocity = Vector2.left * 4f;
             }
             else if (Input.GetKey(KeyCode.S))
             {
-                transform.Translate(0, -1 / 15f, 0);
+                movementVelocity = Vector2.down * 4f;
             }
             else if (Input.GetKey(KeyCode.D))
             {
-                transform.Translate(1 / 15f, 0, 0);
+                movementVelocity = Vector2.right * 4f;
             }
             else
             {
                 animator.speed = 0;
             }
         }
+    }
+
+    void FixedUpdate()
+    {
+        if (rigidbody2D == null || movementVelocity == Vector2.zero) return;
+        rigidbody2D.MovePosition(rigidbody2D.position + movementVelocity * Time.fixedDeltaTime);
     }
 }
