@@ -37,8 +37,25 @@ public class playerControl : MonoBehaviour
         data = dialogText.Replace("\r", "").Split("\n", StringSplitOptions.RemoveEmptyEntries);
 
         if (SceneManager.GetActiveScene().name == "home")
+        {
+            EnsureUpperHomeWallColliders();
             gameObject.AddComponent<statueAdvisor>();
+        }
     }
+
+    void EnsureUpperHomeWallColliders()
+    {
+        // 石像上方橫向磚牆有部分裝飾磚未配置碰撞器，補齊缺漏以封住穿越缺口。
+        foreach (Transform tile in FindObjectsOfType<Transform>())
+        {
+            if (!tile.name.Contains("Wall") || tile.position.x < -9f || tile.position.x > 10f ||
+                tile.position.y < 14f || tile.position.y > 16f || tile.GetComponent<Collider2D>() != null)
+                continue;
+
+            tile.gameObject.AddComponent<BoxCollider2D>();
+        }
+    }
+
     int clock = 0, subStringIdx = 0;
     // Update is called once per frame
     void Update()
