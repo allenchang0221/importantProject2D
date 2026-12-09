@@ -76,6 +76,7 @@ crashlytics-build.properties
 
 # Local plaintext Gemini key & transient build-time bundle (never commit)
 gemini_key.local.txt
-# gemini_key.enc is encrypted and intentionally tracked for device sync.
+# Encrypted Gemini key is intentionally versioned for device sync.
+!gemini_key.enc
 /[Aa]ssets/[Rr]esources/gemini_cfg.bytes
 /[Aa]ssets/[Rr]esources/gemini_cfg.bytes.meta
