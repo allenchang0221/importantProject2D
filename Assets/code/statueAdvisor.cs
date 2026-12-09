@@ -71,11 +71,25 @@ public sealed class statueAdvisor : MonoBehaviour
             message.color = nearStatue ? TextColor : MutedColor;
             message.alignment = nearStatue ? TextAnchor.UpperLeft : TextAnchor.MiddleCenter;
 
-            if (!nearStatue) SetMessage("...");
-            else ShowAdvice();
+            if (nearStatue) ShowAdvice();
+            else SetMessage("...");
         }
 
-        PositionDialogueBox();
+        bool shouldShow = IsStatueOnScreen();
+        if (canvas.gameObject.activeSelf != shouldShow)
+            canvas.gameObject.SetActive(shouldShow);
+
+        if (shouldShow) PositionDialogueBox();
+    }
+
+    bool IsStatueOnScreen()
+    {
+        if (sceneCamera == null) sceneCamera = Camera.main;
+        if (sceneCamera == null || statue == null) return false;
+
+        Vector3 viewportPoint = sceneCamera.WorldToViewportPoint(statue.position);
+        return viewportPoint.z > 0f && viewportPoint.x >= 0f && viewportPoint.x <= 1f &&
+            viewportPoint.y >= 0f && viewportPoint.y <= 1f;
     }
 
     void ShowAdvice()
@@ -219,6 +233,7 @@ public sealed class statueAdvisor : MonoBehaviour
         message.raycastTarget = false;
         SetMessage("...");
         PositionDialogueBox();
+        canvas.gameObject.SetActive(false);
     }
 
     void SetMessage(string value)
