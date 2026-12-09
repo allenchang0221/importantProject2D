@@ -440,7 +440,7 @@ MonoBehaviour:
   m_text: "\u984C\u76EE\u3000<size=80%><color=#94A3B8>\u9EDE\u4E00\u4E0B\u653E\u5927</color></size>"
   m_isRightToLeft: 0
   m_fontAsset: {fileID: 11400000, guid: a00cb68c4813f3548ac87cee684697d9, type: 2}
-  m_sharedMaterial: {fileID: -6142707956557054925, guid: a00cb68c4813f3548ac87cee684697d9, type: 2}
+  m_sharedMaterial: {fileID: 1385065401091323350, guid: a00cb68c4813f3548ac87cee684697d9, type: 2}
   m_fontSharedMaterials: []
   m_fontMaterial: {fileID: 0}
   m_fontMaterials: []
@@ -470,7 +470,7 @@ MonoBehaviour:
   m_enableAutoSizing: 0
   m_fontSizeMin: 18
   m_fontSizeMax: 72
-  m_fontStyle: 1
+  m_fontStyle: 0
   m_HorizontalAlignment: 1
   m_VerticalAlignment: 4096
   m_textAlignment: 65535
@@ -574,7 +574,7 @@ MonoBehaviour:
   m_text: "\u89E3\u6790\u6703\u986F\u793A\u5728\u9019\u88E1\u2026"
   m_isRightToLeft: 0
   m_fontAsset: {fileID: 11400000, guid: a00cb68c4813f3548ac87cee684697d9, type: 2}
-  m_sharedMaterial: {fileID: -6142707956557054925, guid: a00cb68c4813f3548ac87cee684697d9, type: 2}
+  m_sharedMaterial: {fileID: 1385065401091323350, guid: a00cb68c4813f3548ac87cee684697d9, type: 2}
   m_fontSharedMaterials: []
   m_fontMaterial: {fileID: 0}
   m_fontMaterials: []
@@ -830,7 +830,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: 
   m_Material: {fileID: 0}
-  m_Color: {r: 0.11764706, g: 0.16078432, b: 0.23137255, a: 0.9607843}
+  m_Color: {r: 0.31, g: 0.20, b: 0.13, a: 0.9607843}
   m_RaycastTarget: 0
   m_RaycastPadding: {x: 0, y: 0, z: 0, w: 0}
   m_Maskable: 1
@@ -915,7 +915,7 @@ MonoBehaviour:
   m_text: 
   m_isRightToLeft: 0
   m_fontAsset: {fileID: 11400000, guid: a00cb68c4813f3548ac87cee684697d9, type: 2}
-  m_sharedMaterial: {fileID: -6142707956557054925, guid: a00cb68c4813f3548ac87cee684697d9, type: 2}
+  m_sharedMaterial: {fileID: 1385065401091323350, guid: a00cb68c4813f3548ac87cee684697d9, type: 2}
   m_fontSharedMaterials: []
   m_fontMaterial: {fileID: 0}
   m_fontMaterials: []
@@ -1124,7 +1124,7 @@ MonoBehaviour:
   m_text: "\u9EDE\u4EFB\u4F55\u5730\u65B9\u6216\u6309 Esc \u95DC\u9589"
   m_isRightToLeft: 0
   m_fontAsset: {fileID: 11400000, guid: a00cb68c4813f3548ac87cee684697d9, type: 2}
-  m_sharedMaterial: {fileID: -6142707956557054925, guid: a00cb68c4813f3548ac87cee684697d9, type: 2}
+  m_sharedMaterial: {fileID: 1385065401091323350, guid: a00cb68c4813f3548ac87cee684697d9, type: 2}
   m_fontSharedMaterials: []
   m_fontMaterial: {fileID: 0}
   m_fontMaterials: []
@@ -1258,7 +1258,7 @@ MonoBehaviour:
   m_text: "\u7E7C\u7E8C  \u2192"
   m_isRightToLeft: 0
   m_fontAsset: {fileID: 11400000, guid: a00cb68c4813f3548ac87cee684697d9, type: 2}
-  m_sharedMaterial: {fileID: -6142707956557054925, guid: a00cb68c4813f3548ac87cee684697d9, type: 2}
+  m_sharedMaterial: {fileID: 1385065401091323350, guid: a00cb68c4813f3548ac87cee684697d9, type: 2}
   m_fontSharedMaterials: []
   m_fontMaterial: {fileID: 0}
   m_fontMaterials: []
@@ -1288,7 +1288,7 @@ MonoBehaviour:
   m_enableAutoSizing: 0
   m_fontSizeMin: 18
   m_fontSizeMax: 72
-  m_fontStyle: 1
+  m_fontStyle: 0
   m_HorizontalAlignment: 2
   m_VerticalAlignment: 512
   m_textAlignment: 65535
@@ -1590,7 +1590,7 @@ MonoBehaviour:
   m_text: "Enter \u7E7C\u7E8C"
   m_isRightToLeft: 0
   m_fontAsset: {fileID: 11400000, guid: a00cb68c4813f3548ac87cee684697d9, type: 2}
-  m_sharedMaterial: {fileID: -6142707956557054925, guid: a00cb68c4813f3548ac87cee684697d9, type: 2}
+  m_sharedMaterial: {fileID: 1385065401091323350, guid: a00cb68c4813f3548ac87cee684697d9, type: 2}
   m_fontSharedMaterials: []
   m_fontMaterial: {fileID: 0}
   m_fontMaterials: []
@@ -1760,7 +1760,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: 
   m_Material: {fileID: 0}
-  m_Color: {r: 0.3882353, g: 0.4, b: 0.94509804, a: 1}
+  m_Color: {r: 0.62, g: 0.29, b: 0.16, a: 1}
   m_RaycastTarget: 1
   m_RaycastPadding: {x: 0, y: 0, z: 0, w: 0}
   m_Maskable: 1
@@ -1917,7 +1917,7 @@ MonoBehaviour:
   m_text: "<color=#818CF8>\u25CF</color> \u89E3\u6790"
   m_isRightToLeft: 0
   m_fontAsset: {fileID: 11400000, guid: a00cb68c4813f3548ac87cee684697d9, type: 2}
-  m_sharedMaterial: {fileID: -6142707956557054925, guid: a00cb68c4813f3548ac87cee684697d9, type: 2}
+  m_sharedMaterial: {fileID: 1385065401091323350, guid: a00cb68c4813f3548ac87cee684697d9, type: 2}
   m_fontSharedMaterials: []
   m_fontMaterial: {fileID: 0}
   m_fontMaterials: []
@@ -1947,7 +1947,7 @@ MonoBehaviour:
   m_enableAutoSizing: 0
   m_fontSizeMin: 18
   m_fontSizeMax: 72
-  m_fontStyle: 1
+  m_fontStyle: 0
   m_HorizontalAlignment: 1
   m_VerticalAlignment: 4096
   m_textAlignment: 65535
@@ -2051,7 +2051,7 @@ MonoBehaviour:
   m_text: "\u7B54\u984C\u7D50\u679C"
   m_isRightToLeft: 0
   m_fontAsset: {fileID: 11400000, guid: a00cb68c4813f3548ac87cee684697d9, type: 2}
-  m_sharedMaterial: {fileID: -6142707956557054925, guid: a00cb68c4813f3548ac87cee684697d9, type: 2}
+  m_sharedMaterial: {fileID: 1385065401091323350, guid: a00cb68c4813f3548ac87cee684697d9, type: 2}
   m_fontSharedMaterials: []
   m_fontMaterial: {fileID: 0}
   m_fontMaterials: []
@@ -2081,7 +2081,7 @@ MonoBehaviour:
   m_enableAutoSizing: 1
   m_fontSizeMin: 28
   m_fontSizeMax: 60
-  m_fontStyle: 1
+  m_fontStyle: 0
   m_HorizontalAlignment: 1
   m_VerticalAlignment: 4096
   m_textAlignment: 65535
@@ -2222,7 +2222,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: 
   m_Material: {fileID: 0}
-  m_Color: {r: 0.02, g: 0.04, b: 0.09, a: 0.82}
+  m_Color: {r: 0.12, g: 0.075, b: 0.045, a: 0.82}
   m_RaycastTarget: 1
   m_RaycastPadding: {x: 0, y: 0, z: 0, w: 0}
   m_Maskable: 1
@@ -2375,7 +2375,7 @@ MonoBehaviour:
   m_text: 
   m_isRightToLeft: 0
   m_fontAsset: {fileID: 11400000, guid: a00cb68c4813f3548ac87cee684697d9, type: 2}
-  m_sharedMaterial: {fileID: -6142707956557054925, guid: a00cb68c4813f3548ac87cee684697d9, type: 2}
+  m_sharedMaterial: {fileID: 1385065401091323350, guid: a00cb68c4813f3548ac87cee684697d9, type: 2}
   m_fontSharedMaterials: []
   m_fontMaterial: {fileID: 0}
   m_fontMaterials: []
@@ -2883,7 +2883,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: 
   m_Material: {fileID: 0}
-  m_Color: {r: 0.39, g: 0.4, b: 0.95, a: 0.3}
+  m_Color: {r: 0.76, g: 0.48, b: 0.22, a: 0.3}
   m_RaycastTarget: 0
   m_RaycastPadding: {x: 0, y: 0, z: 0, w: 0}
   m_Maskable: 1
@@ -3057,7 +3057,7 @@ Camera:
   m_Enabled: 1
   serializedVersion: 2
   m_ClearFlags: 1
-  m_BackGroundColor: {r: 0.19215687, g: 0.3019608, b: 0.4745098, a: 0}
+  m_BackGroundColor: {r: 0.31, g: 0.20, b: 0.13, a: 1}
   m_projectionMatrixMode: 1
   m_GateFitMode: 2
   m_FOVAxisMode: 0
@@ -3134,9 +3134,9 @@ MonoBehaviour:
   iconUnanswered: {fileID: 21300000, guid: 657c21e88fd75d546b51071909e5fed4, type: 3}
   resultMinFontSize: 28
   resultMaxFontSize: 60
-  correctColor: {r: 0.20392157, g: 0.827451, b: 0.6, a: 1}
-  wrongColor: {r: 0.972549, g: 0.44313726, b: 0.44313726, a: 1}
-  unansweredColor: {r: 0.9843137, g: 0.7490196, b: 0.14117648, a: 1}
+  correctColor: {r: 0.48235294, g: 0.6156863, b: 0.34509805, a: 1}
+  wrongColor: {r: 0.74509805, g: 0.31764707, b: 0.21960784, a: 1}
+  unansweredColor: {r: 0.7921569, g: 0.5686275, b: 0.19215687, a: 1}
   questionImage: {fileID: 1036934816}
   questionInfo: {fileID: 452854083}
   questionZoomButton: {fileID: 1219100629}
@@ -3148,7 +3148,7 @@ MonoBehaviour:
   explanationContent: {fileID: 366901532}
   chartFont: {fileID: 11400000, guid: a00cb68c4813f3548ac87cee684697d9, type: 2}
   chartBackground: {fileID: 21300000, guid: aa8ede4cc99a9b54fb52f136becec9de, type: 3}
-  chartBackgroundColor: {r: 0.05882353, g: 0.09019608, b: 0.16470589, a: 1}
+  chartBackgroundColor: {r: 0.22745098, g: 0.14901961, b: 0.09019608, a: 1}
   chartHeight: 460
   continueButton: {fileID: 965411476}
   nextScene: outDoor
@@ -3231,7 +3231,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: 
   m_Material: {fileID: 0}
-  m_Color: {r: 0.11764706, g: 0.16078432, b: 0.23137255, a: 0.9607843}
+  m_Color: {r: 0.31, g: 0.20, b: 0.13, a: 0.9607843}
   m_RaycastTarget: 0
   m_RaycastPadding: {x: 0, y: 0, z: 0, w: 0}
   m_Maskable: 1
@@ -3606,7 +3606,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: 
   m_Material: {fileID: 0}
-  m_Color: {r: 0.13, g: 0.83, b: 0.93, a: 0.12}
+  m_Color: {r: 0.91, g: 0.64, b: 0.32, a: 0.12}
   m_RaycastTarget: 0
   m_RaycastPadding: {x: 0, y: 0, z: 0, w: 0}
   m_Maskable: 1

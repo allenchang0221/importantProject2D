@@ -51,8 +51,7 @@ public class outDoorInfinite : MonoBehaviour
 
     void Awake()
     {
-        font = Font.CreateDynamicFontFromOSFont(
-            new[] { "Microsoft JhengHei", "Microsoft YaHei", "PingFang TC", "Noto Sans CJK TC", "Arial" }, 24);
+        font = retroPixelTypography.LoadFont();
         BuildArrowUI();
         SceneManager.sceneLoaded += OnSceneLoaded;
         OnSceneLoaded(SceneManager.GetActiveScene(), LoadSceneMode.Single);
@@ -265,6 +264,7 @@ public class outDoorInfinite : MonoBehaviour
         canvasGO.transform.SetParent(transform, false);
         var canvas = canvasGO.AddComponent<Canvas>();
         canvas.renderMode = RenderMode.ScreenSpaceOverlay;
+        canvas.pixelPerfect = false;
         canvas.sortingOrder = 55;
         var scaler = canvasGO.AddComponent<CanvasScaler>();
         scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
@@ -281,7 +281,7 @@ public class outDoorInfinite : MonoBehaviour
         arrowIconRT.anchorMin = arrowIconRT.anchorMax = arrowIconRT.pivot = new Vector2(0.5f, 0.5f);
         arrowIconRT.sizeDelta = new Vector2(84f, 84f);
         var img = arrowIconRT.gameObject.AddComponent<RawImage>();
-        img.texture = MakeArrowTexture(128, new Color(0.45f, 0.92f, 1f, 1f), new Color(0.42f, 0.32f, 0.95f, 1f));
+        img.texture = MakeArrowTexture(128, new Color(0.86f, 0.65f, 0.34f, 1f), new Color(0.63f, 0.34f, 0.19f, 1f));
         img.raycastTarget = false;
 
         // 距離標籤（小膠囊底）
@@ -289,10 +289,10 @@ public class outDoorInfinite : MonoBehaviour
         labelRT.anchorMin = labelRT.anchorMax = labelRT.pivot = new Vector2(0.5f, 0.5f);
         labelRT.sizeDelta = new Vector2(150f, 36f);
         var bg = labelRT.gameObject.AddComponent<Image>();
-        bg.color = new Color(0.08f, 0.11f, 0.22f, 0.85f);
+        bg.color = new Color(0.20f, 0.13f, 0.075f, 0.92f);
         bg.raycastTarget = false;
         var ol = labelRT.gameObject.AddComponent<Outline>();
-        ol.effectColor = new Color(0.45f, 0.92f, 1f, 0.85f);
+        ol.effectColor = new Color(0.86f, 0.65f, 0.34f, 0.85f);
         ol.effectDistance = new Vector2(2f, -2f);
 
         var tgo = NewUI("Text", labelRT);
@@ -301,9 +301,8 @@ public class outDoorInfinite : MonoBehaviour
         distanceText = tgo.gameObject.AddComponent<Text>();
         distanceText.font = font;
         distanceText.fontSize = 20;
-        distanceText.fontStyle = FontStyle.Bold;
         distanceText.alignment = TextAnchor.MiddleCenter;
-        distanceText.color = new Color(0.92f, 0.97f, 1f, 1f);
+        distanceText.color = new Color(0.98f, 0.91f, 0.76f, 1f);
         distanceText.raycastTarget = false;
 
         arrowRoot.gameObject.SetActive(false);
@@ -325,7 +324,7 @@ public class outDoorInfinite : MonoBehaviour
         tex.wrapMode = TextureWrapMode.Clamp;
         var px = new Color32[n * n];
 
-        Color borderCol = new Color(0.06f, 0.09f, 0.18f, 0.95f);
+        Color borderCol = new Color(0.15f, 0.095f, 0.055f, 0.95f);
         float inv = 2f / n;
 
         for (int y = 0; y < n; y++)

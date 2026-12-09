@@ -1,4 +1,3 @@
-using System;
 using UnityEngine;
 using UnityEngine.Events;
 using UnityEngine.EventSystems;
@@ -15,13 +14,12 @@ public class startScreen : MonoBehaviour
     const string StartScene = "start";
     const string HomeScene = "home";
 
-    static readonly Color BgTop = new Color(0.06f, 0.09f, 0.17f, 1f);
-    static readonly Color CardBg = new Color(0.10f, 0.14f, 0.25f, 0.96f);
-    static readonly Color Accent = new Color(0.39f, 0.40f, 0.95f, 1f);
-    static readonly Color AccentSub = new Color(0.18f, 0.23f, 0.44f, 1f);
-    static readonly Color TextMain = new Color(0.94f, 0.96f, 1f, 1f);
-    static readonly Color TextDim = new Color(0.64f, 0.70f, 0.82f, 1f);
-    static readonly Color Good = new Color(0.20f, 0.83f, 0.60f, 1f);
+    static readonly Color BgTop = new Color(0.14f, 0.085f, 0.05f, 1f);
+    static readonly Color CardBg = new Color(0.30f, 0.19f, 0.11f, 0.96f);
+    static readonly Color Accent = new Color(0.66f, 0.32f, 0.18f, 1f);
+    static readonly Color AccentSub = new Color(0.43f, 0.28f, 0.16f, 1f);
+    static readonly Color TextMain = new Color(0.98f, 0.92f, 0.79f, 1f);
+    static readonly Color TextDim = new Color(0.78f, 0.68f, 0.52f, 1f);
 
     static startScreen instance;
 
@@ -34,19 +32,12 @@ public class startScreen : MonoBehaviour
         instance = go.AddComponent<startScreen>();
     }
 
-    public static void RefreshSummary()
-    {
-        if (instance != null) instance.UpdateSummary();
-    }
-
     Font font;
     GameObject canvasGO;
-    Text summaryText;
 
     void Awake()
     {
-        font = Font.CreateDynamicFontFromOSFont(
-            new[] { "Microsoft JhengHei", "Microsoft YaHei", "PingFang TC", "Noto Sans CJK TC", "Arial" }, 32);
+        font = retroPixelTypography.LoadFont();
         BuildUI();
         SceneManager.sceneLoaded += OnSceneLoaded;
         OnSceneLoaded(SceneManager.GetActiveScene(), LoadSceneMode.Single);
@@ -66,31 +57,7 @@ public class startScreen : MonoBehaviour
         if (FindObjectOfType<EventSystem>() == null)
             new GameObject("EventSystem", typeof(EventSystem), typeof(StandaloneInputModule));
 
-        UpdateSummary();
     }
-
-    void UpdateSummary()
-    {
-        if (summaryText == null) return;
-        var d = saveCode.Collect();
-        int dex = CountItems(d.dex, '|');
-        int hist = CountItems(d.history, '\n');
-        int bag = CountItems(d.backpack, '|');
-
-        if (dex == 0 && hist == 0 && bag == 0)
-        {
-            summaryText.text = $"<color=#{ColorUtility.ToHtmlStringRGB(TextDim)}>目前沒有本機玩家紀錄，可直接開始或匯入存檔代碼</color>";
-        }
-        else
-        {
-            summaryText.text =
-                $"<color=#{ColorUtility.ToHtmlStringRGB(Good)}>● 目前本機紀錄</color>　　" +
-                $"圖鑑 <b>{dex}</b> 隻　·　做題紀錄 <b>{hist}</b> 筆　·　背包 <b>{bag}</b> 隻";
-        }
-    }
-
-    static int CountItems(string s, char sep) =>
-        string.IsNullOrEmpty(s) ? 0 : s.Split(new[] { sep }, StringSplitOptions.RemoveEmptyEntries).Length;
 
     void StartGame()
     {
@@ -105,6 +72,7 @@ public class startScreen : MonoBehaviour
         canvasGO.transform.SetParent(transform, false);
         var canvas = canvasGO.AddComponent<Canvas>();
         canvas.renderMode = RenderMode.ScreenSpaceOverlay;
+        canvas.pixelPerfect = false;
         canvas.sortingOrder = 10;
         var scaler = canvasGO.AddComponent<CanvasScaler>();
         scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
@@ -126,29 +94,21 @@ public class startScreen : MonoBehaviour
         cardOl.effectColor = Accent;
         cardOl.effectDistance = new Vector2(3f, -3f);
 
-        var title = NewText(card, "互動學習冒險", 76, TextAnchor.MiddleCenter, TextMain);
-        title.fontStyle = FontStyle.Bold;
+        var title = NewText(card, "Blade of Quiz", 76, TextAnchor.MiddleCenter, TextMain);
         Place(title.rectTransform, 0.06f, 0.94f, 0.72f, 0.92f);
 
         var sub = NewText(card, "答對題目收服怪獸，打造你的學習圖鑑", 30, TextAnchor.MiddleCenter, TextDim);
         Place(sub.rectTransform, 0.08f, 0.92f, 0.62f, 0.73f);
 
         // 本機紀錄摘要框
-        var statusBox = NewUI("StatusBox", card);
-        Place(statusBox, 0.10f, 0.90f, 0.47f, 0.59f);
-        statusBox.gameObject.AddComponent<Image>().color = new Color(0f, 0f, 0f, 0.30f);
-        summaryText = NewText(statusBox, "", 28, TextAnchor.MiddleCenter, TextMain);
-        Stretch(summaryText.rectTransform);
-
         // 開始遊戲主按鈕
         var startBtn = NewButton(card, "開始遊戲", Accent, StartGame, 42);
-        startBtn.GetComponentInChildren<Text>().fontStyle = FontStyle.Bold;
         var srt = (RectTransform)startBtn.transform;
         srt.anchorMin = srt.anchorMax = srt.pivot = new Vector2(0.5f, 0.5f);
         srt.anchoredPosition = new Vector2(0f, -55f);
         srt.sizeDelta = new Vector2(560f, 108f);
         var sol = startBtn.gameObject.AddComponent<Outline>();
-        sol.effectColor = new Color(0.62f, 0.65f, 1f, 0.9f);
+        sol.effectColor = new Color(0.89f, 0.62f, 0.31f, 0.9f);
         sol.effectDistance = new Vector2(3f, -3f);
 
         // 上傳 / 下載遊戲資料按鈕（從 home 移到此處）
@@ -193,7 +153,6 @@ public class startScreen : MonoBehaviour
         ri.raycastTarget = false;
 
         var t1 = NewText(r, title, 28, TextAnchor.LowerLeft, TextMain);
-        t1.fontStyle = FontStyle.Bold;
         t1.rectTransform.anchorMin = new Vector2(0f, 0.48f);
         t1.rectTransform.anchorMax = new Vector2(1f, 0.92f);
         t1.rectTransform.offsetMin = new Vector2(92f, 0f);

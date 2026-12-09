@@ -420,7 +420,7 @@ public class aiFeedBack : MonoBehaviour
             Match h = Regex.Match(line, @"^\s*#{1,6}\s*(.+)$");
             if (h.Success)
             {
-                lines[i] = "<size=115%><b>" + h.Groups[1].Value.Trim() + "</b></size>";
+                lines[i] = "<size=115%>" + h.Groups[1].Value.Trim() + "</size>";
                 continue;
             }
             if (Regex.IsMatch(line, @"^\s*(-{3,}|\*{3,})\s*$")) { lines[i] = ""; continue; }
@@ -429,8 +429,8 @@ public class aiFeedBack : MonoBehaviour
         s = string.Join("\n", lines);
         s = Regex.Replace(s, @"\n[ \t]*(\n[ \t]*)+", "\n\n"); // 多個空行合併成一個
 
-        s = Regex.Replace(s, @"\*\*(.+?)\*\*", "<b>$1</b>");
-        s = Regex.Replace(s, @"__(.+?)__", "<b>$1</b>");
+        s = Regex.Replace(s, @"\*\*(.+?)\*\*", "$1");
+        s = Regex.Replace(s, @"__(.+?)__", "$1");
         s = Regex.Replace(s, @"`([^`]+)`", "$1");
         return s;
     }

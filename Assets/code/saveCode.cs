@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
@@ -134,13 +134,13 @@ public class saveCode : MonoBehaviour
     }
 
     // ───────────── 外觀（和做題紀錄一致） ─────────────
-    static readonly Color PanelBg = new Color(0.07f, 0.09f, 0.16f, 0.98f);
-    static readonly Color Accent = new Color(0.39f, 0.40f, 0.95f, 1f);
-    static readonly Color TextMain = new Color(0.90f, 0.92f, 0.96f, 1f);
-    static readonly Color TextDim = new Color(0.60f, 0.65f, 0.75f, 1f);
-    static readonly Color Good = new Color(0.20f, 0.83f, 0.60f, 1f);
-    static readonly Color Bad = new Color(0.86f, 0.30f, 0.30f, 1f);
-    static readonly Color Warn = new Color(0.98f, 0.75f, 0.14f, 1f);
+    static readonly Color PanelBg = new Color(0.18f, 0.11f, 0.065f, 0.98f);
+    static readonly Color Accent = new Color(0.66f, 0.32f, 0.18f, 1f);
+    static readonly Color TextMain = new Color(0.98f, 0.92f, 0.79f, 1f);
+    static readonly Color TextDim = new Color(0.78f, 0.68f, 0.52f, 1f);
+    static readonly Color Good = new Color(0.48f, 0.66f, 0.39f, 1f);
+    static readonly Color Bad = new Color(0.76f, 0.31f, 0.22f, 1f);
+    static readonly Color Warn = new Color(0.86f, 0.61f, 0.22f, 1f);
 
     Font font;
     GameObject canvasGO, openButtonGO, panelGO;
@@ -158,8 +158,7 @@ public class saveCode : MonoBehaviour
 
     void Awake()
     {
-        font = Font.CreateDynamicFontFromOSFont(
-            new[] { "Microsoft JhengHei", "Microsoft YaHei", "PingFang TC", "Noto Sans CJK TC", "Arial" }, 32);
+        font = retroPixelTypography.LoadFont();
         BuildUI();
         SceneManager.sceneLoaded += OnSceneLoaded;
         OnSceneLoaded(SceneManager.GetActiveScene(), LoadSceneMode.Single);
@@ -217,7 +216,6 @@ public class saveCode : MonoBehaviour
     {
         uiLayoutFix.BringToFront(canvasGO, false);   // 開著的視窗蓋在其他按鈕上面
         if (panelGO != null) panelGO.SetActive(false);
-        startScreen.RefreshSummary();
     }
 
     // ───────────── 還原 ─────────────
@@ -237,7 +235,6 @@ public class saveCode : MonoBehaviour
     {
         uiLayoutFix.BringToFront(canvasGO, false);   // 開著的視窗蓋在其他按鈕上面
         if (restorePanelGO != null) restorePanelGO.SetActive(false);
-        startScreen.RefreshSummary();
     }
 
     void PasteFromClipboard()
@@ -270,7 +267,7 @@ public class saveCode : MonoBehaviour
                 $"<color=#{dim}>目前紀錄：圖鑑 {CountItems(now.dex, '|')} 隻　·　做題紀錄 {CountItems(now.history, '\n')} 筆　·　背包 {CountItems(now.backpack, '|')} 隻</color>";
         }
         restoreLabel.text = confirming ? "確定覆蓋並還原" : "還原紀錄";
-        restoreLabel.transform.parent.GetComponent<Image>().color = confirming ? Bad : (pending != null ? Accent : new Color(0.3f, 0.32f, 0.4f, 1f));
+        restoreLabel.transform.parent.GetComponent<Image>().color = confirming ? Bad : (pending != null ? Accent : new Color(0.38f, 0.25f, 0.15f, 1f));
         restoreLabel.transform.parent.GetComponent<Button>().interactable = pending != null;
         if (confirming)
             restoreStatus.text += $"\n<color=#{ColorUtility.ToHtmlStringRGB(Warn)}>！ 目前的紀錄會被代碼內容取代，確定請再按一次。</color>";
@@ -294,7 +291,6 @@ public class saveCode : MonoBehaviour
         {
             ClearRecords();
             clearedThisOpen = true;
-            startScreen.RefreshSummary();
         }
         summaryText.text =
             $"<color=#{ColorUtility.ToHtmlStringRGB(Good)}>✓ 已複製代碼到剪貼簿，並已清除目前的本機玩家紀錄！</color>\n" +
@@ -313,6 +309,7 @@ public class saveCode : MonoBehaviour
         canvasGO.transform.SetParent(transform, false);
         var canvas = canvasGO.AddComponent<Canvas>();
         canvas.renderMode = RenderMode.ScreenSpaceOverlay;
+        canvas.pixelPerfect = false;
         canvas.sortingOrder = 125;
         var scaler = canvasGO.AddComponent<CanvasScaler>();
         scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
@@ -327,7 +324,7 @@ public class saveCode : MonoBehaviour
         open.anchoredPosition = new Vector2(-30f, -230f);
         open.sizeDelta = new Vector2(80f, 80f);
         var oImg = open.gameObject.AddComponent<Image>();
-        oImg.color = new Color(0.18f, 0.22f, 0.45f, 1f);
+        oImg.color = new Color(0.43f, 0.28f, 0.16f, 1f);
         var oBtn = open.gameObject.AddComponent<Button>();
         oBtn.targetGraphic = oImg;
         oBtn.onClick.AddListener(OpenPanel);
@@ -361,10 +358,9 @@ public class saveCode : MonoBehaviour
         winEdge.effectDistance = new Vector2(3f, -3f);
 
         var title = NewText(win, "我的存檔代碼", 46, TextAnchor.MiddleLeft, TextMain);
-        title.fontStyle = FontStyle.Bold;
         Place(title.rectTransform, 0f, 0.7f, 1f, 1f, 50f, 0f, -90f, -20f);
 
-        var close = NewButton(win, "X", new Color(0.55f, 0.15f, 0.15f, 1f), ClosePanel, 34);
+        var close = NewButton(win, "X", new Color(0.58f, 0.22f, 0.13f, 1f), ClosePanel, 34);
         var crt = (RectTransform)close.transform;
         crt.anchorMin = crt.anchorMax = crt.pivot = new Vector2(1f, 1f);
         crt.anchoredPosition = new Vector2(-24f, -24f);
@@ -380,8 +376,8 @@ public class saveCode : MonoBehaviour
         var box = NewUI("CodeBox", win);
         Place(box, 0f, 1f, 0f, 1f, 50f, -50f, 150f, -235f);
         var boxImg = box.gameObject.AddComponent<Image>();
-        boxImg.color = new Color(0f, 0f, 0f, 0.35f);
-        var text = NewText(box, "", 22, TextAnchor.UpperLeft, new Color(0.75f, 0.85f, 1f, 1f));
+        boxImg.color = new Color(0.08f, 0.05f, 0.03f, 0.35f);
+        var text = NewText(box, "", 22, TextAnchor.UpperLeft, new Color(0.95f, 0.88f, 0.74f, 1f));
         text.supportRichText = false;
         text.raycastTarget = true;
         text.verticalOverflow = VerticalWrapMode.Truncate;
@@ -393,7 +389,7 @@ public class saveCode : MonoBehaviour
         codeField.lineType = InputField.LineType.MultiLineSubmit;
         codeField.readOnly = true;
         codeField.caretWidth = 2;
-        codeField.selectionColor = new Color(0.39f, 0.40f, 0.95f, 0.45f);
+        codeField.selectionColor = new Color(0.78f, 0.48f, 0.23f, 0.45f);
 
         // 複製按鈕
         var copy = NewButton(win, "複製代碼", Accent, CopyCode, 36);
@@ -402,7 +398,6 @@ public class saveCode : MonoBehaviour
         cpr.anchoredPosition = new Vector2(0f, 45f);
         cpr.sizeDelta = new Vector2(360f, 84f);
         copyLabel = copy.GetComponentInChildren<Text>();
-        copyLabel.fontStyle = FontStyle.Bold;
 
         panelGO.SetActive(false);
         BuildRestoreUI(root);
@@ -416,7 +411,7 @@ public class saveCode : MonoBehaviour
         open.anchoredPosition = new Vector2(-30f, -330f);
         open.sizeDelta = new Vector2(80f, 80f);
         var oImg = open.gameObject.AddComponent<Image>();
-        oImg.color = new Color(0.18f, 0.22f, 0.45f, 1f);
+        oImg.color = new Color(0.43f, 0.28f, 0.16f, 1f);
         var oBtn = open.gameObject.AddComponent<Button>();
         oBtn.targetGraphic = oImg;
         oBtn.onClick.AddListener(OpenRestore);
@@ -448,10 +443,9 @@ public class saveCode : MonoBehaviour
         winEdge.effectDistance = new Vector2(3f, -3f);
 
         var title = NewText(win, "貼上代碼還原紀錄", 46, TextAnchor.MiddleLeft, TextMain);
-        title.fontStyle = FontStyle.Bold;
         Place(title.rectTransform, 0f, 0.7f, 1f, 1f, 50f, 0f, -90f, -20f);
 
-        var close = NewButton(win, "X", new Color(0.55f, 0.15f, 0.15f, 1f), CloseRestore, 34);
+        var close = NewButton(win, "X", new Color(0.58f, 0.22f, 0.13f, 1f), CloseRestore, 34);
         var crt = (RectTransform)close.transform;
         crt.anchorMin = crt.anchorMax = crt.pivot = new Vector2(1f, 1f);
         crt.anchoredPosition = new Vector2(-24f, -24f);
@@ -464,13 +458,13 @@ public class saveCode : MonoBehaviour
         var box = NewUI("PasteBox", win);
         Place(box, 0f, 1f, 0.5f, 1f, 50f, -50f, 20f, -150f);
         var boxImg = box.gameObject.AddComponent<Image>();
-        boxImg.color = new Color(0f, 0f, 0f, 0.35f);
-        var text = NewText(box, "", 22, TextAnchor.UpperLeft, new Color(0.75f, 0.85f, 1f, 1f));
+        boxImg.color = new Color(0.08f, 0.05f, 0.03f, 0.35f);
+        var text = NewText(box, "", 22, TextAnchor.UpperLeft, new Color(0.95f, 0.88f, 0.74f, 1f));
         text.supportRichText = false;
         text.verticalOverflow = VerticalWrapMode.Truncate;
         Stretch(text.rectTransform);
         text.rectTransform.offsetMin = new Vector2(20f, 16f); text.rectTransform.offsetMax = new Vector2(-20f, -16f);
-        var ph = NewText(box, "在這裡貼上 " + Prefix + " 開頭的代碼…", 26, TextAnchor.UpperLeft, new Color(0.5f, 0.55f, 0.65f, 1f));
+        var ph = NewText(box, "在這裡貼上 " + Prefix + " 開頭的代碼…", 26, TextAnchor.UpperLeft, new Color(0.76f, 0.65f, 0.48f, 1f));
         ph.fontStyle = FontStyle.Italic;
         Stretch(ph.rectTransform);
         ph.rectTransform.offsetMin = new Vector2(20f, 16f); ph.rectTransform.offsetMax = new Vector2(-20f, -16f);
@@ -481,13 +475,13 @@ public class saveCode : MonoBehaviour
         pasteField.lineType = InputField.LineType.MultiLineSubmit;
         pasteField.characterLimit = 0;
         pasteField.caretWidth = 2;
-        pasteField.selectionColor = new Color(0.39f, 0.40f, 0.95f, 0.45f);
+        pasteField.selectionColor = new Color(0.78f, 0.48f, 0.23f, 0.45f);
         pasteField.onValueChanged.AddListener(OnPasteChanged);
 
         restoreStatus = NewText(win, "", 26, TextAnchor.UpperLeft, TextMain);
         Place(restoreStatus.rectTransform, 0f, 1f, 0f, 0.5f, 50f, -50f, 150f, 0f);
 
-        var paste = NewButton(win, "從剪貼簿貼上", new Color(0.25f, 0.30f, 0.50f, 1f), PasteFromClipboard, 32);
+        var paste = NewButton(win, "從剪貼簿貼上", new Color(0.40f, 0.26f, 0.15f, 1f), PasteFromClipboard, 32);
         var prt = (RectTransform)paste.transform;
         prt.anchorMin = prt.anchorMax = prt.pivot = new Vector2(0.5f, 0f);
         prt.anchoredPosition = new Vector2(-200f, 45f);
@@ -499,7 +493,6 @@ public class saveCode : MonoBehaviour
         rrt.anchoredPosition = new Vector2(200f, 45f);
         rrt.sizeDelta = new Vector2(340f, 84f);
         restoreLabel = restore.GetComponentInChildren<Text>();
-        restoreLabel.fontStyle = FontStyle.Bold;
 
         restorePanelGO.SetActive(false);
     }

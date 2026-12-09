@@ -59,8 +59,7 @@ public class studyGuard : MonoBehaviour
 
     void Awake()
     {
-        font = Font.CreateDynamicFontFromOSFont(
-            new[] { "Microsoft JhengHei", "Microsoft YaHei", "PingFang TC", "Noto Sans CJK TC", "Arial" }, 36);
+        font = retroPixelTypography.LoadFont();
         BuildUI();
         LoadState();
         SyncPanels();
@@ -329,6 +328,7 @@ public class studyGuard : MonoBehaviour
         canvasGO.transform.SetParent(transform, false);
         var canvas = canvasGO.AddComponent<Canvas>();
         canvas.renderMode = RenderMode.ScreenSpaceOverlay;
+        canvas.pixelPerfect = false;
         canvas.sortingOrder = 500;   // 蓋在所有遊戲畫面、背包、彈窗之上
         var scaler = canvasGO.AddComponent<CanvasScaler>();
         scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
@@ -346,7 +346,7 @@ public class studyGuard : MonoBehaviour
         var dim = NewUI("IdleWarningPanel", root);
         Stretch(dim);
         var bg = dim.gameObject.AddComponent<Image>();
-        bg.color = new Color(0.03f, 0.05f, 0.10f, 0.78f);
+        bg.color = new Color(0.07f, 0.045f, 0.025f, 0.78f);
         bg.raycastTarget = true;   // 擋住底下按鈕，避免喚醒時誤觸
         idlePanelGO = dim.gameObject;
 
@@ -354,36 +354,26 @@ public class studyGuard : MonoBehaviour
         card.anchorMin = card.anchorMax = card.pivot = new Vector2(0.5f, 0.5f);
         card.sizeDelta = new Vector2(860f, 540f);
         var cardImg = card.gameObject.AddComponent<Image>();
-        cardImg.color = new Color(0.09f, 0.12f, 0.22f, 0.96f);
+        cardImg.color = new Color(0.25f, 0.16f, 0.09f, 0.96f);
         cardImg.raycastTarget = false;
         var cardOl = card.gameObject.AddComponent<Outline>();
-        cardOl.effectColor = new Color(0.98f, 0.75f, 0.14f, 1f);
+        cardOl.effectColor = new Color(0.84f, 0.57f, 0.22f, 1f);
         cardOl.effectDistance = new Vector2(4f, -4f);
 
         // 大「！」驚嘆號
         idleBangRT = NewUI("Bang", card);
         idleBangRT.anchorMin = idleBangRT.anchorMax = idleBangRT.pivot = new Vector2(0.5f, 0.68f);
         idleBangRT.sizeDelta = new Vector2(220f, 220f);
-        var bangText = idleBangRT.gameObject.AddComponent<Text>();
-        bangText.font = font;
-        bangText.text = "!";
-        bangText.fontSize = 190;
-        bangText.fontStyle = FontStyle.Bold;
-        bangText.alignment = TextAnchor.MiddleCenter;
-        bangText.color = new Color(0.99f, 0.76f, 0.16f, 1f);
-        bangText.raycastTarget = false;
-        var bangOl = idleBangRT.gameObject.AddComponent<Outline>();
-        bangOl.effectColor = new Color(0.55f, 0.18f, 0.05f, 1f);
-        bangOl.effectDistance = new Vector2(4f, -4f);
+        AddBangPixel("BangStem", new Vector2(0f, 32f), new Vector2(34f, 112f));
+        AddBangPixel("BangDot", new Vector2(0f, -62f), new Vector2(34f, 34f));
 
         // 「請專心練習」
         var msg = NewText(card, "請專心練習", 74, TextAnchor.MiddleCenter, Color.white);
-        msg.fontStyle = FontStyle.Bold;
         msg.rectTransform.anchorMin = new Vector2(0.05f, 0.24f);
         msg.rectTransform.anchorMax = new Vector2(0.95f, 0.48f);
         msg.rectTransform.offsetMin = msg.rectTransform.offsetMax = Vector2.zero;
 
-        var hint = NewText(card, "點擊螢幕或按任意鍵繼續", 28, TextAnchor.MiddleCenter, new Color(0.68f, 0.74f, 0.85f, 1f));
+        var hint = NewText(card, "點擊螢幕或按任意鍵繼續", 28, TextAnchor.MiddleCenter, new Color(0.78f, 0.68f, 0.52f, 1f));
         hint.rectTransform.anchorMin = new Vector2(0.05f, 0.06f);
         hint.rectTransform.anchorMax = new Vector2(0.95f, 0.20f);
         hint.rectTransform.offsetMin = hint.rectTransform.offsetMax = Vector2.zero;
@@ -391,12 +381,26 @@ public class studyGuard : MonoBehaviour
         idlePanelGO.SetActive(false);
     }
 
+    void AddBangPixel(string objectName, Vector2 position, Vector2 size)
+    {
+        var pixel = NewUI(objectName, idleBangRT);
+        pixel.anchorMin = pixel.anchorMax = pixel.pivot = new Vector2(0.5f, 0.5f);
+        pixel.anchoredPosition = position;
+        pixel.sizeDelta = size;
+        var image = pixel.gameObject.AddComponent<Image>();
+        image.color = new Color(0.91f, 0.66f, 0.29f, 1f);
+        image.raycastTarget = false;
+        var outline = pixel.gameObject.AddComponent<Outline>();
+        outline.effectColor = new Color(0.55f, 0.18f, 0.05f, 1f);
+        outline.effectDistance = new Vector2(4f, -4f);
+    }
+
     void BuildRestPanel(Transform root)
     {
         var dim = NewUI("RestLimitPanel", root);
         Stretch(dim);
         var bg = dim.gameObject.AddComponent<Image>();
-        bg.color = new Color(0.03f, 0.05f, 0.10f, 0.94f);
+        bg.color = new Color(0.07f, 0.045f, 0.025f, 0.94f);
         bg.raycastTarget = true;   // 強制鎖定操作直到休息結束
         restPanelGO = dim.gameObject;
 
@@ -404,25 +408,23 @@ public class studyGuard : MonoBehaviour
         card.anchorMin = card.anchorMax = card.pivot = new Vector2(0.5f, 0.5f);
         card.sizeDelta = new Vector2(980f, 580f);
         var cardImg = card.gameObject.AddComponent<Image>();
-        cardImg.color = new Color(0.08f, 0.11f, 0.20f, 0.98f);
+        cardImg.color = new Color(0.23f, 0.145f, 0.08f, 0.98f);
         cardImg.raycastTarget = false;
         var cardOl = card.gameObject.AddComponent<Outline>();
-        cardOl.effectColor = new Color(0.20f, 0.83f, 0.60f, 1f);
+        cardOl.effectColor = new Color(0.48f, 0.66f, 0.39f, 1f);
         cardOl.effectDistance = new Vector2(4f, -4f);
 
-        var title = NewText(card, "休息時間", 58, TextAnchor.MiddleCenter, new Color(0.20f, 0.83f, 0.60f, 1f));
-        title.fontStyle = FontStyle.Bold;
+        var title = NewText(card, "休息時間", 58, TextAnchor.MiddleCenter, new Color(0.48f, 0.66f, 0.39f, 1f));
         title.rectTransform.anchorMin = new Vector2(0.05f, 0.76f);
         title.rectTransform.anchorMax = new Vector2(0.95f, 0.93f);
         title.rectTransform.offsetMin = title.rectTransform.offsetMax = Vector2.zero;
 
-        restSubText = NewText(card, "已經練習滿 30 分鐘了，請先休息 5 分鐘保護眼睛！", 32, TextAnchor.MiddleCenter, new Color(0.90f, 0.93f, 0.98f, 1f));
+        restSubText = NewText(card, "已經練習滿 30 分鐘了，請先休息 5 分鐘保護眼睛！", 32, TextAnchor.MiddleCenter, new Color(0.95f, 0.88f, 0.74f, 1f));
         restSubText.rectTransform.anchorMin = new Vector2(0.06f, 0.58f);
         restSubText.rectTransform.anchorMax = new Vector2(0.94f, 0.74f);
         restSubText.rectTransform.offsetMin = restSubText.rectTransform.offsetMax = Vector2.zero;
 
         restTimerText = NewText(card, "05:00", 128, TextAnchor.MiddleCenter, Color.white);
-        restTimerText.fontStyle = FontStyle.Bold;
         restTimerText.rectTransform.anchorMin = new Vector2(0.10f, 0.24f);
         restTimerText.rectTransform.anchorMax = new Vector2(0.90f, 0.56f);
         restTimerText.rectTransform.offsetMin = restTimerText.rectTransform.offsetMax = Vector2.zero;
@@ -433,7 +435,7 @@ public class studyGuard : MonoBehaviour
         barBg.anchorMax = new Vector2(0.88f, 0.18f);
         barBg.offsetMin = barBg.offsetMax = Vector2.zero;
         var barBgImg = barBg.gameObject.AddComponent<Image>();
-        barBgImg.color = new Color(0.18f, 0.22f, 0.34f, 1f);
+        barBgImg.color = new Color(0.35f, 0.23f, 0.14f, 1f);
         barBgImg.raycastTarget = false;
 
         restBarFill = NewUI("Fill", barBg);
@@ -441,7 +443,7 @@ public class studyGuard : MonoBehaviour
         restBarFill.anchorMax = new Vector2(0f, 1f);
         restBarFill.offsetMin = restBarFill.offsetMax = Vector2.zero;
         var fillImg = restBarFill.gameObject.AddComponent<Image>();
-        fillImg.color = new Color(0.20f, 0.83f, 0.60f, 1f);
+        fillImg.color = new Color(0.48f, 0.66f, 0.39f, 1f);
         fillImg.raycastTarget = false;
 
         restPanelGO.SetActive(false);

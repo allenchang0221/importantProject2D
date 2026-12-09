@@ -1,4 +1,4 @@
-﻿using UnityEngine;
+using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.SceneManagement;
 using UnityEngine.UI;
@@ -182,6 +182,7 @@ public class gotoOutDoor : MonoBehaviour
         canvasGO = new GameObject("TeleportCanvas", typeof(RectTransform));
         var canvas = canvasGO.AddComponent<Canvas>();
         canvas.renderMode = RenderMode.ScreenSpaceOverlay;
+        canvas.pixelPerfect = false;
         canvas.sortingOrder = 60;   // 在圖鑑、背包等視窗之下
         var scaler = canvasGO.AddComponent<CanvasScaler>();
         scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
@@ -191,9 +192,9 @@ public class gotoOutDoor : MonoBehaviour
         if (FindObjectOfType<EventSystem>() == null)
             new GameObject("EventSystem", typeof(EventSystem), typeof(StandaloneInputModule));
 
-        Color bg = new Color(0.18f, 0.22f, 0.45f, 0.95f);
-        Color accent = new Color(0.55f, 0.45f, 1f, 1f);
-        Color text = new Color(0.92f, 0.94f, 1f, 1f);
+        Color bg = new Color(0.28f, 0.17f, 0.095f, 0.96f);
+        Color accent = new Color(0.82f, 0.51f, 0.24f, 1f);
+        Color text = new Color(0.98f, 0.91f, 0.76f, 1f);
 
         buttonRT = NewUI("TeleportButton", canvasGO.transform);
         buttonRT.anchorMin = buttonRT.anchorMax = Vector2.zero;
@@ -221,12 +222,11 @@ public class gotoOutDoor : MonoBehaviour
         label.anchorMin = Vector2.zero; label.anchorMax = Vector2.one;
         label.offsetMin = new Vector2(84f, 0f); label.offsetMax = new Vector2(-18f, 0f);
         var t = label.gameObject.AddComponent<Text>();
-        t.font = Font.CreateDynamicFontFromOSFont(new[] { "Microsoft JhengHei", "Microsoft YaHei", "PingFang TC", "Noto Sans CJK TC", "Arial" }, 32);
+        t.font = retroPixelTypography.LoadFont();
         // 手機沒有鍵盤，不顯示按鍵提示
         t.text = Application.isMobilePlatform ? DestinationLabel()
                : DestinationLabel() + "\n<size=20><color=#A8B0D0>(Press " + hotkey + ")</color></size>";
         t.fontSize = 30;
-        t.fontStyle = FontStyle.Bold;
         t.alignment = TextAnchor.MiddleCenter;
         t.color = text;
         t.supportRichText = true;

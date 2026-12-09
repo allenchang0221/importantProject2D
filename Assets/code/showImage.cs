@@ -1,4 +1,4 @@
-﻿using System.Collections.Generic;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text.RegularExpressions;
@@ -23,9 +23,9 @@ public class showImage : MonoBehaviour
     public Button submitButton;
     [Tooltip("題目圖最多放大幾倍（太大會糊）")]
     public float maxImageUpscale = 1.6f;
-    public Color optionNormal = new Color32(30, 41, 59, 255);
-    public Color optionSelected = new Color32(99, 102, 241, 255);
-    public Color optionTextNormal = new Color32(203, 213, 225, 255);
+    public Color optionNormal = new Color32(77, 51, 31, 255);
+    public Color optionSelected = new Color32(168, 82, 46, 255);
+    public Color optionTextNormal = new Color32(239, 220, 183, 255);
     public Color optionTextSelected = Color.white;
 
     [Header("點題目放大（和 showIsTrue 一樣）")]
@@ -36,7 +36,7 @@ public class showImage : MonoBehaviour
     [Header("文字題目（Resources/questionText.json 有資料的題目）")]
     [Tooltip("勾選後只抽有文字資料的題目，方便預覽文字版介面")]
     public bool onlyTextQuestions = false;
-    public Color stemColor = new Color32(30, 41, 59, 255);
+    public Color stemColor = new Color32(77, 51, 31, 255);
     public float stemFontSize = 34f;
     public float optionFontMax = 28f;
     public float optionFontMin = 18f;
@@ -134,7 +134,7 @@ public class showImage : MonoBehaviour
     void RefreshSelection()
     {
         if (showYourAns != null)
-            showYourAns.text = ans == 'Z' ? "請選擇一個答案" : "你的答案：<b>" + ans + "</b>";
+            showYourAns.text = ans == 'Z' ? "請選擇一個答案" : "你的答案：" + ans + "";
 
         if (optionButtons != null)
         {

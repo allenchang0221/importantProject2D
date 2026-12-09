@@ -172,7 +172,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: 
   m_Material: {fileID: 0}
-  m_Color: {r: 0.39, g: 0.4, b: 0.95, a: 0.3}
+  m_Color: {r: 0.76, g: 0.48, b: 0.22, a: 0.3}
   m_RaycastTarget: 0
   m_RaycastPadding: {x: 0, y: 0, z: 0, w: 0}
   m_Maskable: 1
@@ -382,7 +382,7 @@ MonoBehaviour:
   m_text: 
   m_isRightToLeft: 0
   m_fontAsset: {fileID: 11400000, guid: a00cb68c4813f3548ac87cee684697d9, type: 2}
-  m_sharedMaterial: {fileID: -6142707956557054925, guid: a00cb68c4813f3548ac87cee684697d9, type: 2}
+  m_sharedMaterial: {fileID: 1385065401091323350, guid: a00cb68c4813f3548ac87cee684697d9, type: 2}
   m_fontSharedMaterials: []
   m_fontMaterial: {fileID: 0}
   m_fontMaterials: []
@@ -583,7 +583,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: 
   m_Material: {fileID: 0}
-  m_Color: {r: 0.16862746, g: 0.22745098, b: 0.32156864, a: 1}
+  m_Color: {r: 0.31, g: 0.20, b: 0.13, a: 1}
   m_RaycastTarget: 1
   m_RaycastPadding: {x: 0, y: 0, z: 0, w: 0}
   m_Maskable: 1
@@ -844,15 +844,15 @@ MonoBehaviour:
   - {fileID: 1827557136}
   submitButton: {fileID: 1407077304}
   maxImageUpscale: 1.6
-  optionNormal: {r: 0.16862746, g: 0.22745098, b: 0.32156864, a: 1}
-  optionSelected: {r: 0.4862745, g: 0.49803922, b: 0.9607843, a: 1}
-  optionTextNormal: {r: 0.79607844, g: 0.8352941, b: 0.88235295, a: 1}
+  optionNormal: {r: 0.3019608, g: 0.2, b: 0.12156863, a: 1}
+  optionSelected: {r: 0.65882355, g: 0.32156864, b: 0.18039216, a: 1}
+  optionTextNormal: {r: 0.9372549, g: 0.8627451, b: 0.7176471, a: 1}
   optionTextSelected: {r: 1, g: 1, b: 1, a: 1}
   questionZoomButton: {fileID: 611927265}
   zoomOverlay: {fileID: 1559520051}
   zoomImage: {fileID: 420652659}
   onlyTextQuestions: 0
-  stemColor: {r: 0.11764706, g: 0.16078432, b: 0.23137255, a: 1}
+  stemColor: {r: 0.3019608, g: 0.2, b: 0.12156863, a: 1}
   stemFontSize: 34
   optionFontMax: 28
   optionFontMin: 18
@@ -916,7 +916,7 @@ MonoBehaviour:
   m_text: "\u9EDE\u4EFB\u4F55\u5730\u65B9\u6216\u6309 Esc \u95DC\u9589"
   m_isRightToLeft: 0
   m_fontAsset: {fileID: 11400000, guid: a00cb68c4813f3548ac87cee684697d9, type: 2}
-  m_sharedMaterial: {fileID: -6142707956557054925, guid: a00cb68c4813f3548ac87cee684697d9, type: 2}
+  m_sharedMaterial: {fileID: 1385065401091323350, guid: a00cb68c4813f3548ac87cee684697d9, type: 2}
   m_fontSharedMaterials: []
   m_fontMaterial: {fileID: 0}
   m_fontMaterials: []
@@ -1050,7 +1050,7 @@ MonoBehaviour:
   m_text: "\u9001\u51FA\u7B54\u6848"
   m_isRightToLeft: 0
   m_fontAsset: {fileID: 11400000, guid: a00cb68c4813f3548ac87cee684697d9, type: 2}
-  m_sharedMaterial: {fileID: -6142707956557054925, guid: a00cb68c4813f3548ac87cee684697d9, type: 2}
+  m_sharedMaterial: {fileID: 1385065401091323350, guid: a00cb68c4813f3548ac87cee684697d9, type: 2}
   m_fontSharedMaterials: []
   m_fontMaterial: {fileID: 0}
   m_fontMaterials: []
@@ -1080,7 +1080,7 @@ MonoBehaviour:
   m_enableAutoSizing: 0
   m_fontSizeMin: 18
   m_fontSizeMax: 72
-  m_fontStyle: 1
+  m_fontStyle: 0
   m_HorizontalAlignment: 2
   m_VerticalAlignment: 512
   m_textAlignment: 65535
@@ -1184,7 +1184,7 @@ MonoBehaviour:
   m_text: A
   m_isRightToLeft: 0
   m_fontAsset: {fileID: 11400000, guid: a00cb68c4813f3548ac87cee684697d9, type: 2}
-  m_sharedMaterial: {fileID: -6142707956557054925, guid: a00cb68c4813f3548ac87cee684697d9, type: 2}
+  m_sharedMaterial: {fileID: 1385065401091323350, guid: a00cb68c4813f3548ac87cee684697d9, type: 2}
   m_fontSharedMaterials: []
   m_fontMaterial: {fileID: 0}
   m_fontMaterials: []
@@ -1214,7 +1214,7 @@ MonoBehaviour:
   m_enableAutoSizing: 0
   m_fontSizeMin: 0
   m_fontSizeMax: 0
-  m_fontStyle: 1
+  m_fontStyle: 0
   m_HorizontalAlignment: 2
   m_VerticalAlignment: 512
   m_textAlignment: 65535
@@ -1402,7 +1402,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: 
   m_Material: {fileID: 0}
-  m_Color: {r: 0.16862746, g: 0.22745098, b: 0.32156864, a: 1}
+  m_Color: {r: 0.31, g: 0.20, b: 0.13, a: 1}
   m_RaycastTarget: 1
   m_RaycastPadding: {x: 0, y: 0, z: 0, w: 0}
   m_Maskable: 1
@@ -1831,7 +1831,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: 
   m_Material: {fileID: 0}
-  m_Color: {r: 0.16862746, g: 0.22745098, b: 0.32156864, a: 1}
+  m_Color: {r: 0.31, g: 0.20, b: 0.13, a: 1}
   m_RaycastTarget: 1
   m_RaycastPadding: {x: 0, y: 0, z: 0, w: 0}
   m_Maskable: 1
@@ -1916,7 +1916,7 @@ MonoBehaviour:
   m_text: B
   m_isRightToLeft: 0
   m_fontAsset: {fileID: 11400000, guid: a00cb68c4813f3548ac87cee684697d9, type: 2}
-  m_sharedMaterial: {fileID: -6142707956557054925, guid: a00cb68c4813f3548ac87cee684697d9, type: 2}
+  m_sharedMaterial: {fileID: 1385065401091323350, guid: a00cb68c4813f3548ac87cee684697d9, type: 2}
   m_fontSharedMaterials: []
   m_fontMaterial: {fileID: 0}
   m_fontMaterials: []
@@ -1946,7 +1946,7 @@ MonoBehaviour:
   m_enableAutoSizing: 0
   m_fontSizeMin: 0
   m_fontSizeMax: 0
-  m_fontStyle: 1
+  m_fontStyle: 0
   m_HorizontalAlignment: 2
   m_VerticalAlignment: 512
   m_textAlignment: 65535
@@ -2200,7 +2200,7 @@ MonoBehaviour:
   m_text: "\u9078\u64C7\u7B54\u6848"
   m_isRightToLeft: 0
   m_fontAsset: {fileID: 11400000, guid: a00cb68c4813f3548ac87cee684697d9, type: 2}
-  m_sharedMaterial: {fileID: -6142707956557054925, guid: a00cb68c4813f3548ac87cee684697d9, type: 2}
+  m_sharedMaterial: {fileID: 1385065401091323350, guid: a00cb68c4813f3548ac87cee684697d9, type: 2}
   m_fontSharedMaterials: []
   m_fontMaterial: {fileID: 0}
   m_fontMaterials: []
@@ -2230,7 +2230,7 @@ MonoBehaviour:
   m_enableAutoSizing: 0
   m_fontSizeMin: 18
   m_fontSizeMax: 72
-  m_fontStyle: 1
+  m_fontStyle: 0
   m_HorizontalAlignment: 1
   m_VerticalAlignment: 4096
   m_textAlignment: 65535
@@ -2382,7 +2382,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: 
   m_Material: {fileID: 0}
-  m_Color: {r: 0.3882353, g: 0.4, b: 0.94509804, a: 1}
+  m_Color: {r: 0.62, g: 0.29, b: 0.16, a: 1}
   m_RaycastTarget: 1
   m_RaycastPadding: {x: 0, y: 0, z: 0, w: 0}
   m_Maskable: 1
@@ -2467,7 +2467,7 @@ MonoBehaviour:
   m_text: "\u8ACB\u9078\u64C7\u4E00\u500B\u7B54\u6848"
   m_isRightToLeft: 0
   m_fontAsset: {fileID: 11400000, guid: a00cb68c4813f3548ac87cee684697d9, type: 2}
-  m_sharedMaterial: {fileID: -6142707956557054925, guid: a00cb68c4813f3548ac87cee684697d9, type: 2}
+  m_sharedMaterial: {fileID: 1385065401091323350, guid: a00cb68c4813f3548ac87cee684697d9, type: 2}
   m_fontSharedMaterials: []
   m_fontMaterial: {fileID: 0}
   m_fontMaterials: []
@@ -2601,7 +2601,7 @@ MonoBehaviour:
   m_text: C
   m_isRightToLeft: 0
   m_fontAsset: {fileID: 11400000, guid: a00cb68c4813f3548ac87cee684697d9, type: 2}
-  m_sharedMaterial: {fileID: -6142707956557054925, guid: a00cb68c4813f3548ac87cee684697d9, type: 2}
+  m_sharedMaterial: {fileID: 1385065401091323350, guid: a00cb68c4813f3548ac87cee684697d9, type: 2}
   m_fontSharedMaterials: []
   m_fontMaterial: {fileID: 0}
   m_fontMaterials: []
@@ -2631,7 +2631,7 @@ MonoBehaviour:
   m_enableAutoSizing: 0
   m_fontSizeMin: 0
   m_fontSizeMax: 0
-  m_fontStyle: 1
+  m_fontStyle: 0
   m_HorizontalAlignment: 2
   m_VerticalAlignment: 512
   m_textAlignment: 65535
@@ -2772,7 +2772,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: 
   m_Material: {fileID: 0}
-  m_Color: {r: 0.02, g: 0.04, b: 0.09, a: 0.82}
+  m_Color: {r: 0.12, g: 0.075, b: 0.045, a: 0.82}
   m_RaycastTarget: 1
   m_RaycastPadding: {x: 0, y: 0, z: 0, w: 0}
   m_Maskable: 1
@@ -2847,7 +2847,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: 
   m_Material: {fileID: 0}
-  m_Color: {r: 0.13, g: 0.83, b: 0.93, a: 0.12}
+  m_Color: {r: 0.91, g: 0.64, b: 0.32, a: 0.12}
   m_RaycastTarget: 0
   m_RaycastPadding: {x: 0, y: 0, z: 0, w: 0}
   m_Maskable: 1
@@ -2932,7 +2932,7 @@ MonoBehaviour:
   m_text: "\u96FB\u5B50\u5B78\u7DF4\u7FD2"
   m_isRightToLeft: 0
   m_fontAsset: {fileID: 11400000, guid: a00cb68c4813f3548ac87cee684697d9, type: 2}
-  m_sharedMaterial: {fileID: -6142707956557054925, guid: a00cb68c4813f3548ac87cee684697d9, type: 2}
+  m_sharedMaterial: {fileID: 1385065401091323350, guid: a00cb68c4813f3548ac87cee684697d9, type: 2}
   m_fontSharedMaterials: []
   m_fontMaterial: {fileID: 0}
   m_fontMaterials: []
@@ -2962,7 +2962,7 @@ MonoBehaviour:
   m_enableAutoSizing: 0
   m_fontSizeMin: 18
   m_fontSizeMax: 72
-  m_fontStyle: 1
+  m_fontStyle: 0
   m_HorizontalAlignment: 1
   m_VerticalAlignment: 4096
   m_textAlignment: 65535
@@ -3114,7 +3114,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: 
   m_Material: {fileID: 0}
-  m_Color: {r: 0.16862746, g: 0.22745098, b: 0.32156864, a: 1}
+  m_Color: {r: 0.31, g: 0.20, b: 0.13, a: 1}
   m_RaycastTarget: 1
   m_RaycastPadding: {x: 0, y: 0, z: 0, w: 0}
   m_Maskable: 1
@@ -3199,7 +3199,7 @@ MonoBehaviour:
   m_text: D
   m_isRightToLeft: 0
   m_fontAsset: {fileID: 11400000, guid: a00cb68c4813f3548ac87cee684697d9, type: 2}
-  m_sharedMaterial: {fileID: -6142707956557054925, guid: a00cb68c4813f3548ac87cee684697d9, type: 2}
+  m_sharedMaterial: {fileID: 1385065401091323350, guid: a00cb68c4813f3548ac87cee684697d9, type: 2}
   m_fontSharedMaterials: []
   m_fontMaterial: {fileID: 0}
   m_fontMaterials: []
@@ -3229,7 +3229,7 @@ MonoBehaviour:
   m_enableAutoSizing: 0
   m_fontSizeMin: 0
   m_fontSizeMax: 0
-  m_fontStyle: 1
+  m_fontStyle: 0
   m_HorizontalAlignment: 2
   m_VerticalAlignment: 512
   m_textAlignment: 65535

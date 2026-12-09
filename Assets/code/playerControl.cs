@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.IO;
 using System.Collections;
 using System.Collections.Generic;
@@ -34,6 +34,9 @@ public class playerControl : MonoBehaviour
         TextAsset dialogAsset = Resources.Load<TextAsset>("beginDialog");
         string dialogText = dialogAsset != null ? dialogAsset.text : File.ReadAllText(Path.Combine(Application.dataPath, "Resources/beginDialog.txt"));
         data = dialogText.Replace("\r", "").Split("\n", StringSplitOptions.RemoveEmptyEntries);
+
+        if (SceneManager.GetActiveScene().name == "home")
+            gameObject.AddComponent<statueAdvisor>();
     }
     int clock = 0, subStringIdx = 0;
     // Update is called once per frame

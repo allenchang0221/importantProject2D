@@ -15,19 +15,19 @@ public class UIChart : MaskableGraphic
     public float lineWidth = 4f;
     public Color gridColor = new Color(1f, 1f, 1f, 0.07f);
     public Color axisColor = new Color(1f, 1f, 1f, 0.45f);
-    public Color tickColor = new Color32(148, 163, 184, 255);
-    public Color titleColor = new Color32(241, 245, 249, 255);
-    public Color guideColor = new Color32(251, 191, 36, 255);
-    public Color markerColor = new Color32(244, 114, 182, 255);
+    public Color tickColor = new Color32(198, 169, 125, 255);
+    public Color titleColor = new Color32(245, 228, 194, 255);
+    public Color guideColor = new Color32(207, 151, 56, 255);
+    public Color markerColor = new Color32(184, 111, 108, 255);
 
     static readonly Color[] Palette =
     {
-        new Color32(96, 165, 250, 255),   // 藍
-        new Color32(52, 211, 153, 255),   // 綠
-        new Color32(167, 139, 250, 255),  // 紫
-        new Color32(251, 146, 60, 255),   // 橘
-        new Color32(34, 211, 238, 255),   // 青
-        new Color32(248, 113, 113, 255),  // 紅
+        new Color32(170, 123, 75, 255),   // 藍
+        new Color32(118, 145, 85, 255),   // 綠
+        new Color32(154, 112, 96, 255),  // 紫
+        new Color32(194, 117, 54, 255),   // 橘
+        new Color32(105, 137, 132, 255),   // 青
+        new Color32(178, 81, 63, 255),  // 紅
     };
 
     const float PadL = 92f, PadR = 120f, PadT = 92f, PadB = 76f;
@@ -139,7 +139,7 @@ public class UIChart : MaskableGraphic
         foreach (var m in spec.markers)
         {
             Vector2 c = Map(m.pos, pr);
-            Disc(vh, c, 9f, new Color(0.06f, 0.09f, 0.16f, 1f));
+            Disc(vh, c, 9f, new Color(0.20f, 0.13f, 0.075f, 1f));
             Disc(vh, c, 6.5f, markerColor);
         }
     }

@@ -1,4 +1,4 @@
-﻿using System.Collections;
+using System.Collections;
 using System.Collections.Generic;
 using System.Text.RegularExpressions;
 using TMPro;
@@ -19,9 +19,9 @@ public class showIsTrue : MonoBehaviour
     public Sprite iconCorrect, iconWrong, iconUnanswered;
     public float resultMinFontSize = 28f;
     public float resultMaxFontSize = 72f;
-    public Color correctColor = new Color32(52, 211, 153, 255);
-    public Color wrongColor = new Color32(248, 113, 113, 255);
-    public Color unansweredColor = new Color32(251, 191, 36, 255);
+    public Color correctColor = new Color32(123, 157, 88, 255);
+    public Color wrongColor = new Color32(190, 81, 56, 255);
+    public Color unansweredColor = new Color32(202, 145, 49, 255);
 
     [Header("題目")]
     public RawImage questionImage;
@@ -39,7 +39,7 @@ public class showIsTrue : MonoBehaviour
     [Header("特性曲線圖")]
     public TMP_FontAsset chartFont;
     public Sprite chartBackground;
-    public Color chartBackgroundColor = new Color32(15, 23, 42, 255);
+    public Color chartBackgroundColor = new Color32(58, 38, 23, 255);
     public float chartHeight = 460f;
 
     [Header("繼續")]
@@ -83,8 +83,8 @@ public class showIsTrue : MonoBehaviour
         {
             resultSubText.enableAutoSizing = true;
             resultSubText.text = answered
-                ? "你的答案　<b>" + showImage.ans + "</b>　　·　　正確答案　<b>" + showImage.correct + "</b>"
-                : "正確答案　<b>" + showImage.correct + "</b>";
+                ? "你的答案　" + showImage.ans + "　　·　　正確答案　" + showImage.correct + ""
+                : "正確答案　" + showImage.correct + "";
         }
         if (resultIconBackground != null) resultIconBackground.color = accent;
         if (resultIcon != null) resultIcon.sprite = isCorrect ? iconCorrect : answered ? iconWrong : iconUnanswered;
@@ -172,7 +172,7 @@ public class showIsTrue : MonoBehaviour
             jpg,
             status => ShowStatus("<color=#94A3B8>" + aiFeedBack.EscapeRich(status) + "</color>"),
             result => ShowExplanation(result),
-            error => ShowStatus("<color=#F87171><b>無法取得解析</b></color>\n" + aiFeedBack.EscapeRich(error)));
+            error => ShowStatus("<color=#F87171>無法取得解析</color>\n" + aiFeedBack.EscapeRich(error)));
     }
 
     string BuildPrompt(bool isCorrect, bool answered)

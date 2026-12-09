@@ -10,9 +10,9 @@ using UnityEngine.UI;
 /// </summary>
 public class capturePopup : MonoBehaviour
 {
-    static readonly Color PanelBg = new Color(0.07f, 0.09f, 0.16f, 0.98f);
-    static readonly Color TextMain = new Color(0.92f, 0.94f, 1f, 1f);
-    static readonly Color TextDim = new Color(0.62f, 0.67f, 0.78f, 1f);
+    static readonly Color PanelBg = new Color(0.20f, 0.12f, 0.07f, 0.98f);
+    static readonly Color TextMain = new Color(0.98f, 0.92f, 0.79f, 1f);
+    static readonly Color TextDim = new Color(0.78f, 0.68f, 0.52f, 1f);
 
     RectTransform card, glow, rays;
     Image glowImg;
@@ -32,11 +32,11 @@ public class capturePopup : MonoBehaviour
     {
         tier = monsterRarity.Get(spriteName);
         tierColor = monsterRarity.Color(tier);
-        Font font = Font.CreateDynamicFontFromOSFont(
-            new[] { "Microsoft JhengHei", "Microsoft YaHei", "PingFang TC", "Noto Sans CJK TC", "Arial" }, 32);
+        Font font = retroPixelTypography.LoadFont();
 
         var canvas = gameObject.AddComponent<Canvas>();
         canvas.renderMode = RenderMode.ScreenSpaceOverlay;
+        canvas.pixelPerfect = false;
         canvas.sortingOrder = 300;
         var scaler = gameObject.AddComponent<CanvasScaler>();
         scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
@@ -81,7 +81,6 @@ public class capturePopup : MonoBehaviour
         bgBtn.onClick.AddListener(Close);
 
         var title = NewText(bg, font, "捕獲成功！", 50, TextAnchor.MiddleCenter, TextMain);
-        title.fontStyle = FontStyle.Bold;
         Place(title.rectTransform, 0f, 1f, 1f, 1f, 0f, 0f, -100f, -24f);
 
         // 稀有度標籤
@@ -94,7 +93,6 @@ public class capturePopup : MonoBehaviour
         var bo = badge.gameObject.AddComponent<Outline>();
         bo.effectColor = tierColor; bo.effectDistance = new Vector2(2f, -2f);
         var badgeText = NewText(badge, font, monsterRarity.Stars(tier) + "  " + monsterRarity.Label(tier), 32, TextAnchor.MiddleCenter, tierColor);
-        badgeText.fontStyle = FontStyle.Bold;
         Stretch(badgeText.rectTransform);
 
         // 怪物圖（底下一圈稀有度色的光）
@@ -117,7 +115,6 @@ public class capturePopup : MonoBehaviour
 
         // 名稱
         var name = NewText(bg, font, backpack.DisplayName(spriteName), 54, TextAnchor.MiddleCenter, TextMain);
-        name.fontStyle = FontStyle.Bold;
         Place(name.rectTransform, 0f, 1f, 0f, 0f, 20f, -20f, 150f, 230f);
 
         var sub = NewText(bg, font,
@@ -125,7 +122,7 @@ public class capturePopup : MonoBehaviour
             "已放進背包", 28, TextAnchor.MiddleCenter, TextDim);
         Place(sub.rectTransform, 0f, 1f, 0f, 0f, 20f, -20f, 60f, 150f);
 
-        var hint = NewText(bg, font, "點任何地方繼續", 22, TextAnchor.MiddleCenter, new Color(0.5f, 0.55f, 0.65f));
+        var hint = NewText(bg, font, "點任何地方繼續", 22, TextAnchor.MiddleCenter, new Color(0.76f, 0.65f, 0.48f));
         Place(hint.rectTransform, 0f, 1f, 0f, 0f, 0f, 0f, 14f, 50f);
 
         card.localScale = Vector3.one * 0.3f;

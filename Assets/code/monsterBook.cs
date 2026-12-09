@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using UnityEngine;
@@ -95,8 +95,7 @@ public class monsterBook : MonoBehaviour
 
     void Awake()
     {
-        font = Font.CreateDynamicFontFromOSFont(
-            new[] { "Microsoft JhengHei", "Microsoft YaHei", "PingFang TC", "Noto Sans CJK TC", "Arial" }, 32);
+        font = retroPixelTypography.LoadFont();
 
         // 依檔名編號排序（01_綠史萊姆、02_…）
         allMonsters = Resources.LoadAll<Sprite>("monsterImage")
@@ -290,6 +289,7 @@ public class monsterBook : MonoBehaviour
         canvasGO.transform.SetParent(transform, false);
         var canvas = canvasGO.AddComponent<Canvas>();
         canvas.renderMode = RenderMode.ScreenSpaceOverlay;
+        canvas.pixelPerfect = false;
         canvas.sortingOrder = 110;   // 比背包（100）高一層
         var scaler = canvasGO.AddComponent<CanvasScaler>();
         scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
@@ -331,7 +331,6 @@ public class monsterBook : MonoBehaviour
         // 標題列
         titleText = NewText(book, "怪 獸 圖 鑑", 44, TextAnchor.MiddleLeft);
         titleText.color = Gold;
-        titleText.fontStyle = FontStyle.Bold;
         SetRect(titleText.rectTransform, 60f, 18f, 600f, 70f);
         titleText.gameObject.AddComponent<Outline>().effectColor = LeatherDark;
 
@@ -404,13 +403,11 @@ public class monsterBook : MonoBehaviour
 
         previewName = NewText(box, "", 48, TextAnchor.MiddleCenter);
         previewName.color = Ink;
-        previewName.fontStyle = FontStyle.Bold;
         previewName.rectTransform.anchorMin = new Vector2(0f, 0.12f);
         previewName.rectTransform.anchorMax = new Vector2(1f, 0.25f);
         previewName.rectTransform.offsetMin = previewName.rectTransform.offsetMax = Vector2.zero;
 
         previewRarity = NewText(box, "", 32, TextAnchor.MiddleCenter);
-        previewRarity.fontStyle = FontStyle.Bold;
         previewRarity.rectTransform.anchorMin = new Vector2(0f, 0.25f);
         previewRarity.rectTransform.anchorMax = new Vector2(1f, 0.32f);
         previewRarity.rectTransform.offsetMin = previewRarity.rectTransform.offsetMax = Vector2.zero;

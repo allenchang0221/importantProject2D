@@ -97,8 +97,8 @@ public class touchJoystick : MonoBehaviour, IPointerDownHandler, IDragHandler, I
             Direction = clamped.normalized * scaled;
         }
 
-        knobImg.color = new Color(1f, 1f, 1f, 0.95f);
-        baseImg.color = new Color(1f, 1f, 1f, 0.55f);
+        knobImg.color = new Color(0.94f, 0.80f, 0.57f, 0.95f);
+        baseImg.color = new Color(0.90f, 0.74f, 0.49f, 0.55f);
     }
 
     void Release()
@@ -106,8 +106,8 @@ public class touchJoystick : MonoBehaviour, IPointerDownHandler, IDragHandler, I
         pointerId = int.MinValue;
         Direction = Vector2.zero;
         if (knobRT != null) knobRT.anchoredPosition = Vector2.zero;
-        if (knobImg != null) knobImg.color = new Color(1f, 1f, 1f, 0.7f);
-        if (baseImg != null) baseImg.color = new Color(1f, 1f, 1f, 0.35f);
+        if (knobImg != null) knobImg.color = new Color(0.94f, 0.80f, 0.57f, 0.7f);
+        if (baseImg != null) baseImg.color = new Color(0.90f, 0.74f, 0.49f, 0.35f);
     }
 
     // ───────────── 建立 UI ─────────────
@@ -172,7 +172,7 @@ public class touchJoystick : MonoBehaviour, IPointerDownHandler, IDragHandler, I
                 Color c;
                 if (ring)
                 {
-                    c = new Color(0.10f, 0.12f, 0.20f, 0.55f);
+                    c = new Color(0.34f, 0.22f, 0.13f, 0.55f);
                     if (d > 0.90f) c = new Color(1f, 1f, 1f, 0.9f);
                     // 上下左右的小三角形
                     float ax = Mathf.Abs(dx) / r, ay = Mathf.Abs(dy) / r;
@@ -182,7 +182,7 @@ public class touchJoystick : MonoBehaviour, IPointerDownHandler, IDragHandler, I
                 }
                 else
                 {
-                    c = d > 0.86f ? new Color(0.75f, 0.80f, 0.95f, 1f) : new Color(1f, 1f, 1f, 1f);
+                    c = d > 0.86f ? new Color(0.91f, 0.73f, 0.47f, 1f) : new Color(1f, 1f, 1f, 1f);
                 }
                 c.a *= edge;
                 px[y * n + x] = c;

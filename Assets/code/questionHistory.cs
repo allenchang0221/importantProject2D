@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
@@ -57,6 +57,11 @@ public class questionHistory : MonoBehaviour
     /// <summary>重新從 PlayerPrefs 讀取（還原存檔代碼後呼叫）</summary>
     public static void ReloadFromPrefs() { records = null; }
 
+    public static List<Record> GetRecentRecords(int count)
+    {
+        return Records.Take(Mathf.Max(0, count)).ToList();
+    }
+
     /// <summary>記錄一次作答（showIsTrue 會呼叫）。最新的放最前面。</summary>
     public static void Add(string question, char answer, char correct)
     {
@@ -87,15 +92,15 @@ public class questionHistory : MonoBehaviour
     }
 
     // ───────────── 外觀 ─────────────
-    static readonly Color PanelBg = new Color(0.07f, 0.09f, 0.16f, 0.98f);   // 深藍，和答題畫面一致
-    static readonly Color RowBg = new Color(0.12f, 0.16f, 0.26f, 1f);
-    static readonly Color RowHover = new Color(0.20f, 0.25f, 0.40f, 1f);
-    static readonly Color Accent = new Color(0.39f, 0.40f, 0.95f, 1f);
-    static readonly Color TextMain = new Color(0.90f, 0.92f, 0.96f, 1f);
-    static readonly Color TextDim = new Color(0.60f, 0.65f, 0.75f, 1f);
-    static readonly Color Good = new Color(0.20f, 0.83f, 0.60f, 1f);
-    static readonly Color Bad = new Color(0.97f, 0.44f, 0.44f, 1f);
-    static readonly Color Warn = new Color(0.98f, 0.75f, 0.14f, 1f);
+    static readonly Color PanelBg = new Color(0.18f, 0.11f, 0.065f, 0.98f);   // 深藍，和答題畫面一致
+    static readonly Color RowBg = new Color(0.29f, 0.19f, 0.11f, 1f);
+    static readonly Color RowHover = new Color(0.42f, 0.28f, 0.16f, 1f);
+    static readonly Color Accent = new Color(0.66f, 0.32f, 0.18f, 1f);
+    static readonly Color TextMain = new Color(0.98f, 0.92f, 0.79f, 1f);
+    static readonly Color TextDim = new Color(0.78f, 0.68f, 0.52f, 1f);
+    static readonly Color Good = new Color(0.48f, 0.66f, 0.39f, 1f);
+    static readonly Color Bad = new Color(0.76f, 0.31f, 0.22f, 1f);
+    static readonly Color Warn = new Color(0.86f, 0.61f, 0.22f, 1f);
 
     Font font;
     GameObject canvasGO, openButtonGO, panelGO, detailGO;
@@ -108,8 +113,7 @@ public class questionHistory : MonoBehaviour
 
     void Awake()
     {
-        font = Font.CreateDynamicFontFromOSFont(
-            new[] { "Microsoft JhengHei", "Microsoft YaHei", "PingFang TC", "Noto Sans CJK TC", "Arial" }, 32);
+        font = retroPixelTypography.LoadFont();
         BuildUI();
         SceneManager.sceneLoaded += OnSceneLoaded;
         OnSceneLoaded(SceneManager.GetActiveScene(), LoadSceneMode.Single);
@@ -217,10 +221,10 @@ public class questionHistory : MonoBehaviour
 
         // 作答結果
         string result = !r.Answered
-            ? $"<color=#{ColorUtility.ToHtmlStringRGB(Warn)}>未作答</color>　正確 <b>{r.correct}</b>"
+            ? $"<color=#{ColorUtility.ToHtmlStringRGB(Warn)}>未作答</color>　正確 {r.correct}"
             : r.IsCorrect
-                ? $"<color=#{ColorUtility.ToHtmlStringRGB(Good)}>○ 答對</color>　<b>{r.answer}</b>"
-                : $"<color=#{ColorUtility.ToHtmlStringRGB(Bad)}>× 答錯</color>　你選 <b>{r.answer}</b>　正確 <b>{r.correct}</b>";
+                ? $"<color=#{ColorUtility.ToHtmlStringRGB(Good)}>○ 答對</color>　{r.answer}"
+                : $"<color=#{ColorUtility.ToHtmlStringRGB(Bad)}>× 答錯</color>　你選 {r.answer}　正確 {r.correct}";
         var res = NewText(row, result, 30, TextAnchor.MiddleRight, TextMain);
         Place(res.rectTransform, 0.62f, 1f, 0f, 1f, 0f, -28f);
         return row.gameObject;
@@ -234,10 +238,10 @@ public class questionHistory : MonoBehaviour
                           r.time.ToString("yyyy/MM/dd HH:mm") + "</color>";
 
         string good = ColorUtility.ToHtmlStringRGB(Good), bad = ColorUtility.ToHtmlStringRGB(Bad), warn = ColorUtility.ToHtmlStringRGB(Warn);
-        detailAnswer.text = $"正確答案　<color=#{good}><size=64><b>{r.correct}</b></size></color>　　　" +
+        detailAnswer.text = $"正確答案　<color=#{good}><size=64>{r.correct}</size></color>　　　" +
             (!r.Answered ? $"<color=#{warn}>你沒有作答</color>"
-             : r.IsCorrect ? $"你的答案　<color=#{good}><b>{r.answer}</b>　○ 答對</color>"
-             : $"你的答案　<color=#{bad}><b>{r.answer}</b>　× 答錯</color>");
+             : r.IsCorrect ? $"你的答案　<color=#{good}>{r.answer}　○ 答對</color>"
+             : $"你的答案　<color=#{bad}>{r.answer}　× 答錯</color>");
 
         Texture2D tex = Resources.Load<Texture2D>("electronic/" + r.question);
         detailImage.texture = tex;
@@ -259,6 +263,7 @@ public class questionHistory : MonoBehaviour
         canvasGO.transform.SetParent(transform, false);
         var canvas = canvasGO.AddComponent<Canvas>();
         canvas.renderMode = RenderMode.ScreenSpaceOverlay;
+        canvas.pixelPerfect = false;
         canvas.sortingOrder = 120;
         var scaler = canvasGO.AddComponent<CanvasScaler>();
         scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
@@ -268,7 +273,7 @@ public class questionHistory : MonoBehaviour
         var root = canvasGO.transform;
 
         // 右上角按鈕（在「圖鑑」下方）
-        var open = NewButton(root, "做題紀錄", new Color(0.18f, 0.22f, 0.45f, 1f), OpenPanel, 32);
+        var open = NewButton(root, "做題紀錄", new Color(0.43f, 0.28f, 0.16f, 1f), OpenPanel, 32);
         var ort = (RectTransform)open.transform;
         ort.anchorMin = ort.anchorMax = ort.pivot = new Vector2(1f, 1f);
         ort.anchoredPosition = new Vector2(-30f, -130f);
@@ -297,7 +302,6 @@ public class questionHistory : MonoBehaviour
         winEdge.effectDistance = new Vector2(3f, -3f);
 
         var title = NewText(win, "做題紀錄", 46, TextAnchor.MiddleLeft, TextMain);
-        title.fontStyle = FontStyle.Bold;
         Place(title.rectTransform, 0f, 0.5f, 1f, 1f, 50f, 0f, -90f, -20f);
 
         summaryText = NewText(win, "", 26, TextAnchor.MiddleLeft, TextDim);
@@ -389,7 +393,6 @@ public class questionHistory : MonoBehaviour
         edge.effectDistance = new Vector2(3f, -3f);
 
         detailTitle = NewText(card, "", 40, TextAnchor.MiddleLeft, TextMain);
-        detailTitle.fontStyle = FontStyle.Bold;
         Place(detailTitle.rectTransform, 0f, 0.4f, 1f, 1f, 50f, 0f, -80f, -20f);
 
         detailInfo = NewText(card, "", 28, TextAnchor.MiddleRight, TextMain);

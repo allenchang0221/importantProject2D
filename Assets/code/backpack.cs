@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using UnityEngine;
@@ -113,8 +113,7 @@ public class backpack : MonoBehaviour
 
     void Awake()
     {
-        font = Font.CreateDynamicFontFromOSFont(
-            new[] { "Microsoft JhengHei", "Microsoft YaHei", "PingFang TC", "Noto Sans CJK TC", "Arial" }, 32);
+        font = retroPixelTypography.LoadFont();
         BuildUI();
         SceneManager.sceneLoaded += OnSceneLoaded;
         SceneManager.sceneLoaded += OnReturnHome;   // 只在切換場景時觸發，遊戲剛啟動不會清空
@@ -301,6 +300,7 @@ public class backpack : MonoBehaviour
         canvasGO.transform.SetParent(transform, false);
         var canvas = canvasGO.AddComponent<Canvas>();
         canvas.renderMode = RenderMode.ScreenSpaceOverlay;
+        canvas.pixelPerfect = false;
         canvas.sortingOrder = 100;
         var scaler = canvasGO.AddComponent<CanvasScaler>();
         scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
@@ -387,7 +387,6 @@ public class backpack : MonoBehaviour
         previewName.gameObject.AddComponent<Outline>().effectColor = Color.black;
 
         previewRarity = NewText(box, "", 34, TextAnchor.MiddleCenter);
-        previewRarity.fontStyle = FontStyle.Bold;
         previewRarity.rectTransform.anchorMin = new Vector2(0f, 0.27f);
         previewRarity.rectTransform.anchorMax = new Vector2(1f, 0.34f);
         previewRarity.rectTransform.offsetMin = previewRarity.rectTransform.offsetMax = Vector2.zero;
