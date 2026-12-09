@@ -29471,8 +29471,8 @@ MonoBehaviour:
   showDistance: 2
   buttonHeight: 0.3
   hotkey: 101
-  destinationScene: start
-  buttonText: sign out
+  destinationScene: ''
+  buttonText: ''
   particle: {fileID: 2111853975}
 --- !u!1 &731353916
 GameObject:

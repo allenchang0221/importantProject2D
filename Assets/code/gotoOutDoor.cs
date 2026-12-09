@@ -36,6 +36,31 @@ public class gotoOutDoor : MonoBehaviour
         ConfigureParticle();
         BuildButton();
         SetNear(false);
+
+        // Home keeps its original central portal and adds a matching sign-out
+        // portal at the player's start position.
+        if (SceneManager.GetActiveScene().name == "home" && gameObject.name == "outDoor")
+            CreateHomeSpawnPortal();
+    }
+
+    void CreateHomeSpawnPortal()
+    {
+        if (GameObject.Find("signOutPortal") != null) return;
+
+        GameObject portalObject = Instantiate(gameObject, Vector3.zero, transform.rotation);
+        portalObject.name = "signOutPortal";
+        portalObject.transform.position = Vector3.zero;
+
+        gotoOutDoor portal = portalObject.GetComponent<gotoOutDoor>();
+        portal.destinationScene = "start";
+        portal.buttonText = "sign out";
+
+        if (particle != null)
+        {
+            GameObject particleObject = Instantiate(particle.gameObject, Vector3.zero, particle.transform.rotation);
+            particleObject.name = "signOutPortalParticles";
+            portal.particle = particleObject.GetComponent<ParticleSystem>();
+        }
     }
 
     void Update()
