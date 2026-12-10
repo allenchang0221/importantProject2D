@@ -62,6 +62,15 @@ public class startScreen : MonoBehaviour
 
     }
 
+    public static void ClearProductKeyInput()
+    {
+        GeminiKeyEncryption.SetPassphrase(null);
+        if (instance == null) return;
+        if (instance.passphraseInput != null) instance.passphraseInput.text = "";
+        if (instance.keyErrorText != null) instance.keyErrorText.text = "";
+        if (instance.keyDialog != null) instance.keyDialog.SetActive(false);
+    }
+
     void StartGame()
     {
         if (studyGuard.IsBlocked) return;
@@ -189,7 +198,7 @@ public class startScreen : MonoBehaviour
         panel.anchorMin = panel.anchorMax = panel.pivot = new Vector2(0.5f, 0.5f);
         panel.sizeDelta = new Vector2(760f, 560f);
         panel.gameObject.AddComponent<Image>().color = new Color(CardBg.r, CardBg.g, CardBg.b, 1f);
-        var heading = NewText(panel, "輸入產品金鑰", 42, TextAnchor.MiddleCenter, TextMain);
+        var heading = NewText(panel, "產品金鑰", 42, TextAnchor.MiddleCenter, TextMain);
         Place(heading.rectTransform, 0.06f, 0.94f, 0.80f, 0.95f);
         var hint = NewText(panel, "輸入可享有完整功能", 24, TextAnchor.MiddleCenter, TextDim);
         Place(hint.rectTransform, 0.06f, 0.94f, 0.65f, 0.78f);
@@ -209,7 +218,7 @@ public class startScreen : MonoBehaviour
         inputText.rectTransform.offsetMin = new Vector2(18f, 8f);
         inputText.rectTransform.offsetMax = new Vector2(-18f, -8f);
         passphraseInput.textComponent = inputText;
-        var placeholder = NewText(inputRect, "同步密碼", 26, TextAnchor.MiddleLeft, new Color(0.48f, 0.40f, 0.32f));
+        var placeholder = NewText(inputRect, "請輸入產品金鑰", 26, TextAnchor.MiddleLeft, new Color(0.48f, 0.40f, 0.32f));
         Stretch(placeholder.rectTransform);
         placeholder.rectTransform.offsetMin = new Vector2(18f, 8f);
         placeholder.rectTransform.offsetMax = new Vector2(-18f, -8f);

@@ -91,17 +91,31 @@ public class saveCode : MonoBehaviour
         monsterBook.ReloadFromPrefs();
     }
 
-    /// <summary>清除目前玩家的本機紀錄（圖鑑、做題紀錄、背包與場上怪獸）。</summary>
-    public static void ClearRecords()
+    /// <summary>清除所有本機玩家資料與純文字金鑰；保留 gemini_key.enc 加密檔。</summary>
+    public static bool ClearRecords()
     {
-        PlayerPrefs.DeleteKey(KeyDex);
-        PlayerPrefs.DeleteKey(KeyHistory);
-        PlayerPrefs.DeleteKey(KeyBackpack);
+        PlayerPrefs.DeleteAll();
         PlayerPrefs.Save();
+        homeSubjectSelector.ResetForPlayerDataClear();
         backpack.ReloadFromPrefs();
         questionHistory.ReloadFromPrefs();
         monsterBook.ReloadFromPrefs();
         createMonster.monstersPos.Clear();
+        studyGuard.ClearForPlayerReset();
+        startScreen.ClearProductKeyInput();
+
+        bool plaintextKeyCleared = true;
+        try
+        {
+            string plainKeyPath = Path.GetFullPath(Path.Combine(Application.dataPath, "..", aiFeedBack.LocalKeyFileName));
+            if (File.Exists(plainKeyPath)) File.Delete(plainKeyPath);
+        }
+        catch (Exception ex)
+        {
+            plaintextKeyCleared = false;
+            Debug.LogWarning($"Could not clear the plaintext Gemini key file: {ex.Message}");
+        }
+        return plaintextKeyCleared;
     }
 
     /// <summary>開啟上傳（複製存檔代碼）視窗。</summary>
@@ -284,18 +298,25 @@ public class saveCode : MonoBehaviour
         reloadAt = Time.unscaledTime + 1.2f;
     }
 
+    string ClearRecordsSucceededMessage()
+    {
+        if (!clearedThisOpen)
+            return $"<color=#{ColorUtility.ToHtmlStringRGB(Warn)}>已複製代碼，但純文字金鑰檔未能清除；請檢查檔案權限後再按一次。</color>\n" +
+                   $"<color=#{ColorUtility.ToHtmlStringRGB(TextDim)}>玩家資料與輸入狀態已重置；加密金鑰檔 gemini_key.enc 保留。</color>";
+        return $"<color=#{ColorUtility.ToHtmlStringRGB(Good)}>✓ 已複製代碼，並清除所有本機玩家資料與金鑰輸入狀態！</color>\n" +
+               $"<color=#{ColorUtility.ToHtmlStringRGB(TextDim)}>加密金鑰檔 gemini_key.enc 已保留。請妥善保存代碼，下次可在起始畫面點「下載遊戲資料」還原。</color>";
+    }
+
     void CopyCode()
     {
         GUIUtility.systemCopyBuffer = currentCode;
         if (!clearedThisOpen)
         {
-            ClearRecords();
-            clearedThisOpen = true;
+            bool cleared = ClearRecords();
+            clearedThisOpen = cleared;
         }
-        summaryText.text =
-            $"<color=#{ColorUtility.ToHtmlStringRGB(Good)}>✓ 已複製代碼到剪貼簿，並已清除目前的本機玩家紀錄！</color>\n" +
-            $"<color=#{ColorUtility.ToHtmlStringRGB(TextDim)}>請妥善保存這串代碼，下次可在起始畫面點「下載遊戲資料」還原。</color>";
-        copyLabel.text = "✓ 已複製並清除紀錄！";
+        summaryText.text = ClearRecordsSucceededMessage();
+        copyLabel.text = clearedThisOpen ? "✓ 已複製並清除紀錄！" : "✓ 已複製；純文字金鑰檔未能清除";
         copiedUntil = Time.unscaledTime + 2.5f;
         codeField.ActivateInputField();
         codeField.selectionAnchorPosition = 0;

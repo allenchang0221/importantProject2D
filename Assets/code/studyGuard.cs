@@ -293,6 +293,23 @@ public class studyGuard : MonoBehaviour
 
     // ───────────── 測試輔助（供 Editor 選單使用） ─────────────
 
+    public static void ClearForPlayerReset()
+    {
+        if (instance == null) Init();
+        if (instance == null) return;
+
+        instance.isIdle = false;
+        instance.idleTimer = 0f;
+        instance.playElapsed = 0f;
+        instance.isResting = false;
+        instance.restUntilTicks = 0;
+        instance.blockUntilFrame = -1;
+        instance.lastMousePos = Input.mousePosition;
+        instance.hasMousePos = true;
+        instance.nextSaveTime = Time.unscaledTime + 10f;
+        instance.SyncPanels();
+    }
+
     public static void DebugTriggerIdle()
     {
         if (instance == null) Init();

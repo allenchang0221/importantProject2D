@@ -267,6 +267,14 @@ public sealed class homeSubjectSelector : MonoBehaviour
                 image.color = optionSubjects[i] == SelectedSubject ? SelectedBg : RowBg;
         }
     }
+    public static void ResetForPlayerDataClear()
+    {
+        if (instance == null) return;
+        instance.CloseDropdown();
+        instance.UpdateButtonLabel();
+        instance.RefreshOptionColors();
+    }
+
     void UpdateButtonLabel()
     {
         if (buttonLabel != null) buttonLabel.text = "科目：" + SelectedSubject + "　▼";
