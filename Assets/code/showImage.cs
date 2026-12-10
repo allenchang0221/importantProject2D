@@ -51,6 +51,7 @@ public class showImage : MonoBehaviour
         TextAsset listAsset = Resources.Load<TextAsset>("electronic");
         string listText = listAsset != null ? listAsset.text : File.ReadAllText(Path.Combine(Application.dataPath, "Resources/electronic.txt"));
         List<string> allFilesName = listText.Split("{", System.StringSplitOptions.RemoveEmptyEntries).Select(s => s.Trim()).Where(s => s.Length > 0).ToList();
+        allFilesName = homeSubjectSelector.FilterForSelectedSubject(allFilesName);
         if (onlyTextQuestions)
         {
             var textOnly = allFilesName.Where(QuestionBank.Has).ToList();
@@ -378,8 +379,14 @@ public class showImage : MonoBehaviour
         var parts = new List<string>();
         Match m = Regex.Match(name, @"ch(\d+)");
         if (m.Success) parts.Add("第 " + int.Parse(m.Groups[1].Value) + " 章");
-        string[] tokens = name.Split('+', '_');   // 例如 [易, ch6, 實習, 1, A] 或 [中, ch2, 歷屆, 02, B]
-        if (tokens.Length >= 4 && !Regex.IsMatch(tokens[2], @"^\d+$")) parts.Add(tokens[2]);
+        string subject = homeSubjectSelector.GetQuestionSubject(name);
+        if (subject != "電子學") parts.Add(subject);
+
+        string[] tokens = name.Split(new[] { '+', '_' }, System.StringSplitOptions.RemoveEmptyEntries);
+        string[] sourceLabels = { "實習", "最新", "歷屆", "模擬實習", "模擬電子", "素養" };
+        string source = tokens.FirstOrDefault(token => sourceLabels.Contains(token));
+        if (!string.IsNullOrEmpty(source)) parts.Add(source);
+
 
         string s = diff.Length > 0 ? "<color=" + color + ">● " + diff + "</color>" : "";
         if (parts.Count > 0) s += (s.Length > 0 ? "　　" : "") + string.Join(" · ", parts);
