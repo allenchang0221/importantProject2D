@@ -111,6 +111,8 @@ public class playerControl : MonoBehaviour
         {
             animator.speed = 1;
             Vector2 joy = touchJoystick.Direction;
+            Vector2 joyCon = JoyConSupport.ReadMoveDirection();
+            if (joyCon.sqrMagnitude > joy.sqrMagnitude) joy = joyCon;
             if (joy != Vector2.zero)
             {
                 // 交由 Rigidbody2D 移動，確保牆壁碰撞生效。
