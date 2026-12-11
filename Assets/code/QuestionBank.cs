@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Text;
 using UnityEngine;
 
 /// <summary>
@@ -16,7 +17,9 @@ public static class QuestionBank
         public string[] options;       // A~D 選項文字
         public string figure;          // 題目的圖表：Resources/electronicFig/<figure>.png，沒有就空字串
         public string[] optionFigures; // 選項是圖時：A~D 各自的圖檔名（Resources/electronicFig），沒有就空陣列
-        public string source;          // 出處，例如「[6-4][110統測]」
+        public string source;          // Source label
+        public string topic;
+        public string answer;
     }
 
     [Serializable]
@@ -50,6 +53,21 @@ public static class QuestionBank
         if (string.IsNullOrEmpty(id)) return null;
         Question q;
         return Map.TryGetValue(id, out q) ? q : null;
+    }
+
+    public static string FormatForDisplay(Question q)
+    {
+        if (q == null) return "";
+        var text = new StringBuilder(q.stem ?? "");
+        if (q.options != null)
+        {
+            for (int i = 0; i < q.options.Length && i < 4; i++)
+            {
+                if (text.Length > 0) text.Append("\n\n");
+                text.Append((char)('A' + i)).Append(". ").Append(q.options[i] ?? "");
+            }
+        }
+        return text.ToString();
     }
 
     public static bool Has(string id) => Get(id) != null;

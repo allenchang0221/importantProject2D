@@ -69,13 +69,19 @@ public class showImage : MonoBehaviour
         forceQuestion = null;
         texture = Resources.Load<Texture2D>($"electronic/{pick}");
 
+        currentQuestionName = pick;
+        if (pick.Length > 0) correct = pick[pick.Length - 1];
         if (texture != null)
         {
             myRawImage.texture = texture;
             UIFit.FitRawImage(myRawImage, texture, maxImageUpscale);
             correct = texture.name.Last();
         }
-        currentQuestionName = texture != null ? texture.name : null;
+        else if (myRawImage != null)
+        {
+            myRawImage.texture = null;
+            myRawImage.gameObject.SetActive(true);
+        }
 
         if (questionInfo != null)
             questionInfo.text = DescribeQuestion(currentQuestionName);
@@ -83,6 +89,7 @@ public class showImage : MonoBehaviour
         // 有文字資料：題幹、選項改成文字，圖表另外顯示
         Texture2D zoomTexture = texture;
         QuestionBank.Question data = QuestionBank.Get(currentQuestionName);
+        if (data != null && !string.IsNullOrEmpty(data.answer)) correct = data.answer[0];
         if (data != null)
         {
             Texture2D fig = ApplyTextLayout(data);
@@ -91,7 +98,11 @@ public class showImage : MonoBehaviour
 
         // 點題目卡片放大，點任何地方關閉（文字題放大的是圖表）
         if (zoomImage != null) zoomImage.texture = zoomTexture;
-        if (questionZoomButton != null) questionZoomButton.onClick.AddListener(() => SetZoom(true));
+        if (questionZoomButton != null)
+        {
+            questionZoomButton.interactable = zoomTexture != null;
+            if (zoomTexture != null) questionZoomButton.onClick.AddListener(() => SetZoom(true));
+        }
         if (zoomOverlay != null)
         {
             Button close = zoomOverlay.GetComponent<Button>();
@@ -388,6 +399,8 @@ public class showImage : MonoBehaviour
         if (!string.IsNullOrEmpty(source)) parts.Add(source);
 
 
+        QuestionBank.Question bankQuestion = QuestionBank.Get(name);
+        if (bankQuestion != null && !string.IsNullOrEmpty(bankQuestion.topic)) parts.Add(bankQuestion.topic);
         string s = diff.Length > 0 ? "<color=" + color + ">● " + diff + "</color>" : "";
         if (parts.Count > 0) s += (s.Length > 0 ? "　　" : "") + string.Join(" · ", parts);
         return s;

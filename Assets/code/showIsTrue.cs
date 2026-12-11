@@ -93,17 +93,28 @@ public class showIsTrue : MonoBehaviour
         Texture2D tex = null;
         if (!string.IsNullOrEmpty(showImage.currentQuestionName))
             tex = Resources.Load<Texture2D>("electronic/" + showImage.currentQuestionName);
+        QuestionBank.Question textQuestion = QuestionBank.Get(showImage.currentQuestionName);
         if (questionImage != null && tex != null)
         {
             questionImage.texture = tex;
+            questionImage.gameObject.SetActive(true);
             UIFit.FitRawImage(questionImage, tex, 1.4f);
+        }
+        else if (questionImage != null && textQuestion != null)
+        {
+            questionImage.gameObject.SetActive(false);
+            ShowTextQuestion(textQuestion);
         }
         if (questionInfo != null)
             questionInfo.text = showImage.DescribeQuestion(showImage.currentQuestionName);
 
         // 點題目卡片放大，點任何地方關閉
         if (zoomImage != null) zoomImage.texture = tex;
-        if (questionZoomButton != null) questionZoomButton.onClick.AddListener(() => SetZoom(true));
+        if (questionZoomButton != null)
+        {
+            questionZoomButton.interactable = tex != null;
+            if (tex != null) questionZoomButton.onClick.AddListener(() => SetZoom(true));
+        }
         if (zoomOverlay != null)
         {
             Button close = zoomOverlay.GetComponent<Button>();
@@ -118,6 +129,48 @@ public class showIsTrue : MonoBehaviour
             gemini = GetComponent<aiFeedBack>();
 
         StartCoroutine(RunExplanation(tex, isCorrect, answered));
+    }
+
+    void ShowTextQuestion(QuestionBank.Question q)
+    {
+        if (questionImage == null || q == null) return;
+        RectTransform original = questionImage.rectTransform;
+        var panelObject = new GameObject("TextQuestionPanel", typeof(RectTransform), typeof(Image));
+        RectTransform panel = (RectTransform)panelObject.transform;
+        panel.SetParent(original.parent, false);
+        panel.anchorMin = original.anchorMin;
+        panel.anchorMax = original.anchorMax;
+        panel.pivot = original.pivot;
+        panel.anchoredPosition = original.anchoredPosition;
+        panel.sizeDelta = original.sizeDelta;
+        panel.offsetMin = original.offsetMin;
+        panel.offsetMax = original.offsetMax;
+        panel.SetAsLastSibling();
+
+        Image background = panelObject.GetComponent<Image>();
+        background.color = new Color32(248, 244, 232, 255);
+        background.raycastTarget = false;
+
+        var textObject = new GameObject("QuestionText", typeof(RectTransform), typeof(TextMeshProUGUI));
+        RectTransform textRect = (RectTransform)textObject.transform;
+        textRect.SetParent(panel, false);
+        textRect.anchorMin = Vector2.zero;
+        textRect.anchorMax = Vector2.one;
+        textRect.offsetMin = new Vector2(28f, 24f);
+        textRect.offsetMax = new Vector2(-28f, -24f);
+        TextMeshProUGUI body = textObject.GetComponent<TextMeshProUGUI>();
+        if (questionInfo != null) body.font = questionInfo.font;
+        else if (explanationText != null) body.font = explanationText.font;
+        body.text = QuestionBank.FormatForDisplay(q);
+        body.color = new Color32(77, 51, 31, 255);
+        body.fontSize = 28f;
+        body.enableAutoSizing = true;
+        body.fontSizeMin = 16f;
+        body.fontSizeMax = 30f;
+        body.enableWordWrapping = true;
+        body.alignment = TextAlignmentOptions.TopLeft;
+        body.lineSpacing = 6f;
+        body.raycastTarget = false;
     }
 
     void Update()
@@ -160,8 +213,9 @@ public class showIsTrue : MonoBehaviour
         ShowStatus("<color=#94A3B8>Gemini 解析中…</color>");
         yield return null; // 讓畫面先顯示出來
 
-        byte[] jpg = aiFeedBack.EncodeToJpg(tex, gemini.maxImageSide);
-        if (jpg == null)
+        QuestionBank.Question textQuestion = QuestionBank.Get(showImage.currentQuestionName);
+        byte[] jpg = tex != null ? aiFeedBack.EncodeToJpg(tex, gemini.maxImageSide) : null;
+        if (jpg == null && textQuestion == null)
         {
             ShowStatus("<color=#F87171>找不到題目圖片，無法產生解析。</color>");
             yield break;
@@ -182,7 +236,9 @@ public class showIsTrue : MonoBehaviour
             : "學生選了 " + showImage.ans + "，答錯了。";
 
         return
-            "圖片是一題電子學的四選一選擇題（選項 A～D）。\n" +
+            (QuestionBank.Get(showImage.currentQuestionName) != null
+                ? "Question text and options:\n" + QuestionBank.FormatForDisplay(QuestionBank.Get(showImage.currentQuestionName)) + "\n"
+                : "The attached image contains the question and options.\n") +
             "正確答案是 " + showImage.correct + "。" + student + "\n\n" +
             "請用繁體中文（台灣用語），以高職學生看得懂的方式解析：\n" +
             "1. 這題在考什麼觀念\n" +

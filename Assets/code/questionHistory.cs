@@ -244,9 +244,28 @@ public class questionHistory : MonoBehaviour
              : $"你的答案　<color=#{bad}>{r.answer}　× 答錯</color>");
 
         Texture2D tex = Resources.Load<Texture2D>("electronic/" + r.question);
+        QuestionBank.Question textQuestion = QuestionBank.Get(r.question);
         detailImage.texture = tex;
         detailImage.gameObject.SetActive(tex != null);
         detailMissing.gameObject.SetActive(tex == null);
+        if (tex == null && textQuestion != null)
+        {
+            detailMissing.text = QuestionBank.FormatForDisplay(textQuestion);
+            detailMissing.fontSize = 30;
+            detailMissing.alignment = TextAnchor.UpperLeft;
+            detailMissing.color = TextMain;
+            detailMissing.rectTransform.offsetMin = new Vector2(48f, 40f);
+            detailMissing.rectTransform.offsetMax = new Vector2(-48f, -40f);
+        }
+        else if (tex == null)
+        {
+            detailMissing.text = "這題的圖片已經從題庫移除";
+            detailMissing.fontSize = 34;
+            detailMissing.alignment = TextAnchor.MiddleCenter;
+            detailMissing.color = new Color(0.4f, 0.4f, 0.45f, 1f);
+            detailMissing.rectTransform.offsetMin = Vector2.zero;
+            detailMissing.rectTransform.offsetMax = Vector2.zero;
+        }
 
         detailGO.SetActive(true);
         if (tex != null)
