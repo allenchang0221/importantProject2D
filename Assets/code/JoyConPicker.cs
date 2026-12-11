@@ -110,7 +110,7 @@ public class JoyConPicker : MonoBehaviour
 
         var title = NewText(panel, "附近的 Joy-Con", 40, TextAnchor.MiddleCenter, TextMain);
         Place(title.rectTransform, 0.06f, 0.94f, 0.82f, 0.96f);
-        var hint = NewText(panel, "先在系統藍牙設定配對，完成後按「重新整理」。", 23, TextAnchor.MiddleCenter, TextDim);
+        var hint = NewText(panel, "先在系統藍牙設定配對。偵測到的 Joy-Con 會自動啟用；點選裝置可停用或重新啟用。", 23, TextAnchor.MiddleCenter, TextDim);
         Place(hint.rectTransform, 0.06f, 0.94f, 0.70f, 0.81f);
 
         statusText = NewText(panel, "", 22, TextAnchor.MiddleCenter, TextMain);
