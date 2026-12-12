@@ -19,10 +19,11 @@ public class UIChart : MaskableGraphic
     public Color titleColor = new Color32(245, 228, 194, 255);
     public Color guideColor = new Color32(207, 151, 56, 255);
     public Color markerColor = new Color32(184, 111, 108, 255);
+    public bool compactLayout;
 
     static readonly Color[] Palette =
     {
-        new Color32(170, 123, 75, 255),   // 藍
+        new Color32(230, 174, 87, 255),   // 金色
         new Color32(118, 145, 85, 255),   // 綠
         new Color32(154, 112, 96, 255),  // 紫
         new Color32(194, 117, 54, 255),   // 橘
@@ -30,7 +31,10 @@ public class UIChart : MaskableGraphic
         new Color32(178, 81, 63, 255),  // 紅
     };
 
-    const float PadL = 92f, PadR = 120f, PadT = 92f, PadB = 76f;
+    float PadL => compactLayout ? 142f : 92f;
+    float PadR => compactLayout ? 88f : 120f;
+    float PadT => compactLayout ? 50f : 92f;
+    float PadB => compactLayout ? 58f : 76f;
 
     ChartSpec spec;
     float xMin, xMax, yMin, yMax, xStep, yStep;

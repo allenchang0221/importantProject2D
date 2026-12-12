@@ -104,10 +104,12 @@ public class questionHistory : MonoBehaviour
 
     Font font;
     GameObject canvasGO, openButtonGO, panelGO, detailGO;
+    GameObject accuracyChartGO, accuracyEmptyGO;
     RectTransform listContent;
     ScrollRect scroll;
-    Text summaryText, emptyText, detailTitle, detailInfo, detailAnswer, detailMissing;
+    Text summaryText, emptyText, detailTitle, detailInfo, detailAnswer, detailMissing, accuracyEmpty;
     RawImage detailImage;
+    UIChart accuracyChart;
     RectTransform detailImageArea;
     readonly List<GameObject> rows = new List<GameObject>();
 
@@ -174,12 +176,56 @@ public class questionHistory : MonoBehaviour
             (list.Count - answered > 0 ? $"　·　未作答 {list.Count - answered}" : "") +
             (answered > 0 ? $"　·　正確率 {Mathf.RoundToInt(right * 100f / answered)}%" : "");
         emptyText.gameObject.SetActive(list.Count == 0);
+        RefreshAccuracyChart(list);
 
         for (int i = 0; i < list.Count; i++)
             rows.Add(BuildRow(list[i], list.Count - i));
 
         Canvas.ForceUpdateCanvases();
         scroll.verticalNormalizedPosition = 1f;
+    }
+
+    void RefreshAccuracyChart(List<Record> records)
+    {
+        List<Record> answered = records.Where(record => record.Answered).Reverse().ToList();
+        if (answered.Count == 0)
+        {
+            accuracyChartGO.SetActive(false);
+            accuracyEmpty.text = "答對率趨勢　尚無已作答紀錄";
+            accuracyEmptyGO.SetActive(true);
+            return;
+        }
+
+        const int visibleAttempts = 30;
+        int firstVisible = Mathf.Max(0, answered.Count - visibleAttempts);
+        int correctBeforeWindow = answered.Take(firstVisible).Count(record => record.IsCorrect);
+        int completedBeforeWindow = firstVisible;
+        int correct = correctBeforeWindow;
+        int completed = completedBeforeWindow;
+        var points = new List<Vector2>();
+        float startingRate = completed == 0 ? 0f : correct * 100f / completed;
+        points.Add(new Vector2(0f, startingRate));
+
+        for (int i = firstVisible; i < answered.Count; i++)
+        {
+            completed++;
+            if (answered[i].IsCorrect) correct++;
+            points.Add(new Vector2(i - firstVisible + 1, correct * 100f / completed));
+        }
+
+        var spec = new ChartSpec
+        {
+            title = "累積答對率趨勢（最近 30 題）",
+            xLabel = "最近作答次數",
+            yLabel = "答對率 (%)",
+            series = new List<ChartSpec.Series>
+            {
+                new ChartSpec.Series { name = "累積答對率", points = points }
+            }
+        };
+        accuracyChart.SetSpec(spec);
+        accuracyChartGO.SetActive(true);
+        accuracyEmptyGO.SetActive(false);
     }
 
     GameObject BuildRow(Record r, int number)
@@ -253,7 +299,7 @@ public class questionHistory : MonoBehaviour
             detailMissing.text = QuestionBank.FormatForDisplay(textQuestion);
             detailMissing.fontSize = 30;
             detailMissing.alignment = TextAnchor.UpperLeft;
-            detailMissing.color = TextMain;
+            detailMissing.color = new Color32(67, 48, 34, 255);
             detailMissing.rectTransform.offsetMin = new Vector2(48f, 40f);
             detailMissing.rectTransform.offsetMax = new Vector2(-48f, -40f);
         }
@@ -332,10 +378,29 @@ public class questionHistory : MonoBehaviour
         crt.anchoredPosition = new Vector2(-24f, -24f);
         crt.sizeDelta = new Vector2(64f, 64f);
 
+        // 答對率折線圖
+        var chartCard = NewUI("AccuracyChartCard", win);
+        chartCard.anchorMin = new Vector2(0f, 1f);
+        chartCard.anchorMax = new Vector2(1f, 1f);
+        chartCard.offsetMin = new Vector2(40f, -385f);
+        chartCard.offsetMax = new Vector2(-40f, -165f);
+        chartCard.gameObject.AddComponent<Image>().color = new Color(0.12f, 0.075f, 0.045f, 0.9f);
+        accuracyChart = NewUI("AccuracyChart", chartCard).gameObject.AddComponent<UIChart>();
+        accuracyChart.compactLayout = true;
+        accuracyChart.rectTransform.anchorMin = Vector2.zero;
+        accuracyChart.rectTransform.anchorMax = Vector2.one;
+        accuracyChart.rectTransform.offsetMin = new Vector2(8f, 4f);
+        accuracyChart.rectTransform.offsetMax = new Vector2(-8f, -4f);
+        accuracyChart.raycastTarget = false;
+        accuracyChartGO = accuracyChart.gameObject;
+        accuracyEmpty = NewText(chartCard, "答對率趨勢　尚無已作答紀錄", 27, TextAnchor.MiddleCenter, TextDim);
+        Stretch(accuracyEmpty.rectTransform);
+        accuracyEmptyGO = accuracyEmpty.gameObject;
+
         // 可捲動的列表
         var sv = NewUI("Scroll", win);
         sv.anchorMin = new Vector2(0f, 0f); sv.anchorMax = new Vector2(1f, 1f);
-        sv.offsetMin = new Vector2(40f, 40f); sv.offsetMax = new Vector2(-40f, -150f);
+        sv.offsetMin = new Vector2(40f, 40f); sv.offsetMax = new Vector2(-40f, -405f);
         var svImg = sv.gameObject.AddComponent<Image>();
         svImg.color = new Color(0f, 0f, 0f, 0.15f);
         scroll = sv.gameObject.AddComponent<ScrollRect>();
@@ -384,7 +449,7 @@ public class questionHistory : MonoBehaviour
         scroll.verticalScrollbarVisibility = ScrollRect.ScrollbarVisibility.AutoHideAndExpandViewport;
 
         emptyText = NewText(win, "還沒有做題紀錄，到戶外挑戰怪獸答題吧！", 34, TextAnchor.MiddleCenter, TextDim);
-        Place(emptyText.rectTransform, 0f, 1f, 0f, 1f, 0f, 0f);
+        Place(emptyText.rectTransform, 0f, 1f, 0f, 1f, 40f, -40f, 40f, -405f);
 
         BuildDetail(root);
         detailGO.SetActive(false);
@@ -417,12 +482,12 @@ public class questionHistory : MonoBehaviour
         detailInfo = NewText(card, "", 28, TextAnchor.MiddleRight, TextMain);
         Place(detailInfo.rectTransform, 0.35f, 1f, 1f, 1f, 0f, -50f, -80f, -20f);
 
-        // 題目圖片區（白底，和答題畫面一樣）
+        // 題目卡片用淺色底，讓匯入題庫的文字清楚易讀。
         var area = NewUI("imageCard", card);
         area.anchorMin = new Vector2(0f, 0f); area.anchorMax = new Vector2(1f, 1f);
         area.offsetMin = new Vector2(40f, 170f); area.offsetMax = new Vector2(-40f, -100f);
         var areaImg = area.gameObject.AddComponent<Image>();
-        areaImg.color = Color.white;
+        areaImg.color = new Color32(248, 244, 232, 255);
         areaImg.raycastTarget = false;
         detailImageArea = NewUI("ImageArea", area);
         Stretch(detailImageArea);

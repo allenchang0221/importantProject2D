@@ -15,6 +15,7 @@ public sealed class homeSubjectSelector : MonoBehaviour
     const string SaveKey = "question_subjects";
     const string LegacySaveKey = "question_subject";
     const string AllSubjects = "全部科目";
+    const string BankKeyPrefix = "custombank:";
     const string DefaultSubject = "電子學";
     static readonly string[] SubjectNames = { "電子學", "電學", "數位邏輯", "程式設計", "微處理機", "自訂題庫" };
 
@@ -24,14 +25,20 @@ public sealed class homeSubjectSelector : MonoBehaviour
     static readonly Color RowBg = new Color(0.29f, 0.19f, 0.11f, 1f);
     static readonly Color SelectedBg = new Color(0.66f, 0.32f, 0.18f, 1f);
     static readonly Color TextMain = new Color(0.98f, 0.92f, 0.79f, 1f);
+    static readonly Color TextDim = new Color(0.78f, 0.68f, 0.52f, 1f);
     static readonly Color Accent = new Color(0.95f, 0.68f, 0.34f, 1f);
 
     GameObject canvasGO;
     GameObject dismissGO;
     GameObject menuGO;
     GameObject feedbackGO;
+    GameObject bankNameDialogGO;
     Text buttonLabel;
     Text feedbackLabel;
+    Text bankNameError;
+    InputField bankNameInput;
+    string pendingHtml;
+    string pendingFileName;
     Font font;
     readonly List<Toggle> subjectToggles = new List<Toggle>();
     readonly List<Text> choiceLabels = new List<Text>();
@@ -39,11 +46,13 @@ public sealed class homeSubjectSelector : MonoBehaviour
 
     struct SubjectChoice
     {
+        public string key;
         public string name;
         public int count;
 
-        public SubjectChoice(string name, int count)
+        public SubjectChoice(string key, string name, int count)
         {
+            this.key = key;
             this.name = name;
             this.count = count;
         }
@@ -54,8 +63,20 @@ public sealed class homeSubjectSelector : MonoBehaviour
         get
         {
             HashSet<string> selected = ReadSelectedSubjects();
-            return selected.Count == 1 && !selected.Contains(AllSubjects) ? selected.First() : AllSubjects;
+            if (selected.Count != 1 || selected.Contains(AllSubjects)) return AllSubjects;
+            string only = selected.First();
+            if (!only.StartsWith(BankKeyPrefix, StringComparison.Ordinal)) return only;
+            string id = only.Substring(BankKeyPrefix.Length);
+            QuestionBank.CustomBankInfo bank = QuestionBank.CustomBanks.FirstOrDefault(item => item.id == id);
+            return bank != null ? bank.name : AllSubjects;
         }
+    }
+
+    static List<string> SelectableKeys()
+    {
+        var keys = new List<string>(SubjectNames);
+        keys.AddRange(QuestionBank.CustomBanks.Select(bank => BankKeyPrefix + bank.id));
+        return keys;
     }
 
     static HashSet<string> ReadSelectedSubjects()
@@ -67,13 +88,13 @@ public sealed class homeSubjectSelector : MonoBehaviour
             if (saved == AllSubjects) selected.Add(AllSubjects);
             else
                 foreach (string item in saved.Split(new[] { '|' }, StringSplitOptions.RemoveEmptyEntries))
-                    if (item == AllSubjects || SubjectNames.Contains(item)) selected.Add(item);
+                    if (item == AllSubjects || SelectableKeys().Contains(item)) selected.Add(item);
             if (selected.Count == 0) selected.Add(AllSubjects);
         }
         else
         {
             string legacy = PlayerPrefs.GetString(LegacySaveKey, AllSubjects);
-            selected.Add(legacy == AllSubjects || SubjectNames.Contains(legacy) ? legacy : AllSubjects);
+            selected.Add(legacy == AllSubjects || SelectableKeys().Contains(legacy) ? legacy : AllSubjects);
         }
         return selected;
     }
@@ -82,7 +103,7 @@ public sealed class homeSubjectSelector : MonoBehaviour
     {
         string saved = selected.Contains(AllSubjects)
             ? AllSubjects
-            : string.Join("|", SubjectNames.Where(selected.Contains).ToArray());
+            : string.Join("|", SelectableKeys().Where(selected.Contains).ToArray());
         PlayerPrefs.SetString(SaveKey, saved);
         PlayerPrefs.Save();
     }
@@ -107,7 +128,13 @@ public sealed class homeSubjectSelector : MonoBehaviour
     {
         HashSet<string> selected = ReadSelectedSubjects();
         if (selected.Contains(AllSubjects)) return questions.ToList();
-        return questions.Where(q => selected.Contains(GetQuestionSubject(q))).ToList();
+        return questions.Where(q =>
+        {
+            string subject = GetQuestionSubject(q);
+            if (selected.Contains(subject)) return true;
+            if (subject != "自訂題庫") return false;
+            return selected.Contains(BankKeyPrefix + QuestionBank.GetCustomBankIdForQuestion(q));
+        }).ToList();
     }
 
     static List<string> LoadQuestionNames()
@@ -140,14 +167,17 @@ public sealed class homeSubjectSelector : MonoBehaviour
 
         var choices = new List<SubjectChoice>
         {
-            new SubjectChoice(AllSubjects, questions.Count)
+            new SubjectChoice(AllSubjects, AllSubjects, questions.Count)
         };
 
         foreach (string subject in SubjectNames)
         {
             int count = questions.Count(q => GetQuestionSubject(q) == subject);
-            if (count > 0 || subject == "自訂題庫") choices.Add(new SubjectChoice(subject, count));
+            if (count > 0 || subject == "自訂題庫") choices.Add(new SubjectChoice(subject, subject == "自訂題庫" ? "全部自訂題庫" : subject, count));
         }
+
+        foreach (QuestionBank.CustomBankInfo bank in QuestionBank.CustomBanks)
+            choices.Add(new SubjectChoice(BankKeyPrefix + bank.id, bank.name, bank.count));
 
         return choices;
     }
@@ -238,6 +268,7 @@ public sealed class homeSubjectSelector : MonoBehaviour
 
         BuildMenu(root);
         BuildFeedback(root);
+        BuildBankNameDialog(root);
     }
 
     void BuildMenu(Transform root)
@@ -247,24 +278,53 @@ public sealed class homeSubjectSelector : MonoBehaviour
         menu.anchorMin = menu.anchorMax = menu.pivot = new Vector2(0f, 1f);
         menu.anchoredPosition = new Vector2(30f, -112f);
         const float rowHeight = 58f;
-        menu.sizeDelta = new Vector2(440f, 20f + rowHeight * choices.Count);
+        menu.sizeDelta = new Vector2(440f, Mathf.Max(180f, Mathf.Min(640f, 72f + rowHeight * choices.Count)));
         Image panel = menu.gameObject.AddComponent<Image>();
         panel.color = PanelBg;
         Outline edge = menu.gameObject.AddComponent<Outline>();
         edge.effectColor = Accent;
         edge.effectDistance = new Vector2(2f, -2f);
 
+        RectTransform viewport = NewRect("ChoiceViewport", menu);
+        viewport.anchorMin = Vector2.zero;
+        viewport.anchorMax = Vector2.one;
+        viewport.offsetMin = new Vector2(8f, 64f);
+        viewport.offsetMax = new Vector2(-20f, -8f);
+        viewport.gameObject.AddComponent<RectMask2D>();
+        Image viewportImage = viewport.gameObject.AddComponent<Image>();
+        viewportImage.color = new Color(0f, 0f, 0f, 0.01f);
+
+        ScrollRect choiceScroll = menu.gameObject.AddComponent<ScrollRect>();
+        choiceScroll.viewport = viewport;
+        choiceScroll.horizontal = false;
+        choiceScroll.vertical = true;
+        choiceScroll.movementType = ScrollRect.MovementType.Clamped;
+        choiceScroll.scrollSensitivity = 48f;
+
+        RectTransform content = NewRect("ChoiceContent", viewport);
+        content.anchorMin = new Vector2(0f, 1f);
+        content.anchorMax = new Vector2(1f, 1f);
+        content.pivot = new Vector2(0.5f, 1f);
+        content.offsetMin = content.offsetMax = Vector2.zero;
+        VerticalLayoutGroup layout = content.gameObject.AddComponent<VerticalLayoutGroup>();
+        layout.spacing = 6f;
+        layout.padding = new RectOffset(2, 2, 2, 2);
+        layout.childControlWidth = true;
+        layout.childControlHeight = true;
+        layout.childForceExpandWidth = true;
+        layout.childForceExpandHeight = false;
+        ContentSizeFitter fitter = content.gameObject.AddComponent<ContentSizeFitter>();
+        fitter.verticalFit = ContentSizeFitter.FitMode.PreferredSize;
+        choiceScroll.content = content;
+
         HashSet<string> selected = ReadSelectedSubjects();
         for (int i = 0; i < choices.Count; i++)
         {
             SubjectChoice choice = choices[i];
-            string subject = choice.name;
-            var row = NewRect("SubjectRow_" + subject, menu);
-            row.anchorMin = new Vector2(0f, 1f);
-            row.anchorMax = new Vector2(1f, 1f);
-            row.pivot = new Vector2(0.5f, 1f);
-            row.anchoredPosition = new Vector2(0f, -10f - rowHeight * i);
-            row.sizeDelta = new Vector2(-20f, 52f);
+            string key = choice.key;
+            var row = NewRect("SubjectRow_" + key, content);
+            LayoutElement rowLayout = row.gameObject.AddComponent<LayoutElement>();
+            rowLayout.minHeight = rowLayout.preferredHeight = 52f;
             Image rowImage = row.gameObject.AddComponent<Image>();
             rowImage.color = RowBg;
             rowImage.raycastTarget = true;
@@ -292,42 +352,109 @@ public sealed class homeSubjectSelector : MonoBehaviour
             Toggle toggle = row.gameObject.AddComponent<Toggle>();
             toggle.targetGraphic = rowImage;
             toggle.graphic = markImage;
-            bool isOn = selected.Contains(AllSubjects) || selected.Contains(subject);
+            bool isOn = selected.Contains(AllSubjects) || selected.Contains(key);
             toggle.isOn = isOn;
-            toggle.interactable = subject != "自訂題庫" || choice.count > 0;
-            toggle.onValueChanged.AddListener(value => OnSubjectToggled(subject, value));
+            toggle.onValueChanged.AddListener(value => OnSubjectToggled(key, value));
             subjectToggles.Add(toggle);
-            optionSubjects.Add(subject);
+            optionSubjects.Add(key);
 
-            string label = subject + "　(" + choice.count + ")";
-            Text choiceLabel;
-            if (subject == "自訂題庫")
-            {
-                Button importButton = NewButton(row, label + "　選檔匯入", SelectedBg, OpenQuestionFilePicker, 24);
-                RectTransform importRect = (RectTransform)importButton.transform;
-                importRect.anchorMin = new Vector2(0f, 0f);
-                importRect.anchorMax = new Vector2(1f, 1f);
-                importRect.pivot = new Vector2(0.5f, 0.5f);
-                importRect.offsetMin = new Vector2(52f, 2f);
-                importRect.offsetMax = new Vector2(-6f, -2f);
-                choiceLabel = importButton.GetComponentInChildren<Text>();
-                choiceLabel.alignment = TextAnchor.MiddleLeft;
-            }
-            else
-            {
-                choiceLabel = NewText(row, label, 26, TextAnchor.MiddleLeft, TextMain);
-                choiceLabel.rectTransform.anchorMin = Vector2.zero;
-                choiceLabel.rectTransform.anchorMax = Vector2.one;
-                choiceLabel.rectTransform.offsetMin = new Vector2(58f, 2f);
-                choiceLabel.rectTransform.offsetMax = new Vector2(-8f, -2f);
-            }
+            Text choiceLabel = NewText(row, choice.name + "　(" + choice.count + ")", 26, TextAnchor.MiddleLeft, TextMain);
+            choiceLabel.rectTransform.anchorMin = Vector2.zero;
+            choiceLabel.rectTransform.anchorMax = Vector2.one;
+            choiceLabel.rectTransform.offsetMin = new Vector2(58f, 2f);
+            choiceLabel.rectTransform.offsetMax = new Vector2(-8f, -2f);
             choiceLabels.Add(choiceLabel);
         }
+
+        Button addBank = NewButton(menu, "＋ 新增自訂題庫", SelectedBg, OpenQuestionFilePicker, 25);
+        RectTransform addRect = (RectTransform)addBank.transform;
+        addRect.anchorMin = new Vector2(0f, 0f);
+        addRect.anchorMax = new Vector2(1f, 0f);
+        addRect.pivot = new Vector2(0.5f, 0f);
+        addRect.anchoredPosition = new Vector2(0f, 8f);
+        addRect.sizeDelta = new Vector2(-16f, 48f);
 
         menuGO = menu.gameObject;
         menuGO.SetActive(false);
         dismissGO.SetActive(false);
         RefreshOptionStates();
+    }
+
+    void RebuildChoiceMenu()
+    {
+        if (menuGO != null)
+        {
+            menuGO.SetActive(false);
+            Destroy(menuGO);
+        }
+        subjectToggles.Clear();
+        choiceLabels.Clear();
+        optionSubjects.Clear();
+        BuildMenu(canvasGO.transform);
+    }
+
+    void BuildBankNameDialog(Transform root)
+    {
+        RectTransform overlay = NewRect("CustomBankNameDialog", root);
+        Stretch(overlay);
+        Image shade = overlay.gameObject.AddComponent<Image>();
+        shade.color = new Color(0f, 0f, 0f, 0.72f);
+        Button dismiss = overlay.gameObject.AddComponent<Button>();
+        dismiss.transition = Selectable.Transition.None;
+        dismiss.onClick.AddListener(CancelBankName);
+
+        RectTransform card = NewRect("DialogCard", overlay);
+        card.anchorMin = card.anchorMax = card.pivot = new Vector2(0.5f, 0.5f);
+        card.sizeDelta = new Vector2(760f, 430f);
+        Image cardImage = card.gameObject.AddComponent<Image>();
+        cardImage.color = PanelBg;
+        cardImage.raycastTarget = true;
+        Button blockClicks = card.gameObject.AddComponent<Button>();
+        blockClicks.transition = Selectable.Transition.None;
+
+        Text title = NewText(card, "新增自訂題庫", 38, TextAnchor.MiddleLeft, TextMain);
+        Place(title.rectTransform, 0f, 1f, 1f, 1f, 42f, -42f, -92f, -30f);
+        Text hint = NewText(card, "請為這份題庫命名；名稱會顯示在科目勾選清單。", 23, TextAnchor.MiddleLeft, TextDim);
+        Place(hint.rectTransform, 0f, 1f, 1f, 1f, 42f, -42f, -145f, -95f);
+
+        RectTransform inputRect = NewRect("BankNameInput", card);
+        inputRect.anchorMin = new Vector2(0f, 1f);
+        inputRect.anchorMax = new Vector2(1f, 1f);
+        inputRect.pivot = new Vector2(0.5f, 1f);
+        inputRect.offsetMin = new Vector2(42f, -225f);
+        inputRect.offsetMax = new Vector2(-42f, -165f);
+        Image inputImage = inputRect.gameObject.AddComponent<Image>();
+        inputImage.color = new Color(0.98f, 0.94f, 0.84f, 1f);
+        bankNameInput = inputRect.gameObject.AddComponent<InputField>();
+        bankNameInput.characterLimit = 40;
+        bankNameInput.lineType = InputField.LineType.SingleLine;
+        Text inputText = NewText(inputRect, "", 26, TextAnchor.MiddleLeft, new Color(0.18f, 0.13f, 0.09f, 1f));
+        Stretch(inputText.rectTransform);
+        inputText.rectTransform.offsetMin = new Vector2(14f, 4f);
+        inputText.rectTransform.offsetMax = new Vector2(-14f, -4f);
+        Text placeholder = NewText(inputRect, "輸入題庫名稱", 25, TextAnchor.MiddleLeft, new Color(0.48f, 0.42f, 0.34f, 1f));
+        Stretch(placeholder.rectTransform);
+        placeholder.rectTransform.offsetMin = new Vector2(14f, 4f);
+        placeholder.rectTransform.offsetMax = new Vector2(-14f, -4f);
+        bankNameInput.textComponent = inputText;
+        bankNameInput.placeholder = placeholder;
+
+        bankNameError = NewText(card, "", 21, TextAnchor.MiddleLeft, new Color32(255, 175, 150, 255));
+        Place(bankNameError.rectTransform, 0f, 1f, 0f, 0f, 42f, -42f, 94f, 132f);
+
+        Button cancel = NewButton(card, "取消", RowBg, CancelBankName, 25);
+        RectTransform cancelRect = (RectTransform)cancel.transform;
+        cancelRect.anchorMin = cancelRect.anchorMax = cancelRect.pivot = new Vector2(1f, 0f);
+        cancelRect.anchoredPosition = new Vector2(-210f, 28f);
+        cancelRect.sizeDelta = new Vector2(150f, 58f);
+        Button confirm = NewButton(card, "新增題庫", SelectedBg, ConfirmBankName, 25);
+        RectTransform confirmRect = (RectTransform)confirm.transform;
+        confirmRect.anchorMin = confirmRect.anchorMax = confirmRect.pivot = new Vector2(1f, 0f);
+        confirmRect.anchoredPosition = new Vector2(-42f, 28f);
+        confirmRect.sizeDelta = new Vector2(150f, 58f);
+
+        bankNameDialogGO = overlay.gameObject;
+        bankNameDialogGO.SetActive(false);
     }
 
     void BuildFeedback(Transform root)
@@ -354,6 +481,7 @@ public sealed class homeSubjectSelector : MonoBehaviour
         if (menuGO.activeSelf) CloseDropdown();
         else
         {
+            RebuildChoiceMenu();
             feedbackGO.SetActive(false);
             dismissGO.SetActive(true);
             menuGO.SetActive(true);
@@ -375,12 +503,12 @@ public sealed class homeSubjectSelector : MonoBehaviour
             if (selected.Contains(AllSubjects))
             {
                 selected.Clear();
-                foreach (string item in SubjectNames) selected.Add(item);
+                foreach (string item in SelectableKeys()) selected.Add(item);
             }
             if (isOn) selected.Add(subject);
             else selected.Remove(subject);
 
-            if (selected.Count == SubjectNames.Length)
+            if (selected.Count == SelectableKeys().Count)
             {
                 selected.Clear();
                 selected.Add(AllSubjects);
@@ -407,17 +535,7 @@ public sealed class homeSubjectSelector : MonoBehaviour
 
     void RefreshChoiceCounts()
     {
-        Dictionary<string, int> counts = BuildChoices().ToDictionary(choice => choice.name, choice => choice.count);
-        for (int i = 0; i < choiceLabels.Count; i++)
-        {
-            int count;
-            if (counts.TryGetValue(optionSubjects[i], out count))
-                choiceLabels[i].text = optionSubjects[i] + "　(" + count + ")" + (optionSubjects[i] == "自訂題庫" ? "　選檔匯入" : "");
-        }
-        for (int i = 0; i < subjectToggles.Count; i++)
-            if (subjectToggles[i] != null && optionSubjects[i] == "自訂題庫")
-                subjectToggles[i].interactable = counts.ContainsKey("自訂題庫") && counts["自訂題庫"] > 0;
-        RefreshOptionStates();
+        RebuildChoiceMenu();
     }
 
     void OpenQuestionFilePicker()
@@ -438,7 +556,7 @@ public sealed class homeSubjectSelector : MonoBehaviour
                 return;
             }
             string html = File.ReadAllText(path, Encoding.UTF8);
-            ImportQuestionHtml(html, Path.GetFileNameWithoutExtension(path));
+            BeginBankName(html, Path.GetFileNameWithoutExtension(path));
         }
         catch (Exception e) { ShowFeedback("讀取題庫失敗：" + e.Message, true); }
     }
@@ -452,7 +570,7 @@ public sealed class homeSubjectSelector : MonoBehaviour
         {
             string fileName = payload.Substring(0, split);
             string html = Encoding.UTF8.GetString(Convert.FromBase64String(payload.Substring(split + 1)));
-            ImportQuestionHtml(html, Path.GetFileNameWithoutExtension(fileName));
+            BeginBankName(html, Path.GetFileNameWithoutExtension(fileName));
         }
         catch (Exception e) { ShowFeedback("匯入題庫失敗：" + e.Message, true); }
     }
@@ -462,20 +580,69 @@ public sealed class homeSubjectSelector : MonoBehaviour
         if (!string.IsNullOrEmpty(message)) ShowFeedback("開啟檔案選擇器失敗：" + message, true);
     }
 
-    void ImportQuestionHtml(string html, string fileName)
+    void BeginBankName(string html, string fileName)
     {
-        int added, updated;
-        string error;
-        if (!CustomQuestionBankStore.ImportHtml(html, fileName, out added, out updated, out error))
+        List<QuestionBank.Question> parsed = CustomQuestionHtmlParser.Parse(html, fileName);
+        if (parsed.Count == 0)
         {
-            ShowFeedback(error, true);
+            ShowFeedback("找不到可匯入的題目，請確認每題有四個選項和答案標記。", true);
             return;
         }
 
-        SaveSelectedSubjects(new HashSet<string> { "自訂題庫" });
+        pendingHtml = html;
+        pendingFileName = fileName;
+        bankNameInput.text = fileName;
+        bankNameError.text = "";
+        bankNameDialogGO.SetActive(true);
+        bankNameDialogGO.transform.SetAsLastSibling();
+        bankNameInput.Select();
+        bankNameInput.ActivateInputField();
+    }
+
+    void ConfirmBankName()
+    {
+        string name = bankNameInput.text.Trim();
+        if (string.IsNullOrEmpty(name))
+        {
+            bankNameError.text = "請輸入題庫名稱。";
+            return;
+        }
+
+        string bankId = CustomQuestionBankStore.GetBankId(name);
+        QuestionBank.CustomBankInfo sameId = QuestionBank.CustomBanks.FirstOrDefault(bank => bank.id == bankId);
+        if (sameId != null && !string.Equals(sameId.name, name, StringComparison.CurrentCultureIgnoreCase))
+        {
+            bankNameError.text = "這個名稱與現有題庫太相似，請換個名稱。";
+            return;
+        }
+        if (CustomQuestionBankStore.HasBankName(name, bankId))
+        {
+            bankNameError.text = "已有同名題庫，請換個名稱。";
+            return;
+        }
+
+        int added, updated;
+        string error;
+        if (!CustomQuestionBankStore.ImportHtml(pendingHtml, pendingFileName, name, out bankId, out added, out updated, out error))
+        {
+            bankNameError.text = error;
+            return;
+        }
+
+        bankNameDialogGO.SetActive(false);
+        pendingHtml = null;
+        pendingFileName = null;
+        SaveSelectedSubjects(new HashSet<string> { BankKeyPrefix + bankId });
         RefreshChoiceCounts();
         UpdateButtonLabel();
         ShowFeedback("題庫匯入完成：新增 " + added + " 題、更新 " + updated + " 題。", false);
+    }
+
+    void CancelBankName()
+    {
+        if (bankNameDialogGO != null) bankNameDialogGO.SetActive(false);
+        pendingHtml = null;
+        pendingFileName = null;
     }
 
     void ShowFeedback(string message, bool isError)
@@ -513,7 +680,9 @@ public sealed class homeSubjectSelector : MonoBehaviour
         if (selected.Contains(AllSubjects)) label = AllSubjects;
         else
         {
-            string[] names = SubjectNames.Where(selected.Contains).ToArray();
+            string[] names = BuildChoices()
+                .Where(choice => choice.key != AllSubjects && selected.Contains(choice.key))
+                .Select(choice => choice.name).ToArray();
             label = names.Length == 0 ? "未選科目" : names.Length <= 2 ? string.Join("、", names) : names.Length + " 個科目";
         }
         buttonLabel.text = "科目：" + label + "　▼";
@@ -554,6 +723,15 @@ public sealed class homeSubjectSelector : MonoBehaviour
         text.horizontalOverflow = HorizontalWrapMode.Wrap;
         text.verticalOverflow = VerticalWrapMode.Overflow;
         return text;
+    }
+
+    static void Place(RectTransform rect, float xMin, float xMax, float yMin, float yMax,
+                      float left, float right, float bottom = 0f, float top = 0f)
+    {
+        rect.anchorMin = new Vector2(xMin, yMin);
+        rect.anchorMax = new Vector2(xMax, yMax);
+        rect.offsetMin = new Vector2(left, bottom);
+        rect.offsetMax = new Vector2(right, top);
     }
 
     static RectTransform NewRect(string name, Transform parent)

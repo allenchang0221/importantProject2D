@@ -7,12 +7,18 @@ public static class CustomQuestionHtmlParser
 {
     public static List<QuestionBank.Question> Parse(string html, string fileName)
     {
+        string bankId = SafeBankId(fileName);
+        return Parse(html, fileName, bankId, fileName);
+    }
+
+    public static List<QuestionBank.Question> Parse(string html, string fileName, string bankId, string bankName)
+    {
         var result = new List<QuestionBank.Question>();
         if (string.IsNullOrEmpty(html)) return result;
 
         MatchCollection rowStarts = Regex.Matches(html, "(?is)<div\\s+class=\"item-row\\b[^\"]*\"[^>]*>");
-        string safeName = Regex.Replace(fileName ?? "題庫", @"[^\p{L}\p{Nd}-]+", "_").Trim('_');
-        if (string.IsNullOrEmpty(safeName)) safeName = "題庫";
+        string safeName = SafeBankId(bankId);
+        string displayName = string.IsNullOrWhiteSpace(bankName) ? (fileName ?? "自訂題庫") : bankName.Trim();
 
         for (int row = 0; row < rowStarts.Count; row++)
         {
@@ -36,6 +42,8 @@ public static class CustomQuestionHtmlParser
             var q = new QuestionBank.Question
             {
                 id = "custom_" + safeName + "_" + (row + 1).ToString("D2"),
+                bankId = safeName,
+                bankName = displayName,
                 answer = answerMatch.Groups[1].Value,
                 source = ReadSource(chunk),
                 options = new string[4],
@@ -64,6 +72,12 @@ public static class CustomQuestionHtmlParser
             if (valid) result.Add(q);
         }
         return result;
+    }
+
+    public static string SafeBankId(string name)
+    {
+        string safe = Regex.Replace(name ?? "題庫", @"[^\p{L}\p{Nd}-]+", "_").Trim('_');
+        return string.IsNullOrEmpty(safe) ? "題庫" : safe;
     }
 
     static int FindOptionSequence(MatchCollection markers)
