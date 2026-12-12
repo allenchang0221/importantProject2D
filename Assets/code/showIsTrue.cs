@@ -156,9 +156,11 @@ public class showIsTrue : MonoBehaviour
         var textObject = new GameObject("QuestionText", typeof(RectTransform), typeof(TextMeshProUGUI));
         RectTransform textRect = (RectTransform)textObject.transform;
         textRect.SetParent(panel, false);
-        textRect.anchorMin = Vector2.zero;
+        Texture2D figure = QuestionBank.LoadFigure(q.figure) ?? QuestionBank.LoadCachedRemoteFigure(q.figureUrl);
+        bool hasFigure = figure != null || !string.IsNullOrEmpty(q.figureUrl);
+        textRect.anchorMin = hasFigure ? new Vector2(0f, 0.42f) : Vector2.zero;
         textRect.anchorMax = Vector2.one;
-        textRect.offsetMin = new Vector2(28f, 24f);
+        textRect.offsetMin = new Vector2(28f, hasFigure ? 12f : 24f);
         textRect.offsetMax = new Vector2(-28f, -24f);
         TextMeshProUGUI body = textObject.GetComponent<TextMeshProUGUI>();
         if (questionInfo != null) body.font = questionInfo.font;
@@ -173,6 +175,32 @@ public class showIsTrue : MonoBehaviour
         body.alignment = TextAlignmentOptions.TopLeft;
         body.lineSpacing = 6f;
         body.raycastTarget = false;
+
+        if (hasFigure)
+        {
+            var figureObject = new GameObject("QuestionFigure", typeof(RectTransform), typeof(RawImage));
+            figureObject.layer = panel.gameObject.layer;
+            RectTransform figureRect = (RectTransform)figureObject.transform;
+            figureRect.SetParent(panel, false);
+            figureRect.anchorMin = new Vector2(0.06f, 0.03f);
+            figureRect.anchorMax = new Vector2(0.94f, 0.40f);
+            figureRect.offsetMin = Vector2.zero;
+            figureRect.offsetMax = Vector2.zero;
+            RawImage raw = figureObject.GetComponent<RawImage>();
+            raw.texture = figure;
+            raw.raycastTarget = false;
+            if (figure != null)
+            {
+                Canvas.ForceUpdateCanvases();
+                UIFit.FitRawImage(raw, figure, 1.5f);
+            }
+            else StartCoroutine(QuestionBank.LoadRemoteFigure(q.figureUrl, loaded =>
+            {
+                if (raw == null || loaded == null) return;
+                raw.texture = loaded;
+                UIFit.FitRawImage(raw, loaded, 1.5f);
+            }));
+        }
     }
 
     void Update()

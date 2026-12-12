@@ -7,7 +7,7 @@ using UnityEngine;
 using UnityEngine.Networking;
 
 /// <summary>
-/// 題目文字資料：Resources/questionText.json（由題目圖片轉成的文字題幹、選項與圖表）。
+/// 題目文字資料：Resources/questionText.json、自訂題庫資源與裝置匯入檔。
 /// 沒有文字資料的題目會照舊顯示整張題目圖。
 /// </summary>
 public static class QuestionBank
@@ -42,6 +42,15 @@ public static class QuestionBank
                 map = new Dictionary<string, Question>();
                 AddResource("questionText");
                 AddResource("customQuestionText");
+                string persistentPath = Path.Combine(Application.persistentDataPath, "customQuestionText.json");
+                try
+                {
+                    if (File.Exists(persistentPath)) AddJson(File.ReadAllText(persistentPath, Encoding.UTF8), "裝置自訂題庫");
+                }
+                catch (System.Exception e)
+                {
+                    Debug.LogWarning("讀取裝置自訂題庫失敗：" + e.Message);
+                }
             }
             return map;
         }
@@ -51,17 +60,28 @@ public static class QuestionBank
     {
         TextAsset ta = Resources.Load<TextAsset>(resourceName);
         if (ta == null) return;
+        AddJson(ta.text, resourceName);
+    }
+
+    static void AddJson(string json, string sourceName)
+    {
         try
         {
-            Wrapper w = JsonUtility.FromJson<Wrapper>(ta.text);
+            Wrapper w = JsonUtility.FromJson<Wrapper>(json);
             if (w != null && w.questions != null)
                 foreach (Question q in w.questions)
                     if (q != null && !string.IsNullOrEmpty(q.id)) map[q.id] = q;
         }
         catch (System.Exception e)
         {
-            Debug.LogWarning("讀取題庫資料失敗（" + resourceName + "）：" + e.Message);
+            Debug.LogWarning("讀取題庫資料失敗（" + sourceName + "）：" + e.Message);
         }
+    }
+
+    /// <summary>匯入新題目後讓下一次查詢讀取最新的資源與裝置題庫。</summary>
+    public static void Reload()
+    {
+        map = null;
     }
 
     /// <summary>取得題目的文字資料；沒有就回傳 null。</summary>

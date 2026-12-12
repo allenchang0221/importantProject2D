@@ -1,0 +1,10 @@
+apply plugin: 'com.android.library'
+
+android {
+    namespace 'com.importantproject2d.filepicker'
+    compileSdkVersion 32
+    defaultConfig {
+        minSdkVersion 23
+        targetSdkVersion 32
+    }
+}

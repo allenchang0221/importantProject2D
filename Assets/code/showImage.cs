@@ -65,6 +65,16 @@ public class showImage : MonoBehaviour
             var pool = allFilesName.Where(n => n.StartsWith(diff)).ToList();
             if (pool.Count > 0) allFilesName = pool;
         }
+        if (allFilesName.Count == 0)
+        {
+            currentQuestionName = "";
+            if (myRawImage != null) myRawImage.gameObject.SetActive(false);
+            if (questionInfo != null) questionInfo.text = "目前沒有勾選科目的題目，請返回主畫面調整題庫篩選。";
+            if (showYourAns != null) showYourAns.text = "請返回主畫面調整題庫篩選";
+            if (optionButtons != null) foreach (Button button in optionButtons) if (button != null) button.interactable = false;
+            if (submitButton != null) submitButton.interactable = false;
+            return;
+        }
         // 載入 Resources/electronic 資料夾裡隨機一張題目圖
         string pick = !string.IsNullOrEmpty(forceQuestion) ? forceQuestion : allFilesName[Random.Range(0, allFilesName.Count)];
         forceQuestion = null;
