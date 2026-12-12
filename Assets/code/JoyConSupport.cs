@@ -2,7 +2,6 @@ using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.InputSystem;
 using UnityEngine.InputSystem.Controls;
-using UnityJoyCon;
 
 public static class JoyConSupport
 {
@@ -39,13 +38,14 @@ public static class JoyConSupport
     static bool IsJoyConDevice(InputDevice device)
     {
         if (device == null) return false;
-        if (device is SwitchJoyConLeftHID || device is SwitchJoyConRightHID) return true;
 
         string product = device.description.product ?? "";
         if (string.IsNullOrEmpty(product)) product = device.displayName ?? "";
+        string layout = device.layout ?? "";
         string manufacturer = device.description.manufacturer ?? "";
         if (product.IndexOf("Joy-Con", System.StringComparison.OrdinalIgnoreCase) >= 0 ||
-            product.IndexOf("Joycon", System.StringComparison.OrdinalIgnoreCase) >= 0)
+            product.IndexOf("Joycon", System.StringComparison.OrdinalIgnoreCase) >= 0 ||
+            layout.IndexOf("JoyCon", System.StringComparison.OrdinalIgnoreCase) >= 0)
             return true;
 
         // Nintendo Joy-Con (L/R) USB product IDs: 0x2006 / 0x2007.
@@ -70,9 +70,10 @@ public static class JoyConSupport
 
     public static string GetDisplayName(InputDevice device)
     {
-        if (device is SwitchJoyConLeftHID) return "Joy-Con (L)";
-        if (device is SwitchJoyConRightHID) return "Joy-Con (R)";
+        string layout = device != null ? device.layout ?? "" : "";
         if (device != null && !string.IsNullOrWhiteSpace(device.description.product)) return device.description.product;
+        if (layout.IndexOf("Left", System.StringComparison.OrdinalIgnoreCase) >= 0) return "Joy-Con (L)";
+        if (layout.IndexOf("Right", System.StringComparison.OrdinalIgnoreCase) >= 0) return "Joy-Con (R)";
         return device != null ? device.displayName : "Joy-Con";
     }
 
@@ -106,38 +107,24 @@ public static class JoyConSupport
             if (!selectedDeviceIds.Contains(device.deviceId)) continue;
 
             Vector2 direction = Vector2.zero;
-            if (device is SwitchJoyConLeftHID left)
+            if (device is Gamepad gamepad)
             {
-                direction = left.leftStick.ReadValue();
-                Vector2 dpad = new Vector2(
-                    (left.dpad.right.IsPressed() ? 1f : 0f) - (left.dpad.left.IsPressed() ? 1f : 0f),
-                    (left.dpad.up.IsPressed() ? 1f : 0f) - (left.dpad.down.IsPressed() ? 1f : 0f));
-                if (dpad.sqrMagnitude > direction.sqrMagnitude) direction = dpad;
-            }
-            else if (device is SwitchJoyConRightHID right)
-            {
-                direction = right.rightStick.ReadValue();
-                Vector2 faceButtons = new Vector2(
-                    (right.buttonEast.IsPressed() ? 1f : 0f) - (right.buttonWest.IsPressed() ? 1f : 0f),
-                    (right.buttonNorth.IsPressed() ? 1f : 0f) - (right.buttonSouth.IsPressed() ? 1f : 0f));
-                if (faceButtons.sqrMagnitude > direction.sqrMagnitude) direction = faceButtons;
+                direction = gamepad.leftStick.ReadValue();
+                Vector2 rightStick = gamepad.rightStick.ReadValue();
+                if (rightStick.sqrMagnitude > direction.sqrMagnitude) direction = rightStick;
             }
             else if (device is Joystick joystick)
             {
                 direction = joystick.stick.ReadValue();
             }
-            else if (device is Gamepad gamepad)
+
+            // Joy-Con custom layouts and generated HID layouts may expose a named stick
+            // even when Unity doesn't classify the device as a Gamepad or Joystick.
+            foreach (InputControl control in device.allControls)
             {
-                direction = gamepad.leftStick.ReadValue();
-            }
-            else
-            {
-                foreach (InputControl control in device.allControls)
-                    if (control is StickControl stick)
-                    {
-                        direction = stick.ReadValue();
-                        break;
-                    }
+                if (!(control is StickControl stick)) continue;
+                Vector2 stickValue = stick.ReadValue();
+                if (stickValue.sqrMagnitude > direction.sqrMagnitude) direction = stickValue;
             }
 
             Vector2 dpadDirection = ReadDpad(device);

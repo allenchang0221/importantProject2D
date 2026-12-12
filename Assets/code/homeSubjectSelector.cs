@@ -15,7 +15,7 @@ public sealed class homeSubjectSelector : MonoBehaviour
     const string SaveKey = "question_subject";
     const string AllSubjects = "全部科目";
     const string DefaultSubject = "電子學";
-    static readonly string[] SubjectNames = { "電子學", "電學", "數位邏輯", "程式設計", "微處理機" };
+    static readonly string[] SubjectNames = { "電子學", "電學", "數位邏輯", "程式設計", "微處理機", "自訂題庫" };
 
     static homeSubjectSelector instance;
 
@@ -60,6 +60,7 @@ public sealed class homeSubjectSelector : MonoBehaviour
         if (string.IsNullOrEmpty(questionName)) return DefaultSubject;
 
         string id = Path.GetFileNameWithoutExtension(questionName);
+        if (id.StartsWith("custom_", StringComparison.OrdinalIgnoreCase)) return "自訂題庫";
         string[] tokens = id.Split(new[] { '_', '+' }, StringSplitOptions.RemoveEmptyEntries);
         foreach (string token in tokens)
             foreach (string subject in SubjectNames)
@@ -96,6 +97,7 @@ public sealed class homeSubjectSelector : MonoBehaviour
         try
         {
             questions = LoadQuestionNames();
+            questions.AddRange(QuestionBank.CustomIds);
         }
         catch (Exception e)
         {

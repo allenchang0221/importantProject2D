@@ -1,7 +1,10 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
+using System.Security.Cryptography;
 using System.Text;
 using UnityEngine;
+using UnityEngine.Networking;
 
 /// <summary>
 /// 題目文字資料：Resources/questionText.json（由題目圖片轉成的文字題幹、選項與圖表）。
@@ -20,12 +23,15 @@ public static class QuestionBank
         public string source;          // Source label
         public string topic;
         public string answer;
+        public string figureUrl;          // 匯入 HTML 題庫的題目圖片網址
+        public string[] optionFigureUrls; // 匯入 HTML 題庫的選項圖片網址
     }
 
     [Serializable]
     class Wrapper { public Question[] questions; }
 
     static Dictionary<string, Question> map;
+    static Dictionary<string, Texture2D> remoteFigures;
 
     static Dictionary<string, Question> Map
     {
@@ -34,16 +40,27 @@ public static class QuestionBank
             if (map == null)
             {
                 map = new Dictionary<string, Question>();
-                TextAsset ta = Resources.Load<TextAsset>("questionText");
-                if (ta != null)
-                {
-                    Wrapper w = JsonUtility.FromJson<Wrapper>(ta.text);
-                    if (w != null && w.questions != null)
-                        foreach (Question q in w.questions)
-                            if (q != null && !string.IsNullOrEmpty(q.id)) map[q.id] = q;
-                }
+                AddResource("questionText");
+                AddResource("customQuestionText");
             }
             return map;
+        }
+    }
+
+    static void AddResource(string resourceName)
+    {
+        TextAsset ta = Resources.Load<TextAsset>(resourceName);
+        if (ta == null) return;
+        try
+        {
+            Wrapper w = JsonUtility.FromJson<Wrapper>(ta.text);
+            if (w != null && w.questions != null)
+                foreach (Question q in w.questions)
+                    if (q != null && !string.IsNullOrEmpty(q.id)) map[q.id] = q;
+        }
+        catch (System.Exception e)
+        {
+            Debug.LogWarning("讀取題庫資料失敗（" + resourceName + "）：" + e.Message);
         }
     }
 
@@ -64,7 +81,10 @@ public static class QuestionBank
             for (int i = 0; i < q.options.Length && i < 4; i++)
             {
                 if (text.Length > 0) text.Append("\n\n");
-                text.Append((char)('A' + i)).Append(". ").Append(q.options[i] ?? "");
+                string option = q.options[i] ?? "";
+                bool hasImage = (q.optionFigures != null && i < q.optionFigures.Length && !string.IsNullOrEmpty(q.optionFigures[i])) ||
+                    (q.optionFigureUrls != null && i < q.optionFigureUrls.Length && !string.IsNullOrEmpty(q.optionFigureUrls[i]));
+                text.Append((char)('A' + i)).Append(". ").Append(string.IsNullOrWhiteSpace(option) && hasImage ? "（圖片選項）" : option);
             }
         }
         return text.ToString();
@@ -74,8 +94,105 @@ public static class QuestionBank
 
     public static IEnumerable<string> Ids => Map.Keys;
 
+    /// <summary>已匯入的自訂題目名稱。</summary>
+    public static IEnumerable<string> CustomIds
+    {
+        get
+        {
+            foreach (Question q in Map.Values)
+                if (q != null && q.id.StartsWith("custom_", System.StringComparison.OrdinalIgnoreCase))
+                    yield return q.id;
+        }
+    }
+
     public static Texture2D LoadFigure(string name)
     {
         return string.IsNullOrEmpty(name) ? null : Resources.Load<Texture2D>("electronicFig/" + name);
+    }
+
+    /// <summary>取得已下載的 HTML 題庫圖片快取，供作答及結果畫面重用。</summary>
+    public static Texture2D LoadCachedRemoteFigure(string url)
+    {
+        if (string.IsNullOrEmpty(url)) return null;
+        Texture2D cached;
+        if (remoteFigures != null && remoteFigures.TryGetValue(url, out cached)) return cached;
+
+        string path = RemoteFigurePath(url);
+        if (!File.Exists(path)) return null;
+        try
+        {
+            byte[] bytes = File.ReadAllBytes(path);
+            var texture = new Texture2D(2, 2, TextureFormat.RGBA32, false);
+            if (!texture.LoadImage(bytes))
+            {
+                UnityEngine.Object.Destroy(texture);
+                return null;
+            }
+            if (remoteFigures == null) remoteFigures = new Dictionary<string, Texture2D>();
+            remoteFigures[url] = texture;
+            return texture;
+        }
+        catch (System.Exception e)
+        {
+            Debug.LogWarning("讀取題目圖片快取失敗：" + e.Message);
+            return null;
+        }
+    }
+
+    /// <summary>下載並快取匯入題目引用的圖片；下載失敗時保留文字題目照常作答。</summary>
+    public static System.Collections.IEnumerator LoadRemoteFigure(string url, System.Action<Texture2D> onLoaded)
+    {
+        Texture2D cached = LoadCachedRemoteFigure(url);
+        if (cached != null)
+        {
+            if (onLoaded != null) onLoaded(cached);
+            yield break;
+        }
+        if (string.IsNullOrEmpty(url) || !(url.StartsWith("https://", System.StringComparison.OrdinalIgnoreCase) || url.StartsWith("http://", System.StringComparison.OrdinalIgnoreCase)))
+        {
+            if (onLoaded != null) onLoaded(null);
+            yield break;
+        }
+
+        using (UnityWebRequest request = UnityWebRequestTexture.GetTexture(url))
+        {
+            request.timeout = 12;
+            yield return request.SendWebRequest();
+            if (request.result != UnityWebRequest.Result.Success)
+            {
+                Debug.LogWarning("下載自訂題目圖片失敗：" + request.error);
+                if (onLoaded != null) onLoaded(null);
+                yield break;
+            }
+
+            Texture2D texture = DownloadHandlerTexture.GetContent(request);
+            if (texture != null)
+            {
+                if (remoteFigures == null) remoteFigures = new Dictionary<string, Texture2D>();
+                remoteFigures[url] = texture;
+                try
+                {
+                    string path = RemoteFigurePath(url);
+                    Directory.CreateDirectory(Path.GetDirectoryName(path));
+                    File.WriteAllBytes(path, request.downloadHandler.data);
+                }
+                catch (System.Exception e)
+                {
+                    Debug.LogWarning("保存自訂題目圖片快取失敗：" + e.Message);
+                }
+            }
+            if (onLoaded != null) onLoaded(texture);
+        }
+    }
+
+    static string RemoteFigurePath(string url)
+    {
+        using (var md5 = MD5.Create())
+        {
+            byte[] hash = md5.ComputeHash(Encoding.UTF8.GetBytes(url));
+            var name = new StringBuilder(hash.Length * 2);
+            foreach (byte b in hash) name.Append(b.ToString("x2"));
+            return Path.Combine(Application.persistentDataPath, "custom_question_images", name.ToString() + ".img");
+        }
     }
 }

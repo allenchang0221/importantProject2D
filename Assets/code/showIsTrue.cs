@@ -94,6 +94,8 @@ public class showIsTrue : MonoBehaviour
         if (!string.IsNullOrEmpty(showImage.currentQuestionName))
             tex = Resources.Load<Texture2D>("electronic/" + showImage.currentQuestionName);
         QuestionBank.Question textQuestion = QuestionBank.Get(showImage.currentQuestionName);
+        Texture2D textFigure = textQuestion == null ? null :
+            (QuestionBank.LoadFigure(textQuestion.figure) ?? QuestionBank.LoadCachedRemoteFigure(textQuestion.figureUrl));
         if (questionImage != null && tex != null)
         {
             questionImage.texture = tex;
@@ -109,11 +111,11 @@ public class showIsTrue : MonoBehaviour
             questionInfo.text = showImage.DescribeQuestion(showImage.currentQuestionName);
 
         // 點題目卡片放大，點任何地方關閉
-        if (zoomImage != null) zoomImage.texture = tex;
+        if (zoomImage != null) zoomImage.texture = tex != null ? tex : textFigure;
         if (questionZoomButton != null)
         {
-            questionZoomButton.interactable = tex != null;
-            if (tex != null) questionZoomButton.onClick.AddListener(() => SetZoom(true));
+            questionZoomButton.interactable = tex != null || textFigure != null;
+            if (tex != null || textFigure != null) questionZoomButton.onClick.AddListener(() => SetZoom(true));
         }
         if (zoomOverlay != null)
         {
@@ -128,7 +130,7 @@ public class showIsTrue : MonoBehaviour
         if (gemini == null)
             gemini = GetComponent<aiFeedBack>();
 
-        StartCoroutine(RunExplanation(tex, isCorrect, answered));
+        StartCoroutine(RunExplanation(tex != null ? tex : textFigure, isCorrect, answered));
     }
 
     void ShowTextQuestion(QuestionBank.Question q)
@@ -214,7 +216,12 @@ public class showIsTrue : MonoBehaviour
         yield return null; // 讓畫面先顯示出來
 
         QuestionBank.Question textQuestion = QuestionBank.Get(showImage.currentQuestionName);
-        byte[] jpg = tex != null ? aiFeedBack.EncodeToJpg(tex, gemini.maxImageSide) : null;
+        Texture2D promptFigure = tex;
+        if (promptFigure == null && textQuestion != null)
+            promptFigure = QuestionBank.LoadFigure(textQuestion.figure) ?? QuestionBank.LoadCachedRemoteFigure(textQuestion.figureUrl);
+        if (promptFigure == null && textQuestion != null && !string.IsNullOrEmpty(textQuestion.figureUrl))
+            yield return QuestionBank.LoadRemoteFigure(textQuestion.figureUrl, loaded => promptFigure = loaded);
+        byte[] jpg = promptFigure != null ? aiFeedBack.EncodeToJpg(promptFigure, gemini.maxImageSide) : null;
         if (jpg == null && textQuestion == null)
         {
             ShowStatus("<color=#F87171>找不到題目圖片，無法產生解析。</color>");

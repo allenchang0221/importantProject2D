@@ -36,12 +36,22 @@ public class JoyConPicker : MonoBehaviour
         font = retroPixelTypography.LoadFont();
         BuildUI();
         SceneManager.sceneLoaded += OnSceneLoaded;
+        InputSystem.onDeviceChange += OnInputDeviceChange;
         OnSceneLoaded(SceneManager.GetActiveScene(), LoadSceneMode.Single);
     }
 
     void OnDestroy()
     {
         SceneManager.sceneLoaded -= OnSceneLoaded;
+        InputSystem.onDeviceChange -= OnInputDeviceChange;
+    }
+
+    void OnInputDeviceChange(InputDevice device, InputDeviceChange change)
+    {
+        if (dialogGO == null || !dialogGO.activeSelf) return;
+        if (change == InputDeviceChange.Added || change == InputDeviceChange.Removed ||
+            change == InputDeviceChange.Disconnected || change == InputDeviceChange.Reconnected)
+            RefreshDevices();
     }
 
     void OnSceneLoaded(Scene scene, LoadSceneMode mode)
@@ -110,7 +120,7 @@ public class JoyConPicker : MonoBehaviour
 
         var title = NewText(panel, "附近的 Joy-Con", 40, TextAnchor.MiddleCenter, TextMain);
         Place(title.rectTransform, 0.06f, 0.94f, 0.82f, 0.96f);
-        var hint = NewText(panel, "先在系統藍牙設定配對。偵測到的 Joy-Con 會自動啟用；點選裝置可停用或重新啟用。", 23, TextAnchor.MiddleCenter, TextDim);
+        var hint = NewText(panel, "手機、平板或電腦先在系統藍牙設定配對。偵測到的 Joy-Con 會自動啟用；點選裝置可停用或重新啟用。", 23, TextAnchor.MiddleCenter, TextDim);
         Place(hint.rectTransform, 0.06f, 0.94f, 0.70f, 0.81f);
 
         statusText = NewText(panel, "", 22, TextAnchor.MiddleCenter, TextMain);

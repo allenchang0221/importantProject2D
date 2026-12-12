@@ -51,6 +51,7 @@ public class showImage : MonoBehaviour
         TextAsset listAsset = Resources.Load<TextAsset>("electronic");
         string listText = listAsset != null ? listAsset.text : File.ReadAllText(Path.Combine(Application.dataPath, "Resources/electronic.txt"));
         List<string> allFilesName = listText.Split("{", System.StringSplitOptions.RemoveEmptyEntries).Select(s => s.Trim()).Where(s => s.Length > 0).ToList();
+        allFilesName.AddRange(QuestionBank.CustomIds);
         allFilesName = homeSubjectSelector.FilterForSelectedSubject(allFilesName);
         if (onlyTextQuestions)
         {
@@ -100,8 +101,9 @@ public class showImage : MonoBehaviour
         if (zoomImage != null) zoomImage.texture = zoomTexture;
         if (questionZoomButton != null)
         {
-            questionZoomButton.interactable = zoomTexture != null;
-            if (zoomTexture != null) questionZoomButton.onClick.AddListener(() => SetZoom(true));
+            bool hasRemoteFigure = data != null && !string.IsNullOrEmpty(data.figureUrl);
+            questionZoomButton.interactable = zoomTexture != null || hasRemoteFigure;
+            if (zoomTexture != null || hasRemoteFigure) questionZoomButton.onClick.AddListener(() => SetZoom(true));
         }
         if (zoomOverlay != null)
         {
@@ -205,7 +207,8 @@ public class showImage : MonoBehaviour
         stem.raycastTarget = false;
 
         Texture2D fig = QuestionBank.LoadFigure(q.figure);
-        float maxStemH = fig != null ? areaH * 0.42f : areaH;
+        bool hasFigure = fig != null || !string.IsNullOrEmpty(q.figureUrl);
+        float maxStemH = hasFigure ? areaH * 0.42f : areaH;
         float prefH = stem.GetPreferredValues(q.stem, areaW, 0f).y;
         if (prefH > maxStemH)
         {
@@ -219,7 +222,7 @@ public class showImage : MonoBehaviour
         srt.sizeDelta = new Vector2(0f, Mathf.Ceil(prefH) + 4f);
         srt.anchoredPosition = Vector2.zero;
 
-        if (fig == null && HasOptionFigures(q))
+        if (!hasFigure && HasOptionFigures(q))
         {
             // 沒有題目圖、但選項是圖：卡片空白處放大顯示 A~D 四張圖，方便看清楚
             var grid = NewRect("OptionPreview", content);
@@ -228,10 +231,14 @@ public class showImage : MonoBehaviour
             Canvas.ForceUpdateCanvases();
             Vector2 gs = grid.rect.size; const float g = 16f;
             float cw = (gs.x - g) / 2f, ch = (gs.y - g) / 2f;
-            for (int i = 0; i < 4 && i < q.optionFigures.Length; i++)
+            int previewCount = Mathf.Min(4, Mathf.Max(q.optionFigures != null ? q.optionFigures.Length : 0, q.optionFigureUrls != null ? q.optionFigureUrls.Length : 0));
+            for (int i = 0; i < previewCount; i++)
             {
-                Texture2D t = QuestionBank.LoadFigure(q.optionFigures[i]);
-                if (t == null) continue;
+                Texture2D t = q.optionFigures != null && i < q.optionFigures.Length
+                    ? QuestionBank.LoadFigure(q.optionFigures[i]) : null;
+                string optionUrl = q.optionFigureUrls != null && i < q.optionFigureUrls.Length
+                    ? q.optionFigureUrls[i] : null;
+                if (t == null && string.IsNullOrEmpty(optionUrl)) continue;
                 var cell = NewRect("Preview" + (char)('A' + i), grid);
                 cell.anchorMin = cell.anchorMax = cell.pivot = new Vector2(0f, 1f);
                 cell.sizeDelta = new Vector2(cw, ch);
@@ -246,11 +253,20 @@ public class showImage : MonoBehaviour
                 pa.offsetMin = new Vector2(52f, 0f); pa.offsetMax = Vector2.zero;
                 var pr = NewRect("Img", pa).gameObject.AddComponent<RawImage>();
                 pr.texture = t; pr.raycastTarget = false;
-                Canvas.ForceUpdateCanvases();
-                UIFit.FitRawImage(pr, t, 1.8f);
+                if (t != null)
+                {
+                    Canvas.ForceUpdateCanvases();
+                    UIFit.FitRawImage(pr, t, 1.8f);
+                }
+                else StartCoroutine(QuestionBank.LoadRemoteFigure(optionUrl, loaded =>
+                {
+                    if (pr == null || loaded == null) return;
+                    pr.texture = loaded;
+                    UIFit.FitRawImage(pr, loaded, 1.8f);
+                }));
             }
         }
-        else if (fig == null)
+        else if (!hasFigure)
         {
             // 沒有圖表：卡片高度縮到剛好放下題幹，不留一大片空白
             float h = Mathf.Max(300f, prefH + 88f + 16f);
@@ -266,8 +282,25 @@ public class showImage : MonoBehaviour
             var raw = NewRect("Figure", figArea).gameObject.AddComponent<RawImage>();
             raw.texture = fig;
             raw.raycastTarget = false;
-            Canvas.ForceUpdateCanvases();
-            UIFit.FitRawImage(raw, fig, 1.8f);
+            if (fig != null)
+            {
+                Canvas.ForceUpdateCanvases();
+                UIFit.FitRawImage(raw, fig, 1.8f);
+            }
+            else StartCoroutine(QuestionBank.LoadRemoteFigure(q.figureUrl, loaded =>
+            {
+                if (loaded == null)
+                {
+                    if (questionZoomButton != null) questionZoomButton.interactable = false;
+                    return;
+                }
+                if (raw == null) return;
+                raw.texture = loaded;
+                UIFit.FitRawImage(raw, loaded, 1.8f);
+                if (zoomImage != null) zoomImage.texture = loaded;
+                if (questionZoomButton != null) questionZoomButton.interactable = loaded != null;
+                if (zoomOverlay != null && zoomOverlay.activeSelf) SetZoom(true);
+            }));
         }
 
         // 3. 選項按鈕：左邊字母，右邊選項文字（選項是圖就放小圖）
@@ -291,7 +324,8 @@ public class showImage : MonoBehaviour
                 }
 
                 Texture2D optFig = q.optionFigures != null && i < q.optionFigures.Length ? QuestionBank.LoadFigure(q.optionFigures[i]) : null;
-                if (optFig != null)
+                string optFigUrl = q.optionFigureUrls != null && i < q.optionFigureUrls.Length ? q.optionFigureUrls[i] : null;
+                if (optFig != null || !string.IsNullOrEmpty(optFigUrl))
                 {
                     var area = NewRect("OptionFigureArea", b.transform);
                     area.anchorMin = Vector2.zero; area.anchorMax = Vector2.one;
@@ -301,8 +335,17 @@ public class showImage : MonoBehaviour
                     bg.color = Color.white; bg.raycastTarget = false;
                     var raw = NewRect("OptionFigure", area).gameObject.AddComponent<RawImage>();
                     raw.texture = optFig; raw.raycastTarget = false;
-                    Canvas.ForceUpdateCanvases();
-                    UIFit.FitRawImage(raw, optFig, 1.5f);
+                    if (optFig != null)
+                    {
+                        Canvas.ForceUpdateCanvases();
+                        UIFit.FitRawImage(raw, optFig, 1.5f);
+                    }
+                    else StartCoroutine(QuestionBank.LoadRemoteFigure(optFigUrl, loaded =>
+                    {
+                        if (raw == null || loaded == null) return;
+                        raw.texture = loaded;
+                        UIFit.FitRawImage(raw, loaded, 1.5f);
+                    }));
                 }
                 else if (q.options != null && i < q.options.Length)
                 {
@@ -326,8 +369,10 @@ public class showImage : MonoBehaviour
 
     static bool HasOptionFigures(QuestionBank.Question q)
     {
-        if (q.optionFigures == null) return false;
-        foreach (string n in q.optionFigures) if (!string.IsNullOrEmpty(n)) return true;
+        if (q.optionFigures != null)
+            foreach (string n in q.optionFigures) if (!string.IsNullOrEmpty(n)) return true;
+        if (q.optionFigureUrls != null)
+            foreach (string url in q.optionFigureUrls) if (!string.IsNullOrEmpty(url)) return true;
         return false;
     }
 

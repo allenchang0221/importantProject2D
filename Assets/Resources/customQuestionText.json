@@ -1,0 +1,382 @@
+{
+  "questions": [
+    {
+      "id": "custom_個人題庫匯出2026_12_12_01",
+      "stem": "1．int的資料型態佔4個bytes，請問int型態能表達的最大正數為何？",
+      "options": [
+        "2<sup>32</sup>",
+        "2<sup>31</sup>",
+        "2<sup>32</sup> - 1",
+        "2<sup>31</sup> - 1"
+      ],
+      "figure": "",
+      "optionFigures": [
+        "",
+        "",
+        "",
+        ""
+      ],
+      "source": "109年 - 109 全國高級中等學校學生技藝競賽考試_工業類:電腦軟體設計#139105",
+      "topic": "",
+      "answer": "D",
+      "figureUrl": "",
+      "optionFigureUrls": [
+        "",
+        "",
+        "",
+        ""
+      ]
+    },
+    {
+      "id": "custom_個人題庫匯出2026_12_12_02",
+      "stem": "2．int的資料型態佔4個bytes，請問int型態能表達的最小負數為何？",
+      "options": [
+        "-2<sup>32</sup>",
+        "-2<sup>31</sup>",
+        "-2<sup>32</sup> - 1",
+        "-2<sup>31</sup> - 1"
+      ],
+      "figure": "",
+      "optionFigures": [
+        "",
+        "",
+        "",
+        ""
+      ],
+      "source": "109年 - 109 全國高級中等學校學生技藝競賽考試_工業類:電腦軟體設計#139105",
+      "topic": "",
+      "answer": "B",
+      "figureUrl": "",
+      "optionFigureUrls": [
+        "",
+        "",
+        "",
+        ""
+      ]
+    },
+    {
+      "id": "custom_個人題庫匯出2026_12_12_03",
+      "stem": "3．在圖1程式片段中，請問執行結果為何？",
+      "options": [
+        "1 2 3 4",
+        "1 2 3 4 5",
+        "2 3 4",
+        "2 3 4 5"
+      ],
+      "figure": "",
+      "optionFigures": [
+        "",
+        "",
+        "",
+        ""
+      ],
+      "source": "109年 - 109 全國高級中等學校學生技藝競賽考試_工業類:電腦軟體設計#139105",
+      "topic": "",
+      "answer": "A",
+      "figureUrl": "https://img.yamol.tw/file/69e834bf5f38c.jpg",
+      "optionFigureUrls": [
+        "",
+        "",
+        "",
+        ""
+      ]
+    },
+    {
+      "id": "custom_個人題庫匯出2026_12_12_04",
+      "stem": "4．在圖2程式片段中，請問執行結果為何？",
+      "options": [
+        "1 2 3 4",
+        "1 2 3 4 5",
+        "2 3 4",
+        "2 3 4 5"
+      ],
+      "figure": "",
+      "optionFigures": [
+        "",
+        "",
+        "",
+        ""
+      ],
+      "source": "109年 - 109 全國高級中等學校學生技藝競賽考試_工業類:電腦軟體設計#139105",
+      "topic": "",
+      "answer": "B",
+      "figureUrl": "https://img.yamol.tw/file/69e834d23e2d3.jpg",
+      "optionFigureUrls": [
+        "",
+        "",
+        "",
+        ""
+      ]
+    },
+    {
+      "id": "custom_個人題庫匯出2026_12_12_05",
+      "stem": "5．在圖3程式片段中，請問執行結果為何？",
+      "options": [
+        "1 2 3 4",
+        "1 2 3 4 5",
+        "2 3 4",
+        "2 3 4 5"
+      ],
+      "figure": "",
+      "optionFigures": [
+        "",
+        "",
+        "",
+        ""
+      ],
+      "source": "109年 - 109 全國高級中等學校學生技藝競賽考試_工業類:電腦軟體設計#139105",
+      "topic": "",
+      "answer": "C",
+      "figureUrl": "https://img.yamol.tw/file/69e834e112d8a.jpg",
+      "optionFigureUrls": [
+        "",
+        "",
+        "",
+        ""
+      ]
+    },
+    {
+      "id": "custom_個人題庫匯出2026_12_12_06",
+      "stem": "6．在圖4程式片段中，請問執行結果為何？",
+      "options": [
+        "1 2 3 4",
+        "1 2 3 4 5",
+        "2 3 4",
+        "2 3 4 5"
+      ],
+      "figure": "",
+      "optionFigures": [
+        "",
+        "",
+        "",
+        ""
+      ],
+      "source": "109年 - 109 全國高級中等學校學生技藝競賽考試_工業類:電腦軟體設計#139105",
+      "topic": "",
+      "answer": "D",
+      "figureUrl": "https://img.yamol.tw/file/69e835ad65b3f.jpg",
+      "optionFigureUrls": [
+        "",
+        "",
+        "",
+        ""
+      ]
+    },
+    {
+      "id": "custom_個人題庫匯出2026_12_12_07",
+      "stem": "7．在圖5程式片段中，是利用輾轉相除法來求得m與n的最大公因數，請問迴圈內的敘述應該為何?",
+      "options": [
+        ":",
+        ":",
+        ":",
+        ":"
+      ],
+      "figure": "",
+      "optionFigures": [
+        "",
+        "",
+        "",
+        ""
+      ],
+      "source": "109年 - 109 全國高級中等學校學生技藝競賽考試_工業類:電腦軟體設計#139105",
+      "topic": "",
+      "answer": "D",
+      "figureUrl": "https://img.yamol.tw/file/69e836517cac9.jpg",
+      "optionFigureUrls": [
+        "https://img.yamol.tw/file/69e8362457a65.jpg",
+        "https://img.yamol.tw/file/69e8362ca70db.jpg",
+        "https://img.yamol.tw/file/69e8363436d28.jpg",
+        "https://img.yamol.tw/file/69e8363b73027.jpg"
+      ]
+    },
+    {
+      "id": "custom_個人題庫匯出2026_12_12_08",
+      "stem": "8．在圖6程式片段中，呼叫printDigit(n)，輸入n為1234，請問輸出為何?",
+      "options": [
+        "10",
+        "4321",
+        "1234",
+        "0"
+      ],
+      "figure": "",
+      "optionFigures": [
+        "",
+        "",
+        "",
+        ""
+      ],
+      "source": "109年 - 109 全國高級中等學校學生技藝競賽考試_工業類:電腦軟體設計#139105",
+      "topic": "",
+      "answer": "B",
+      "figureUrl": "https://img.yamol.tw/file/69e83663ed44e.jpg",
+      "optionFigureUrls": [
+        "",
+        "",
+        "",
+        ""
+      ]
+    },
+    {
+      "id": "custom_個人題庫匯出2026_12_12_09",
+      "stem": "9．10進制的數值123.375，轉換為2進制答案為？",
+      "options": [
+        "1111011.011",
+        "1110011.011",
+        "1111011.001",
+        "1010011.011"
+      ],
+      "figure": "",
+      "optionFigures": [
+        "",
+        "",
+        "",
+        ""
+      ],
+      "source": "109年 - 109 全國高級中等學校學生技藝競賽考試_工業類:電腦軟體設計#139105",
+      "topic": "",
+      "answer": "A",
+      "figureUrl": "",
+      "optionFigureUrls": [
+        "",
+        "",
+        "",
+        ""
+      ]
+    },
+    {
+      "id": "custom_個人題庫匯出2026_12_12_10",
+      "stem": "10．在圖7程式片段中，執行結果為何?",
+      "options": [
+        "a = 10, b = 20",
+        "a = 10, b = 10",
+        "a = 20, b = 20",
+        "a = 20, b = 10"
+      ],
+      "figure": "",
+      "optionFigures": [
+        "",
+        "",
+        "",
+        ""
+      ],
+      "source": "109年 - 109 全國高級中等學校學生技藝競賽考試_工業類:電腦軟體設計#139105",
+      "topic": "",
+      "answer": "A",
+      "figureUrl": "https://img.yamol.tw/file/69e836dd13dc3.jpg",
+      "optionFigureUrls": [
+        "",
+        "",
+        "",
+        ""
+      ]
+    },
+    {
+      "id": "custom_個人題庫匯出2026_12_12_11",
+      "stem": "11．在圖8程式片段中，中間的13~16行的if該如何寫，可以將x, y, z三個數由小到大排序?",
+      "options": [
+        ":",
+        ":",
+        ":",
+        ":"
+      ],
+      "figure": "",
+      "optionFigures": [
+        "",
+        "",
+        "",
+        ""
+      ],
+      "source": "109年 - 109 全國高級中等學校學生技藝競賽考試_工業類:電腦軟體設計#139105",
+      "topic": "",
+      "answer": "B",
+      "figureUrl": "https://img.yamol.tw/file/69e8373e2d98e.jpg",
+      "optionFigureUrls": [
+        "https://img.yamol.tw/file/69e836ec9c044.jpg",
+        "https://img.yamol.tw/file/69e836f4e616c.jpg",
+        "https://img.yamol.tw/file/69e836fca9f44.jpg",
+        "https://img.yamol.tw/file/69e837069f5fa.jpg"
+      ]
+    },
+    {
+      "id": "custom_個人題庫匯出2026_12_12_12",
+      "stem": "12．在圖9程式片段中8~10行，while迴圈該如何撰寫，可以計算輸入的整數n每個位數的總和，例如輸入1234，輸出10。",
+      "options": [
+        ":",
+        ":",
+        ":",
+        ":"
+      ],
+      "figure": "",
+      "optionFigures": [
+        "",
+        "",
+        "",
+        ""
+      ],
+      "source": "109年 - 109 全國高級中等學校學生技藝競賽考試_工業類:電腦軟體設計#139105",
+      "topic": "",
+      "answer": "D",
+      "figureUrl": "https://img.yamol.tw/file/69e8378372707.jpg",
+      "optionFigureUrls": [
+        "https://img.yamol.tw/file/69e8375d493f5.jpg",
+        "https://img.yamol.tw/file/69e837653ea08.jpg",
+        "https://img.yamol.tw/file/69e8376cd4ffc.jpg",
+        "https://img.yamol.tw/file/69e83775f13e6.jpg"
+      ]
+    },
+    {
+      "id": "custom_個人題庫匯出2026_12_12_13",
+      "stem": "13．在圖10程式片段中，f(4)的輸出應該為何?",
+      "options": [
+        "2",
+        "4",
+        "7",
+        "11"
+      ],
+      "figure": "",
+      "optionFigures": [
+        "",
+        "",
+        "",
+        ""
+      ],
+      "source": "109年 - 109 全國高級中等學校學生技藝競賽考試_工業類:電腦軟體設計#139105",
+      "topic": "",
+      "answer": "C",
+      "figureUrl": "https://img.yamol.tw/file/69e837c05f490.jpg",
+      "optionFigureUrls": [
+        "",
+        "",
+        "",
+        ""
+      ]
+    },
+    {
+      "id": "custom_個人題庫匯出2026_12_12_14",
+      "stem": "14．C語言指令printf(“%d”, 4/3*3);答案為？",
+      "options": [
+        "4",
+        "3",
+        "3.99999",
+        "0.44444"
+      ],
+      "figure": "",
+      "optionFigures": [
+        "",
+        "",
+        "",
+        ""
+      ],
+      "source": "109年 - 109 全國高級中等學校學生技藝競賽考試_工業類:電腦軟體設計#139105",
+      "topic": "",
+      "answer": "B",
+      "figureUrl": "",
+      "optionFigureUrls": [
+        "",
+        "",
+        "",
+        ""
+      ]
+    }
+  ]
+}
