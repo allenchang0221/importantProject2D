@@ -119,8 +119,9 @@ public sealed class LanBattleMode : MonoBehaviour, IJoyConBackHandler
         GameObject source = GameObject.Find(AdviceStatueName);
         GameObject playerObject = GameObject.Find("player");
         if (source == null || playerObject == null) return;
-        // 石像的錨點在底座，對準登出傳送門左上方草地的站位。
-        Vector3 statueBase = new Vector3(-4.4f, 3.85f, source.transform.position.z);
+        // 左上石像與左下石像的底座對齊。
+        Vector3 statueBase = source.transform.position;
+        statueBase.y = 3.85f;
         battleStatue = Instantiate(source, statueBase, source.transform.rotation).transform;
         battleStatue.name = StatueName;
         // 讓石像顯示在後方的岩石與灌木前面。
