@@ -182,7 +182,7 @@ public class startScreen : MonoBehaviour, IJoyConBackHandler
         cardOl.effectColor = Accent;
         cardOl.effectDistance = new Vector2(3f, -3f);
 
-        var title = NewText(card, "Blade of Quiz", 76, TextAnchor.MiddleCenter, TextMain);
+        var title = NewText(card, Application.productName, 76, TextAnchor.MiddleCenter, TextMain);
         Place(title.rectTransform, 0.06f, 0.94f, 0.72f, 0.92f);
 
         var sub = NewText(card, "答對題目收服怪獸，打造你的學習圖鑑", 30, TextAnchor.MiddleCenter, TextDim);

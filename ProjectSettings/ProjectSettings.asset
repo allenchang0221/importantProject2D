@@ -13,7 +13,7 @@ PlayerSettings:
   useOnDemandResources: 0
   accelerometerFrequency: 60
   companyName: DefaultCompany
-  productName: importantProject2D
+  productName: blade of quiz
   defaultCursor: {fileID: 0}
   cursorHotspot: {x: 0, y: 0}
   m_SplashScreenBackgroundColor: {r: 0.13725491, g: 0.12156863, b: 0.1254902, a: 1}
@@ -833,7 +833,7 @@ PlayerSettings:
   metroCertificateSubject: 
   metroCertificateIssuer: 
   metroCertificateNotAfter: 0000000000000000
-  metroApplicationDescription: importantProject2D
+  metroApplicationDescription: blade of quiz
   wsaImages: {}
   metroTileShortName: 
   metroTileShowName: 0
@@ -905,7 +905,7 @@ PlayerSettings:
   cloudProjectId: 3fd9a229-f8ae-43c6-8c33-56f87390d804
   framebufferDepthMemorylessMode: 0
   qualitySettingsNames: []
-  projectName: importantProject2D
+  projectName: blade of quiz
   organizationId: allenchang0221
   cloudEnabled: 0
   legacyClampBlendShapeWeights: 0

@@ -171,7 +171,13 @@ public sealed class homeSubjectSelector : MonoBehaviour, IJoyConBackHandler
             .Split(new[] { '{' }, StringSplitOptions.RemoveEmptyEntries)
             .Select(name => name.Trim())
             .Where(name => name.Length > 0)
+            .Concat(QuestionBank.CustomIds)
             .ToList();
+    }
+
+    public static List<string> SelectedQuestionIds()
+    {
+        return FilterForSelectedSubject(LoadQuestionNames());
     }
 
     static List<SubjectChoice> BuildChoices()
@@ -180,7 +186,6 @@ public sealed class homeSubjectSelector : MonoBehaviour, IJoyConBackHandler
         try
         {
             questions = LoadQuestionNames();
-            questions.AddRange(QuestionBank.CustomIds);
         }
         catch (Exception e)
         {
@@ -415,7 +420,7 @@ public sealed class homeSubjectSelector : MonoBehaviour, IJoyConBackHandler
             Toggle toggle = row.gameObject.AddComponent<Toggle>();
             toggle.targetGraphic = rowImage;
             toggle.graphic = markImage;
-            bool isOn = selected.Contains(AllSubjects) || selected.Contains(key);
+            bool isOn = IsSelected(selected, key);
             toggle.isOn = isOn;
             toggle.onValueChanged.AddListener(value => OnSubjectToggled(key, value));
             subjectToggles.Add(toggle);
@@ -571,6 +576,17 @@ public sealed class homeSubjectSelector : MonoBehaviour, IJoyConBackHandler
                 selected.Clear();
                 foreach (string item in SelectableKeys()) selected.Add(item);
             }
+            // 展開「全部自訂題庫」後，取消單一題庫才能確實把它排除。
+            if (subject == "自訂題庫" || (subject.StartsWith(BankKeyPrefix, StringComparison.Ordinal) &&
+                selected.Remove("自訂題庫")))
+            {
+                foreach (var bank in QuestionBank.CustomBanks)
+                {
+                    string key = BankKeyPrefix + bank.id;
+                    if (subject == "自訂題庫" && !isOn) selected.Remove(key);
+                    else selected.Add(key);
+                }
+            }
             if (isOn) selected.Add(subject);
             else selected.Remove(subject);
 
@@ -587,6 +603,12 @@ public sealed class homeSubjectSelector : MonoBehaviour, IJoyConBackHandler
         RefreshOptionStates();
     }
 
+    static bool IsSelected(HashSet<string> selected, string key)
+    {
+        return selected.Contains(AllSubjects) || selected.Contains(key) ||
+            (key.StartsWith(BankKeyPrefix, StringComparison.Ordinal) && selected.Contains("自訂題庫"));
+    }
+
     void RefreshOptionStates()
     {
         HashSet<string> selected = ReadSelectedSubjects();
@@ -595,7 +617,7 @@ public sealed class homeSubjectSelector : MonoBehaviour, IJoyConBackHandler
             Toggle toggle = subjectToggles[i];
             if (toggle == null) continue;
             string subject = optionSubjects[i];
-            toggle.SetIsOnWithoutNotify(selected.Contains(AllSubjects) || selected.Contains(subject));
+            toggle.SetIsOnWithoutNotify(IsSelected(selected, subject));
         }
     }
 
@@ -777,20 +799,20 @@ public sealed class homeSubjectSelector : MonoBehaviour, IJoyConBackHandler
         instance.RefreshOptionStates();
     }
 
+    public static string SelectionLabel()
+    {
+        HashSet<string> selected = ReadSelectedSubjects();
+        if (selected.Contains(AllSubjects)) return AllSubjects;
+        string[] names = BuildChoices()
+            .Where(choice => choice.key != AllSubjects && selected.Contains(choice.key))
+            .Where(choice => !selected.Contains("自訂題庫") || !choice.key.StartsWith(BankKeyPrefix, StringComparison.Ordinal))
+            .Select(choice => choice.name).ToArray();
+        return names.Length == 0 ? "未選科目" : names.Length <= 2 ? string.Join("、", names) : names.Length + " 個科目";
+    }
+
     void UpdateButtonLabel()
     {
-        if (buttonLabel == null) return;
-        HashSet<string> selected = ReadSelectedSubjects();
-        string label;
-        if (selected.Contains(AllSubjects)) label = AllSubjects;
-        else
-        {
-            string[] names = BuildChoices()
-                .Where(choice => choice.key != AllSubjects && selected.Contains(choice.key))
-                .Select(choice => choice.name).ToArray();
-            label = names.Length == 0 ? "未選科目" : names.Length <= 2 ? string.Join("、", names) : names.Length + " 個科目";
-        }
-        buttonLabel.text = "科目：" + label + "　▼";
+        if (buttonLabel != null) buttonLabel.text = "科目：" + SelectionLabel() + "　▼";
     }
 
     void CloseDropdown()

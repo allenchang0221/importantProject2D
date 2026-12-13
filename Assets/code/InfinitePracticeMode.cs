@@ -100,6 +100,12 @@ public sealed class InfinitePracticeMode : MonoBehaviour, IJoyConBackHandler
 
     void Update()
     {
+        // 等圖鑑蓋章結束後再顯示返家提示，避免被圖鑑遮住。
+        if (returningForInsufficientFunds && SceneManager.GetActiveScene().name == HomeScene && !monsterBook.IsStamping)
+        {
+            returningForInsufficientFunds = false;
+            ShowFundsToast();
+        }
         if (fundsToast.gameObject.activeSelf)
         {
             float remaining = fundsToastUntil - Time.unscaledTime;
@@ -131,8 +137,7 @@ public sealed class InfinitePracticeMode : MonoBehaviour, IJoyConBackHandler
         if (scene.name != ResultScene) lastRewardMessage = null;
         fundsToast.gameObject.SetActive(false);
         // 只在因金幣不足被送回來時延續提示，低餘額開局或離開無限刷題都不提示。
-        if (isHome && returningForInsufficientFunds) ShowFundsToast();
-        returningForInsufficientFunds = false;
+        if (!isHome) returningForInsufficientFunds = false;
         RefreshCoinLabels();
     }
 

@@ -38,6 +38,7 @@ public sealed class LanBattleMode : MonoBehaviour, IJoyConBackHandler
     GameObject lobbyPanel;
     GameObject battlePanel;
     Text lobbyNickname;
+    Text lobbySelection;
     InputField addressInput;
     Text hostAddressText;
     Text lobbyStatusText;
@@ -46,6 +47,9 @@ public sealed class LanBattleMode : MonoBehaviour, IJoyConBackHandler
     Text battleStatusText;
     Text resultText;
     RawImage questionImage;
+    TMPro.TextMeshProUGUI questionBody;
+    RectTransform questionFigures;
+    char currentAnswer;
     Button[] answerButtons;
 
     string localNickname;
@@ -229,8 +233,17 @@ public sealed class LanBattleMode : MonoBehaviour, IJoyConBackHandler
 
         lobbyNickname = NewText(card, "", 30, TextAnchor.MiddleCenter, AccentColor);
         lobbyNickname.supportRichText = false;
-        lobbyNickname.rectTransform.anchoredPosition = new Vector2(0f, 185f);
+        lobbyNickname.rectTransform.anchoredPosition = new Vector2(0f, 218f);
         lobbyNickname.rectTransform.sizeDelta = new Vector2(900f, 68f);
+        lobbySelection = NewText(card, "", 25, TextAnchor.MiddleCenter, TextColor);
+        lobbySelection.supportRichText = false;
+        lobbySelection.horizontalOverflow = HorizontalWrapMode.Wrap;
+        lobbySelection.verticalOverflow = VerticalWrapMode.Truncate;
+        lobbySelection.resizeTextForBestFit = true;
+        lobbySelection.resizeTextMinSize = 17;
+        lobbySelection.resizeTextMaxSize = 25;
+        lobbySelection.rectTransform.anchoredPosition = new Vector2(0f, 153f);
+        lobbySelection.rectTransform.sizeDelta = new Vector2(980f, 72f);
 
         MakeButton(card, "建立房間", new Vector2(0f, 65f), new Vector2(430f, 72f), StartHosting);
         hostAddressText = NewText(card, "同一個 Wi-Fi 的玩家可輸入本機 IP 加入", 22, TextAnchor.MiddleCenter, AccentColor);
@@ -283,6 +296,14 @@ public sealed class LanBattleMode : MonoBehaviour, IJoyConBackHandler
         rawRect.anchorMin = rawRect.anchorMax = rawRect.pivot = new Vector2(0.5f, 0.5f);
         questionImage = rawRect.gameObject.AddComponent<RawImage>();
         questionImage.raycastTarget = false;
+        questionBody = NewRect("QuestionText", imageArea).gameObject.AddComponent<TMPro.TextMeshProUGUI>();
+        questionBody.color = new Color32(48, 32, 23, 255);
+        questionBody.alignment = TMPro.TextAlignmentOptions.MidlineLeft;
+        questionBody.enableAutoSizing = true;
+        questionBody.fontSizeMin = 15f;
+        questionBody.fontSizeMax = 35f;
+        questionBody.enableWordWrapping = true;
+        questionBody.raycastTarget = false;
 
         answerButtons = new Button[4];
         string[] answers = { "A", "B", "C", "D" };
@@ -388,7 +409,12 @@ public sealed class LanBattleMode : MonoBehaviour, IJoyConBackHandler
         }
         addressInput.text = "";
         hostAddressText.text = "同一個 Wi-Fi 的玩家可輸入本機 IP 加入";
-        lobbyStatusText.text = "建立房間，或輸入房主 IP 加入。";
+        lobbyStatusText.text = "雙方各自使用在首頁勾選的題庫。";
+        // 房主與加入者只讀本機選擇。共用的亂數種子只決定抽題順序。
+        questionPool = homeSubjectSelector.SelectedQuestionIds()
+            .Distinct().OrderBy(id => id, StringComparer.Ordinal).ToList();
+        lobbySelection.text = $"我的出題範圍　{homeSubjectSelector.SelectionLabel()}（{questionPool.Count} 題）";
+        if (questionPool.Count == 0) lobbyStatusText.text = "沒有可用題目，請回首頁重新勾選科目或題庫。";
         lobbyPanel.SetActive(true);
         battlePanel.SetActive(false);
     }
@@ -403,6 +429,7 @@ public sealed class LanBattleMode : MonoBehaviour, IJoyConBackHandler
 
     void StartHosting()
     {
+        if (questionPool.Count == 0) return;
         string name = RequireNickname();
         if (name == null) return;
         randomSeed = Environment.TickCount ^ Guid.NewGuid().GetHashCode();
@@ -425,6 +452,7 @@ public sealed class LanBattleMode : MonoBehaviour, IJoyConBackHandler
 
     void JoinRoom()
     {
+        if (questionPool.Count == 0) return;
         string name = RequireNickname();
         if (name == null) return;
         string address = (addressInput.text ?? "").Trim();
@@ -513,10 +541,9 @@ public sealed class LanBattleMode : MonoBehaviour, IJoyConBackHandler
         randomSeed = seed;
         localScore = remoteScore = 0;
         remoteFinished = localFinished = resultShown = false;
-        questionPool = LoadQuestionPool();
         if (questionPool.Count == 0)
         {
-            battleStatusText.text = "題庫目前無法載入。";
+            lobbyStatusText.text = "沒有可用題目，請回首頁重新勾選科目或題庫。";
             return;
         }
         questionRandom = new System.Random(seed);
@@ -531,30 +558,130 @@ public sealed class LanBattleMode : MonoBehaviour, IJoyConBackHandler
         LoadNextQuestion();
     }
 
-    List<string> LoadQuestionPool()
+    static char AnswerFor(string id, QuestionBank.Question question)
     {
-        TextAsset list = Resources.Load<TextAsset>("electronic");
-        if (list == null) return new List<string>();
-        var result = list.text.Split(new[] { '{' }, StringSplitOptions.RemoveEmptyEntries)
-            .Select(s => s.Trim()).Where(s => s.Length > 0).Distinct().OrderBy(s => s, StringComparer.Ordinal).ToList();
-        return result;
+        if (!string.IsNullOrWhiteSpace(question?.answer))
+            return char.ToUpperInvariant(question.answer.Trim()[0]);
+        // 自訂題目的編號不包含答案。只有內建題可從檔名取得正解。
+        if (string.IsNullOrEmpty(id) || id.StartsWith("custom_", StringComparison.OrdinalIgnoreCase)) return '\0';
+        return char.ToUpperInvariant(id[id.Length - 1]);
     }
 
     void LoadNextQuestion()
     {
-        if (questionPool == null || questionPool.Count == 0) return;
-        for (int i = 0; i < questionPool.Count; i++)
+        ClearQuestion();
+        while (questionPool.Count > 0)
         {
-            string id = questionPool[questionRandom.Next(questionPool.Count)];
-            Texture2D texture = Resources.Load<Texture2D>("electronic/" + id);
-            if (texture == null) continue;
-            questionImage.texture = texture;
-            Canvas.ForceUpdateCanvases();
-            UIFit.FitRawImage(questionImage, texture, 1.4f);
+            int index = questionRandom.Next(questionPool.Count);
+            string id = questionPool[index];
+            QuestionBank.Question data = QuestionBank.Get(id);
+            char answer = AnswerFor(id, data);
+            bool hasText = !string.IsNullOrWhiteSpace(data?.stem);
+            Texture2D texture = hasText ? null : Resources.Load<Texture2D>("electronic/" + id);
+            if (answer < 'A' || answer > 'D' || (!hasText && texture == null))
+            {
+                questionPool.RemoveAt(index);
+                continue;
+            }
+            currentAnswer = answer;
+            if (hasText) ShowTextQuestion(data);
+            else
+            {
+                questionImage.gameObject.SetActive(true);
+                questionImage.texture = texture;
+                Canvas.ForceUpdateCanvases();
+                UIFit.FitRawImage(questionImage, texture, 1.4f);
+            }
             resultText.text = "";
             return;
         }
-        resultText.text = "找不到可用題目圖片。";
+        resultText.text = "所選題庫沒有可顯示的題目，請離開對戰並重新勾選。";
+    }
+
+    void ClearQuestion()
+    {
+        currentAnswer = '\0';
+        questionImage.texture = null;
+        questionImage.gameObject.SetActive(false);
+        questionBody.gameObject.SetActive(false);
+        if (questionFigures == null) return;
+        // 切題時停止上一題的圖片下載，避免舊圖出現在下一題。
+        StopAllCoroutines();
+        questionFigures.gameObject.SetActive(false);
+        Destroy(questionFigures.gameObject);
+        questionFigures = null;
+    }
+
+    static string OptionAt(string[] values, int index)
+    {
+        return values != null && index < values.Length ? values[index] : null;
+    }
+
+    void ShowTextQuestion(QuestionBank.Question data)
+    {
+        Texture2D figure = QuestionBank.LoadFigure(data);
+        bool hasMain = figure != null || !string.IsNullOrEmpty(data.figureUrl);
+        bool hasOptions = (data.optionFigures?.Any(s => !string.IsNullOrEmpty(s)) ?? false) ||
+            (data.optionFigureUrls?.Any(s => !string.IsNullOrEmpty(s)) ?? false);
+        bool hasFigures = hasMain || hasOptions;
+        questionBody.text = QuestionBank.FormatForDisplay(data);
+        questionBody.gameObject.SetActive(true);
+        RectTransform body = questionBody.rectTransform;
+        body.anchorMin = Vector2.zero;
+        body.anchorMax = new Vector2(hasFigures ? 0.54f : 1f, 1f);
+        body.offsetMin = new Vector2(30f, 18f);
+        body.offsetMax = new Vector2(-22f, -18f);
+        if (!hasFigures) return;
+
+        questionFigures = NewRect("Figures", body.parent);
+        questionFigures.anchorMin = new Vector2(0.54f, 0f);
+        questionFigures.anchorMax = Vector2.one;
+        questionFigures.offsetMin = new Vector2(0f, 12f);
+        questionFigures.offsetMax = new Vector2(-14f, -12f);
+        Canvas.ForceUpdateCanvases();
+        if (hasMain)
+            AddFigure(figure, data.figureUrl, "", new Vector2(0f, hasOptions ? 0.5f : 0f), Vector2.one);
+        if (!hasOptions) return;
+
+        float height = hasMain ? 0.25f : 0.5f;
+        for (int i = 0; i < 4; i++)
+        {
+            Texture2D option = QuestionBank.LoadFigure(OptionAt(data.optionFigures, i));
+            string url = OptionAt(data.optionFigureUrls, i);
+            if (option == null && string.IsNullOrEmpty(url)) continue;
+            Vector2 min = new Vector2((i % 2) * 0.5f, (1 - i / 2) * height);
+            AddFigure(option, url, ((char)('A' + i)).ToString(), min, min + new Vector2(0.5f, height));
+        }
+    }
+
+    void AddFigure(Texture2D texture, string url, string letter, Vector2 min, Vector2 max)
+    {
+        RectTransform cell = NewRect("Figure" + letter, questionFigures);
+        cell.anchorMin = min;
+        cell.anchorMax = max;
+        cell.offsetMin = new Vector2(letter.Length == 0 ? 0f : 36f, 6f);
+        cell.offsetMax = new Vector2(-8f, -6f);
+        if (letter.Length > 0)
+        {
+            var caption = NewText(cell, letter, 25, TextAnchor.MiddleCenter, PanelColor);
+            Place(caption.rectTransform, new Vector2(0f, 0.5f), new Vector2(-36f, 0f), new Vector2(36f, 40f));
+        }
+        RawImage image = NewRect("Image", cell).gameObject.AddComponent<RawImage>();
+        image.raycastTarget = false;
+        image.enabled = false;
+        Text status = NewText(cell, "圖片載入中…", 20, TextAnchor.MiddleCenter, PanelColor);
+        Stretch(status.rectTransform);
+        void Display(Texture2D loaded)
+        {
+            if (image == null) return;
+            status.text = loaded == null ? "圖片無法載入" : "";
+            if (loaded == null) return;
+            image.enabled = true;
+            image.texture = loaded;
+            UIFit.FitRawImage(image, loaded, 2f);
+        }
+        if (texture != null) Display(texture);
+        else StartCoroutine(QuestionBank.LoadRemoteFigure(url, Display));
     }
 
     void SubmitAnswer(char answer)
@@ -565,8 +692,7 @@ public sealed class LanBattleMode : MonoBehaviour, IJoyConBackHandler
             FinishBattle();
             return;
         }
-        string current = questionImage.texture != null ? questionImage.texture.name : "";
-        bool correct = current.Length > 0 && char.ToUpperInvariant(current[current.Length - 1]) == answer;
+        bool correct = currentAnswer == answer;
         if (correct) localScore++;
         resultText.text = correct ? "答對！" : "答錯";
         RefreshScoreText();
@@ -631,6 +757,7 @@ public sealed class LanBattleMode : MonoBehaviour, IJoyConBackHandler
         if (LanBattleTransport.IsRunning) LanBattleTransport.SendQuit();
         LanBattleTransport.Stop();
         battlePlaying = false;
+        ClearQuestion();
         lobbyPanel.SetActive(false);
         battlePanel.SetActive(false);
         if (SceneManager.GetActiveScene().name == HomeScene)

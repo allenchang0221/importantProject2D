@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.IO;
 using System.Linq;
 using System.Text.RegularExpressions;
 using TMPro;
@@ -63,15 +62,7 @@ public class showImage : MonoBehaviour, IJoyConBackHandler
     void Start()
     {
         ans = 'Z'; // 每題重新開始，避免沿用上一題的答案
-        //List<Texture2D> files = Resources.LoadAll<Texture2D>("electronic").ToList();
-        //string allFileName = string.Join("{", files.Select(f => f.name));
-        //File.WriteAllText(Path.Combine(Application.dataPath, "Resources/electronic.txt"), allFileName);
-        // 題目清單（用 Resources 讀，打包後也讀得到）
-        TextAsset listAsset = Resources.Load<TextAsset>("electronic");
-        string listText = listAsset != null ? listAsset.text : File.ReadAllText(Path.Combine(Application.dataPath, "Resources/electronic.txt"));
-        List<string> allFilesName = listText.Split("{", System.StringSplitOptions.RemoveEmptyEntries).Select(s => s.Trim()).Where(s => s.Length > 0).ToList();
-        allFilesName.AddRange(QuestionBank.CustomIds);
-        allFilesName = homeSubjectSelector.FilterForSelectedSubject(allFilesName);
+        List<string> allFilesName = homeSubjectSelector.SelectedQuestionIds();
         if (onlyTextQuestions)
         {
             var textOnly = allFilesName.Where(QuestionBank.Has).ToList();

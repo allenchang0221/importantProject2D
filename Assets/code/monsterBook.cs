@@ -92,6 +92,14 @@ public class monsterBook : MonoBehaviour, IJoyConBackHandler
     readonly List<GameObject> entryObjects = new List<GameObject>();
     List<Sprite> allMonsters = new List<Sprite>();
     int spread = 0;
+    const float StampInterval = 2f;
+    readonly List<int> stampEntries = new List<int>();
+    int stampIndex, stampStartFrame;
+    float stampElapsed;
+    CanvasGroup bookControls, seal;
+    RectTransform previewCard;
+    Text stampHint;
+    public static bool IsStamping => instance != null && instance.stampEntries.Count > 0;
 
     public bool IsJoyConBackAvailable => canvasGO != null && canvasGO.activeInHierarchy &&
         ((panelGO != null && panelGO.activeSelf) || (previewGO != null && previewGO.activeSelf));
@@ -99,7 +107,8 @@ public class monsterBook : MonoBehaviour, IJoyConBackHandler
     public bool HandleJoyConBack()
     {
         if (!IsJoyConBackAvailable) return false;
-        if (previewGO != null && previewGO.activeSelf) previewGO.SetActive(false);
+        if (IsStamping) AdvanceStamp();
+        else if (previewGO != null && previewGO.activeSelf) previewGO.SetActive(false);
         else ClosePanel();
         return true;
     }
@@ -115,12 +124,14 @@ public class monsterBook : MonoBehaviour, IJoyConBackHandler
 
         BuildUI();
         SceneManager.sceneLoaded += OnSceneLoaded;
+        SceneManager.sceneLoaded += OnReturnHome;
         OnSceneLoaded(SceneManager.GetActiveScene(), LoadSceneMode.Single);
     }
 
     void OnDestroy()
     {
         SceneManager.sceneLoaded -= OnSceneLoaded;
+        SceneManager.sceneLoaded -= OnReturnHome;
     }
 
     void OnSceneLoaded(Scene scene, LoadSceneMode mode)
@@ -135,6 +146,14 @@ public class monsterBook : MonoBehaviour, IJoyConBackHandler
     void Update()
     {
         if (!canvasGO.activeSelf || !panelGO.activeSelf) return;
+        if (IsStamping)
+        {
+            if (studyGuard.IsBlocked || Time.frameCount == stampStartFrame) return;
+            stampElapsed += Time.unscaledDeltaTime;
+            if (stampElapsed >= StampInterval || Input.GetKeyDown(KeyCode.Escape)) AdvanceStamp();
+            else AnimateStamp();
+            return;
+        }
         if (Input.GetKeyDown(KeyCode.Escape))
         {
             if (previewGO.activeSelf) previewGO.SetActive(false);
@@ -146,20 +165,84 @@ public class monsterBook : MonoBehaviour, IJoyConBackHandler
 
     public void OpenPanel()
     {
+        OpenSpread(0);
+    }
+
+    void OpenSpread(int initialSpread)
+    {
         uiLayoutFix.BringToFront(canvasGO, true);   // 開著的視窗蓋在其他按鈕上面
         panelGO.SetActive(true);
         previewGO.SetActive(false);
         openButtonGO.SetActive(false);
-        spread = 0;
+        spread = initialSpread;
         Rebuild();
     }
 
     void ClosePanel()
     {
+        stampEntries.Clear();
+        bookControls.interactable = true;
+        seal.gameObject.SetActive(false);
+        stampHint.gameObject.SetActive(false);
+        previewCard.localScale = Vector3.one;
         uiLayoutFix.BringToFront(canvasGO, false);   // 開著的視窗蓋在其他按鈕上面
         if (panelGO != null) panelGO.SetActive(false);
         if (previewGO != null) previewGO.SetActive(false);
         if (openButtonGO != null) openButtonGO.SetActive(true);
+    }
+
+    void OnReturnHome(Scene scene, LoadSceneMode mode)
+    {
+        if (scene.name != "home") return;
+        foreach (string name in backpack.DepositInBook())
+        {
+            int index = allMonsters.FindIndex(sprite => sprite.name == name);
+            if (index >= 0) stampEntries.Add(index);
+        }
+        if (stampEntries.Count == 0) return;
+
+        stampIndex = 0;
+        OpenSpread(stampEntries[0] / PerSpread);
+        bookControls.interactable = false;
+        seal.gameObject.SetActive(true);
+        stampHint.gameObject.SetActive(true);
+        ShowStamp();
+    }
+
+    void ShowStamp()
+    {
+        int index = stampEntries[stampIndex];
+        if (spread != index / PerSpread)
+        {
+            spread = index / PerSpread;
+            Rebuild();
+        }
+        ShowPreview(allMonsters[index], index + 1);
+        bool last = stampIndex + 1 == stampEntries.Count;
+        stampHint.text = $"圖鑑登錄　{stampIndex + 1} / {stampEntries.Count}　　" +
+            (last ? "點一下完成" : "點一下看下一隻");
+        stampElapsed = 0f;
+        stampStartFrame = Time.frameCount;
+        AnimateStamp();
+    }
+
+    void AdvanceStamp()
+    {
+        // 同一幀的計時到期和點擊只處理一次。
+        if (Time.frameCount == stampStartFrame || studyGuard.IsBlocked) return;
+        if (++stampIndex >= stampEntries.Count) ClosePanel();
+        else ShowStamp();
+    }
+
+    void AnimateStamp()
+    {
+        // 印面迅速落下，紙卡在落印瞬間微微回彈。
+        float fall = Mathf.Clamp01((stampElapsed - 0.12f) / 0.21f);
+        float impact = Mathf.Clamp01((stampElapsed - 0.33f) / 0.19f);
+        float bounce = Mathf.Sin(impact * Mathf.PI) * (1f - impact);
+        seal.alpha = Mathf.Clamp01(fall * 3f);
+        seal.transform.localScale = Vector3.one * (Mathf.Lerp(2.15f, 1f, fall * fall) + bounce * 0.14f);
+        previewCard.localScale = Vector3.one * (1f - bounce * 0.065f);
     }
 
     void ChangeSpread(int delta)
@@ -281,6 +364,7 @@ public class monsterBook : MonoBehaviour, IJoyConBackHandler
 
     void ShowPreview(Sprite sprite, int number)
     {
+        previewImage.rectTransform.anchorMax = new Vector2(0.92f, IsStamping ? 0.90f : 0.95f);
         previewImage.sprite = sprite;
         previewName.text = backpack.DisplayName(sprite.name);
         var tier = monsterRarity.Get(sprite.name);
@@ -328,6 +412,7 @@ public class monsterBook : MonoBehaviour, IJoyConBackHandler
         dimBtn.transition = Selectable.Transition.None;
         dimBtn.onClick.AddListener(ClosePanel);
         panelGO = dim.gameObject;
+        bookControls = panelGO.AddComponent<CanvasGroup>();
 
         // 書本封皮（本身的 Image 會擋住點擊，點書本不會關掉）
         var book = NewUI("book", dim);
@@ -385,10 +470,15 @@ public class monsterBook : MonoBehaviour, IJoyConBackHandler
         pv.gameObject.AddComponent<Image>().color = new Color(0f, 0f, 0f, 0.6f);
         var pvBtn = pv.gameObject.AddComponent<Button>();
         pvBtn.transition = Selectable.Transition.None;
-        pvBtn.onClick.AddListener(() => previewGO.SetActive(false));
+        pvBtn.onClick.AddListener(() =>
+        {
+            if (IsStamping) AdvanceStamp();
+            else previewGO.SetActive(false);
+        });
         previewGO = pv.gameObject;
 
         var box = NewUI("box", pv);
+        previewCard = box;
         box.anchorMin = box.anchorMax = box.pivot = new Vector2(0.5f, 0.5f);
         box.sizeDelta = new Vector2(640f, 760f);
         var boxImg = box.gameObject.AddComponent<Image>();
@@ -429,8 +519,39 @@ public class monsterBook : MonoBehaviour, IJoyConBackHandler
         previewNo.rectTransform.anchorMax = new Vector2(1f, 0.12f);
         previewNo.rectTransform.offsetMin = previewNo.rectTransform.offsetMax = Vector2.zero;
 
+        BuildStamp(box);
         previewGO.SetActive(false);
         panelGO.SetActive(false);
+    }
+
+    void BuildStamp(RectTransform card)
+    {
+        var mark = NewUI("RegistrationSeal", card);
+        mark.sizeDelta = new Vector2(224f, 94f);
+        mark.anchoredPosition = new Vector2(176f, -64f);
+        mark.localRotation = Quaternion.Euler(0f, 0f, -13f);
+        seal = mark.gameObject.AddComponent<CanvasGroup>();
+        seal.blocksRaycasts = false;
+        Color red = new Color32(176, 42, 27, 255);
+        RectTransform layer = mark;
+        foreach (float inset in new[] { 0f, 6f, 11f, 14f })
+        {
+            layer = NewUI("SealBorder", mark);
+            Stretch(layer);
+            layer.offsetMin = Vector2.one * inset;
+            layer.offsetMax = -layer.offsetMin;
+            Image background = layer.gameObject.AddComponent<Image>();
+            background.color = inset == 0f || inset == 11f ? red : Paper;
+            background.raycastTarget = false;
+        }
+        var label = NewText(layer, "已登錄", 49, TextAnchor.MiddleCenter);
+        label.color = red;
+        label.fontStyle = FontStyle.Bold;
+        Stretch(label.rectTransform);
+        stampHint = NewText(card, "", 28, TextAnchor.MiddleCenter);
+        stampHint.color = Ink;
+        stampHint.rectTransform.sizeDelta = new Vector2(610f, 54f);
+        stampHint.rectTransform.anchoredPosition = new Vector2(0f, 344f);
     }
 
     RectTransform NewPage(RectTransform book, string name, float x, float y, float w, float h)

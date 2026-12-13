@@ -127,23 +127,22 @@ public class backpack : MonoBehaviour, IJoyConBackHandler
         font = retroPixelTypography.LoadFont();
         BuildUI();
         SceneManager.sceneLoaded += OnSceneLoaded;
-        SceneManager.sceneLoaded += OnReturnHome;   // 只在切換場景時觸發，遊戲剛啟動不會清空
         OnSceneLoaded(SceneManager.GetActiveScene(), LoadSceneMode.Single);
     }
 
     void OnDestroy()
     {
         SceneManager.sceneLoaded -= OnSceneLoaded;
-        SceneManager.sceneLoaded -= OnReturnHome;
     }
 
-    // 回到主畫面（home）：把背包裡的怪獸登錄到圖鑑，然後清空背包
-    const string HomeScene = "home";
-    void OnReturnHome(Scene scene, LoadSceneMode mode)
+    // 先完成存檔，再由圖鑑依照原本的背包順序播放蓋章。
+    public static string[] DepositInBook()
     {
-        if (scene.name != HomeScene || Items.Count == 0) return;
-        foreach (var n in Items) monsterBook.Register(n);
+        string[] deposited = Items.ToArray();
+        if (deposited.Length == 0) return deposited;
+        foreach (var n in deposited) monsterBook.Register(n);
         Clear();
+        return deposited;
     }
 
     void OnSceneLoaded(Scene scene, LoadSceneMode mode)
@@ -173,7 +172,7 @@ public class backpack : MonoBehaviour, IJoyConBackHandler
 
     void Update()
     {
-        if (studyGuard.IsBlocked || !canvasGO.activeSelf || homeSubjectSelector.IsNameDialogOpen) return;
+        if (studyGuard.IsBlocked || !canvasGO.activeSelf || homeSubjectSelector.IsNameDialogOpen || monsterBook.IsStamping) return;
         if (Input.GetKeyDown(KeyCode.B)) TogglePanel();
         if (Input.GetKeyDown(KeyCode.Escape))
         {
