@@ -102,7 +102,7 @@ public class backpack : MonoBehaviour, IJoyConBackHandler
     Font font;
     GameObject canvasGO, panelGO, previewGO;
     RectTransform bagRect;
-    Text pageText, previewName, previewCount, emptyHint;
+    Text pageText, previewName, previewCount;
     Image previewImage;
     Text previewRarity;
     Outline previewBorder;
@@ -220,7 +220,6 @@ public class backpack : MonoBehaviour, IJoyConBackHandler
         int pageCount = Mathf.Max(1, Mathf.CeilToInt(groups.Count / (float)SlotsPerPage));
         page = Mathf.Clamp(page, 0, pageCount - 1);
 
-        emptyHint.gameObject.SetActive(groups.Count == 0);
         pageText.text = pageCount > 1 ? $"{page + 1} / {pageCount}" : "";
         prevBtn.gameObject.SetActive(page > 0);
         nextBtn.gameObject.SetActive(page < pageCount - 1);
@@ -353,10 +352,6 @@ public class backpack : MonoBehaviour, IJoyConBackHandler
         pageText = NewText(bagRect, "", 28, TextAnchor.MiddleCenter);
         SetPixelRect(pageText.rectTransform, 668f, 728f, 200f, 40f);
         pageText.color = new Color(1f, 0.9f, 0.7f);
-
-        emptyHint = NewText(bagRect, "還沒有抓到怪獸，答對題目就能收服牠！", 32, TextAnchor.MiddleCenter);
-        SetPixelRect(emptyHint.rectTransform, 380f, 420f, 776f, 50f);
-        emptyHint.gameObject.AddComponent<Outline>().effectColor = Color.black;
 
         // 預覽視窗（點格子後出現，點任意處關閉）
         var pv = NewUI("preview", root);

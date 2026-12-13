@@ -192,12 +192,21 @@ public static class JoyConSupport
         var candidates = new List<Selectable>();
         Selectable[] selectables = Selectable.allSelectablesArray;
         if (selectables == null) return candidates;
+        int modalOrder = GetTopModalOrder();
+        if (modalOrder < 0)
+        {
+            foreach (Selectable selectable in selectables)
+                if (IsNavigable(selectable)) candidates.Add(selectable);
+            return candidates;
+        }
+
         int topOrder = int.MinValue;
         int topRenderOrder = int.MinValue;
         foreach (Selectable candidate in selectables)
         {
             if (!IsNavigable(candidate)) continue;
             GetCanvasPriority(candidate, out int order, out int renderOrder);
+            if (order != modalOrder) continue;
             if (order > topOrder || (order == topOrder && renderOrder > topRenderOrder))
             {
                 topOrder = order;
@@ -211,6 +220,21 @@ public static class JoyConSupport
             }
         }
         return candidates;
+    }
+
+    static int GetTopModalOrder()
+    {
+        int topOrder = -1;
+        MonoBehaviour[] components = Resources.FindObjectsOfTypeAll<MonoBehaviour>();
+        foreach (MonoBehaviour component in components)
+        {
+            if (component == null || !component.enabled || !component.gameObject.activeInHierarchy ||
+                !component.gameObject.scene.IsValid()) continue;
+            IJoyConBackHandler handler = component as IJoyConBackHandler;
+            if (handler == null || !handler.IsJoyConBackAvailable || handler.JoyConBackPriority < 0) continue;
+            if (handler.JoyConBackPriority > topOrder) topOrder = handler.JoyConBackPriority;
+        }
+        return topOrder;
     }
 
     static bool IsNavigable(Selectable selectable)
@@ -259,7 +283,6 @@ public static class JoyConSupport
     static void CloseTopPopup()
     {
         MonoBehaviour[] components = Resources.FindObjectsOfTypeAll<MonoBehaviour>();
-        MonoBehaviour bestComponent = null;
         IJoyConBackHandler bestHandler = null;
         foreach (MonoBehaviour component in components)
         {
@@ -269,7 +292,6 @@ public static class JoyConSupport
             if (handler == null || !handler.IsJoyConBackAvailable) continue;
             if (bestHandler == null || handler.JoyConBackPriority > bestHandler.JoyConBackPriority)
             {
-                bestComponent = component;
                 bestHandler = handler;
             }
         }

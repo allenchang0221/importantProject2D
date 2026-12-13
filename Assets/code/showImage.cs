@@ -7,7 +7,7 @@ using UnityEngine;
 using UnityEngine.SceneManagement;
 using UnityEngine.UI;
 
-public class showImage : MonoBehaviour
+public class showImage : MonoBehaviour, IJoyConBackHandler
 {
     public RawImage myRawImage;
     public TextMeshProUGUI showYourAns;
@@ -33,6 +33,9 @@ public class showImage : MonoBehaviour
     public GameObject zoomOverlay;
     public RawImage zoomImage;
 
+    RectTransform questionImageArea;
+    Vector2 lastQuestionImageAreaSize;
+
     [Header("文字題目（Resources/questionText.json 有資料的題目）")]
     [Tooltip("勾選後只抽有文字資料的題目，方便預覽文字版介面")]
     public bool onlyTextQuestions = false;
@@ -40,6 +43,22 @@ public class showImage : MonoBehaviour
     public float stemFontSize = 34f;
     public float optionFontMax = 28f;
     public float optionFontMin = 18f;
+
+    public bool IsJoyConBackAvailable => zoomOverlay != null && zoomOverlay.activeInHierarchy;
+    public int JoyConBackPriority
+    {
+        get
+        {
+            Canvas canvas = zoomOverlay != null ? zoomOverlay.GetComponentInParent<Canvas>() : null;
+            return canvas != null ? canvas.sortingOrder : 0;
+        }
+    }
+    public bool HandleJoyConBack()
+    {
+        if (!IsJoyConBackAvailable) return false;
+        SetZoom(false);
+        return true;
+    }
 
     void Start()
     {
@@ -85,7 +104,8 @@ public class showImage : MonoBehaviour
         if (texture != null)
         {
             myRawImage.texture = texture;
-            UIFit.FitRawImage(myRawImage, texture, maxImageUpscale);
+            FitQuestionImage();
+            StartCoroutine(RefitQuestionImageAfterLayout());
             correct = texture.name.Last();
         }
         else if (myRawImage != null)
@@ -123,6 +143,32 @@ public class showImage : MonoBehaviour
         }
 
         RefreshSelection();
+    }
+
+    System.Collections.IEnumerator RefitQuestionImageAfterLayout()
+    {
+        // Start 時父容器尺寸可能尚未完成 Canvas/Layout 重算。
+        yield return null;
+        FitQuestionImage();
+    }
+
+    void FitQuestionImage()
+    {
+        if (myRawImage == null || texture == null) return;
+        Canvas.ForceUpdateCanvases();
+        questionImageArea = myRawImage.rectTransform.parent as RectTransform;
+        if (questionImageArea == null) return;
+        UIFit.FitRawImage(myRawImage, texture, maxImageUpscale);
+        lastQuestionImageAreaSize = questionImageArea.rect.size;
+    }
+
+    void LateUpdate()
+    {
+        // 視窗尺寸、方向或 UI 版面改變後，以新尺寸再次完整容納題目圖。
+        if (texture == null || myRawImage == null || !myRawImage.gameObject.activeInHierarchy) return;
+        RectTransform area = myRawImage.rectTransform.parent as RectTransform;
+        if (area == null || area.rect.size == lastQuestionImageAreaSize) return;
+        FitQuestionImage();
     }
 
     void Update()

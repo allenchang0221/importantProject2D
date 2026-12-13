@@ -67,7 +67,7 @@ public sealed class statueAdvisor : MonoBehaviour
         if (nowNear != nearStatue)
         {
             nearStatue = nowNear;
-            message.fontSize = nearStatue ? 27 : 32;
+            message.fontSize = nearStatue ? 27 : 22;
             message.color = nearStatue ? TextColor : MutedColor;
             message.alignment = nearStatue ? TextAnchor.UpperLeft : TextAnchor.MiddleCenter;
 
@@ -225,7 +225,7 @@ public sealed class statueAdvisor : MonoBehaviour
         rect.anchorMin = rect.anchorMax = new Vector2(0.5f, 0.5f);
         message = textObject.GetComponent<Text>();
         message.font = retroPixelTypography.LoadFont();
-        message.fontSize = 27;
+        message.fontSize = 22;
         message.color = MutedColor;
         message.alignment = TextAnchor.MiddleCenter;
         message.horizontalOverflow = HorizontalWrapMode.Wrap;
@@ -243,8 +243,8 @@ public sealed class statueAdvisor : MonoBehaviour
 
         if (!nearStatue)
         {
-            panelRect.sizeDelta = new Vector2(210f, 84f);
-            message.rectTransform.sizeDelta = new Vector2(182f, 60f);
+            panelRect.sizeDelta = new Vector2(110f, 44f);
+            message.rectTransform.sizeDelta = new Vector2(94f, 32f);
             return;
         }
 

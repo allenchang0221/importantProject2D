@@ -9,7 +9,7 @@ using UnityEngine.UI;
 /// - 顯示遊戲標題、目前本機存檔摘要、開始遊戲按鈕。
 /// - 提供「上傳遊戲資料（複製代碼）」與「下載遊戲資料（還原代碼）」按鈕（已從 home 移到此畫面）。
 /// </summary>
-public class startScreen : MonoBehaviour
+public class startScreen : MonoBehaviour, IJoyConBackHandler
 {
     const string StartScene = "start";
     const string HomeScene = "home";
@@ -37,6 +37,15 @@ public class startScreen : MonoBehaviour
     GameObject keyDialog;
     InputField passphraseInput;
     Text keyErrorText;
+
+    public bool IsJoyConBackAvailable => canvasGO != null && canvasGO.activeInHierarchy && keyDialog != null && keyDialog.activeSelf;
+    public int JoyConBackPriority => canvasGO != null && canvasGO.GetComponent<Canvas>() != null ? canvasGO.GetComponent<Canvas>().sortingOrder : 0;
+    public bool HandleJoyConBack()
+    {
+        if (!IsJoyConBackAvailable) return false;
+        keyDialog.SetActive(false);
+        return true;
+    }
 
     void Awake()
     {

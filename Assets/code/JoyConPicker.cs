@@ -6,7 +6,7 @@ using UnityEngine.InputSystem;
 using UnityEngine.SceneManagement;
 using UnityEngine.UI;
 
-public class JoyConPicker : MonoBehaviour
+public class JoyConPicker : MonoBehaviour, IJoyConBackHandler
 {
     const string StartScene = "start";
     static readonly Color PanelColor = new Color(0.30f, 0.19f, 0.11f, 1f);
@@ -21,6 +21,15 @@ public class JoyConPicker : MonoBehaviour
     GameObject dialogGO;
     Transform deviceList;
     Text statusText;
+
+    public bool IsJoyConBackAvailable => canvasGO != null && canvasGO.activeInHierarchy && dialogGO != null && dialogGO.activeSelf;
+    public int JoyConBackPriority => canvasGO != null && canvasGO.GetComponent<Canvas>() != null ? canvasGO.GetComponent<Canvas>().sortingOrder : 0;
+    public bool HandleJoyConBack()
+    {
+        if (!IsJoyConBackAvailable) return false;
+        dialogGO.SetActive(false);
+        return true;
+    }
 
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
     static void Initialize()
@@ -177,7 +186,7 @@ public class JoyConPicker : MonoBehaviour
                     ? "兩個單側手把（左右辨識不完整）"
                     : "多個手把";
         statusText.text = "已偵測 " + devices.Count + " 個 Joy-Con：" + configuration +
-            "\n左側方向鍵／搖桿移動；右側 A 鍵對應 Tab。點選裝置可啟用或停用。";
+            "\n右側手把：A 下一個、Y 上一個、B 返回、X 確認；選取項目會顯示金框。點選裝置可啟用或停用。";
         for (int i = 0; i < devices.Count; i++)
         {
             InputDevice device = devices[i];

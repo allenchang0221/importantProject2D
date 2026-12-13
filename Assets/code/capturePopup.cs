@@ -8,7 +8,7 @@ using UnityEngine.UI;
 /// showIsTrue 答對並把怪物放進背包時呼叫 capturePopup.Show(spriteName, isNew)。
 /// 點任何地方或按任意鍵關閉。
 /// </summary>
-public class capturePopup : MonoBehaviour
+public class capturePopup : MonoBehaviour, IJoyConBackHandler
 {
     static readonly Color PanelBg = new Color(0.20f, 0.12f, 0.07f, 0.98f);
     static readonly Color TextMain = new Color(0.98f, 0.92f, 0.79f, 1f);
@@ -20,6 +20,15 @@ public class capturePopup : MonoBehaviour
     monsterRarity.Tier tier;
     float t0;
     bool closing;
+
+    public bool IsJoyConBackAvailable => isActiveAndEnabled && !closing && Time.unscaledTime - t0 >= 0.4f;
+    public int JoyConBackPriority => GetComponent<Canvas>() != null ? GetComponent<Canvas>().sortingOrder : 0;
+    public bool HandleJoyConBack()
+    {
+        if (!IsJoyConBackAvailable) return false;
+        Close();
+        return true;
+    }
 
     public static void Show(string spriteName, bool isNew)
     {

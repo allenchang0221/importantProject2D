@@ -3,7 +3,7 @@ using UnityEngine.SceneManagement;
 using UnityEngine.UI;
 
 /// <summary>Home 課堂入口、無限刷題流程與持久化金幣。</summary>
-public sealed class InfinitePracticeMode : MonoBehaviour
+public sealed class InfinitePracticeMode : MonoBehaviour, IJoyConBackHandler
 {
     public const string CoinSaveKey = "infinite_practice_coins";
     public static readonly Vector2 HomeSpawnPosition = new Vector2(0f, 23f);
@@ -21,9 +21,12 @@ public sealed class InfinitePracticeMode : MonoBehaviour
     GameObject canvasGO;
     GameObject coinHudGO;
     GameObject practiceExitGO;
+    GameObject statueEllipsisGO;
     RectTransform coinHudRect;
     RectTransform practiceExitRect;
+    RectTransform statueEllipsisRect;
     Text coinLabel;
+    Image coinIcon;
     Transform classroomStatue;
     Transform playerTransform;
     RectTransform canvasRect;
@@ -34,6 +37,15 @@ public sealed class InfinitePracticeMode : MonoBehaviour
 
     public static bool IsActive => active;
     public static int Coins => Mathf.Max(0, PlayerPrefs.GetInt(CoinSaveKey, 0));
+    public bool IsJoyConBackAvailable => active &&
+        (SceneManager.GetActiveScene().name == QuestionScene || SceneManager.GetActiveScene().name == ResultScene);
+    public int JoyConBackPriority => -1; // 無彈窗時，B 退回 home；實際彈窗優先關閉
+    public bool HandleJoyConBack()
+    {
+        if (!IsJoyConBackAvailable) return false;
+        ExitToHome();
+        return true;
+    }
 
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
     static void Initialize()
@@ -82,6 +94,7 @@ public sealed class InfinitePracticeMode : MonoBehaviour
         bool isHome = scene.name == HomeScene;
         bool isPracticeScene = active && (scene.name == QuestionScene || scene.name == ResultScene);
         statueButtonGO.SetActive(false);
+        if (statueEllipsisGO != null) statueEllipsisGO.SetActive(false);
         classroomStatue = null;
         playerTransform = null;
         if (isHome) SetupClassroomStatue();
@@ -135,7 +148,7 @@ public sealed class InfinitePracticeMode : MonoBehaviour
             string result = isCorrect ? "答對 +100"
                 : active ? answered ? "答錯 不扣金幣" : "未作答 不扣金幣"
                 : answered ? "答錯 -200" : "未作答 -200";
-            instance.lastRewardMessage = result + "　金幣 " + nextBalance;
+            instance.lastRewardMessage = result + "　" + nextBalance.ToString("N0");
             instance.RefreshCoinLabels();
         }
     }
@@ -155,6 +168,7 @@ public sealed class InfinitePracticeMode : MonoBehaviour
 
         canvasRect = canvasGO.GetComponent<RectTransform>();
         BuildStatueInteractionButton(canvasGO.transform);
+        BuildStatueEllipsis(canvasGO.transform);
         BuildCoinHud(canvasGO.transform);
         BuildPracticeExitButton(canvasGO.transform);
     }
@@ -203,33 +217,56 @@ public sealed class InfinitePracticeMode : MonoBehaviour
 
         bool near = Vector2.Distance(playerTransform.position, classroomStatue.position) <= StatueInteractionDistance;
         Camera sceneCamera = Camera.main;
-        Vector3 screenPoint = Vector3.zero;
-        if (near && sceneCamera != null)
+        if (sceneCamera == null)
         {
-            Renderer statueRenderer = classroomStatue.GetComponentInChildren<Renderer>();
-            Vector3 worldPoint = statueRenderer != null
-                ? new Vector3(statueRenderer.bounds.center.x, statueRenderer.bounds.max.y + 0.45f, classroomStatue.position.z)
-                : classroomStatue.position + Vector3.up * 1.8f;
-            screenPoint = sceneCamera.WorldToScreenPoint(worldPoint);
-            Vector3 viewport = sceneCamera.WorldToViewportPoint(worldPoint);
-            near = screenPoint.z > 0f && viewport.x >= 0f && viewport.x <= 1f && viewport.y >= 0f && viewport.y <= 1f;
+            statueButtonGO.SetActive(false);
+            if (statueEllipsisGO != null) statueEllipsisGO.SetActive(false);
+            return;
         }
-        else near = false;
 
-        if (statueButtonGO.activeSelf != near) statueButtonGO.SetActive(near);
-        if (!near) return;
+        Renderer statueRenderer = classroomStatue.GetComponentInChildren<Renderer>();
+        Vector3 worldPoint = statueRenderer != null
+            ? new Vector3(statueRenderer.bounds.center.x, statueRenderer.bounds.max.y + 0.45f, classroomStatue.position.z)
+            : classroomStatue.position + Vector3.up * 1.8f;
+        Vector3 screenPoint = sceneCamera.WorldToScreenPoint(worldPoint);
+        Vector3 viewport = sceneCamera.WorldToViewportPoint(worldPoint);
+        bool onScreen = screenPoint.z > 0f && viewport.x >= 0f && viewport.x <= 1f && viewport.y >= 0f && viewport.y <= 1f;
+        bool showButton = onScreen && near;
+        bool showEllipsis = onScreen && !near;
+        if (statueButtonGO.activeSelf != showButton) statueButtonGO.SetActive(showButton);
+        if (statueEllipsisGO != null && statueEllipsisGO.activeSelf != showEllipsis) statueEllipsisGO.SetActive(showEllipsis);
+        if (!onScreen) return;
 
         Vector2 localPoint;
         if (RectTransformUtility.ScreenPointToLocalPointInRectangle(canvasRect, screenPoint, null, out localPoint))
         {
             Rect bounds = canvasRect.rect;
-            float halfWidth = statueButtonRect.rect.width * 0.5f;
-            float halfHeight = statueButtonRect.rect.height * 0.5f;
+            RectTransform prompt = showButton ? statueButtonRect : statueEllipsisRect;
+            if (prompt == null) return;
+            float halfWidth = prompt.rect.width * 0.5f;
+            float halfHeight = prompt.rect.height * 0.5f;
             localPoint.y += halfHeight + 16f;
             localPoint.x = Mathf.Clamp(localPoint.x, bounds.xMin + halfWidth + 8f, bounds.xMax - halfWidth - 8f);
             localPoint.y = Mathf.Clamp(localPoint.y, bounds.yMin + halfHeight + 8f, bounds.yMax - halfHeight - 8f);
-            statueButtonRect.anchoredPosition = localPoint;
+            prompt.anchoredPosition = localPoint;
         }
+    }
+
+    void BuildStatueEllipsis(Transform root)
+    {
+        statueEllipsisRect = NewRect("StatueEllipsis", root);
+        statueEllipsisRect.anchorMin = statueEllipsisRect.anchorMax = statueEllipsisRect.pivot = new Vector2(0.5f, 0.5f);
+        statueEllipsisRect.sizeDelta = new Vector2(110f, 42f);
+        Image image = statueEllipsisRect.gameObject.AddComponent<Image>();
+        image.color = new Color32(54, 36, 24, 250);
+        image.raycastTarget = false;
+        Outline outline = statueEllipsisRect.gameObject.AddComponent<Outline>();
+        outline.effectColor = new Color32(199, 139, 62, 255);
+        outline.effectDistance = new Vector2(3f, -3f);
+        Text label = NewText(statueEllipsisRect, "...", 24, TextAnchor.MiddleCenter, new Color32(221, 175, 109, 255));
+        Stretch(label.rectTransform);
+        statueEllipsisGO = statueEllipsisRect.gameObject;
+        statueEllipsisGO.SetActive(false);
     }
 
     void BuildCoinHud(Transform root)
@@ -241,8 +278,18 @@ public sealed class InfinitePracticeMode : MonoBehaviour
         Image coinCardImage = coinHudRect.gameObject.AddComponent<Image>();
         coinCardImage.color = new Color32(61, 41, 26, 238);
         coinCardImage.raycastTarget = false;
-        coinLabel = NewText(coinHudRect, "金幣　0", 22, TextAnchor.MiddleCenter, new Color32(244, 203, 128, 255));
+        RectTransform iconRect = NewRect("CoinIcon", coinHudRect);
+        iconRect.anchorMin = iconRect.anchorMax = iconRect.pivot = new Vector2(0f, 0.5f);
+        iconRect.anchoredPosition = new Vector2(8f, 0f);
+        iconRect.sizeDelta = new Vector2(46f, 46f);
+        coinIcon = iconRect.gameObject.AddComponent<Image>();
+        coinIcon.sprite = Resources.Load<Sprite>("coinIcon");
+        coinIcon.preserveAspect = true;
+        coinIcon.raycastTarget = false;
+        coinLabel = NewText(coinHudRect, "0", 22, TextAnchor.MiddleLeft, new Color32(244, 203, 128, 255));
         Stretch(coinLabel.rectTransform);
+        coinLabel.rectTransform.offsetMin = new Vector2(62f, 0f);
+        coinLabel.rectTransform.offsetMax = new Vector2(-8f, 0f);
         coinHudGO = coinHudRect.gameObject;
     }
 
@@ -266,7 +313,7 @@ public sealed class InfinitePracticeMode : MonoBehaviour
     {
         int balance = Coins;
         if (coinLabel != null)
-            coinLabel.text = !string.IsNullOrEmpty(lastRewardMessage) ? lastRewardMessage : "金幣　" + balance;
+            coinLabel.text = !string.IsNullOrEmpty(lastRewardMessage) ? lastRewardMessage : balance.ToString("N0");
     }
 
     void PositionCoinHud(string sceneName)

@@ -9,7 +9,7 @@ using UnityEngine.UI;
 /// <summary>
 /// 答題結果畫面：結果橫幅（字級自動縮放）、題目圖、Gemini 解析（可捲動，可穿插特性曲線圖）、「繼續」按鈕。
 /// </summary>
-public class showIsTrue : MonoBehaviour
+public class showIsTrue : MonoBehaviour, IJoyConBackHandler
 {
     [Header("答題結果（會自動縮放字級）")]
     public TextMeshProUGUI text;
@@ -51,6 +51,22 @@ public class showIsTrue : MonoBehaviour
 
     bool leaving;
     readonly List<GameObject> dynamicBlocks = new List<GameObject>();
+
+    public bool IsJoyConBackAvailable => zoomOverlay != null && zoomOverlay.activeInHierarchy;
+    public int JoyConBackPriority
+    {
+        get
+        {
+            Canvas canvas = zoomOverlay != null ? zoomOverlay.GetComponentInParent<Canvas>() : null;
+            return canvas != null ? canvas.sortingOrder : 0;
+        }
+    }
+    public bool HandleJoyConBack()
+    {
+        if (!IsJoyConBackAvailable) return false;
+        SetZoom(false);
+        return true;
+    }
 
     void Start()
     {
