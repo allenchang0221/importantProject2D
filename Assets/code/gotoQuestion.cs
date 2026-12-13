@@ -35,6 +35,12 @@ public class gotoQuestion : MonoBehaviour
     }
     public void hunt()
     {
+        if (InfinitePracticeMode.Coins < InfinitePracticeMode.MonsterCaptureCost)
+        {
+            InfinitePracticeMode.ReturnToClassroomForInsufficientFunds();
+            return;
+        }
+
         playerControl.playerPos = GameObject.Find("player").transform.position;
 
         // 記住這次挑戰的是哪一隻怪獸，答對後放進背包

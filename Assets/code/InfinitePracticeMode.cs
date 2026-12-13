@@ -12,11 +12,14 @@ public sealed class InfinitePracticeMode : MonoBehaviour, IJoyConBackHandler
     const string ResultScene = "showIsTrue";
     const string AdviceStatueName = "PF Props - Statue 01";
     const float StatueInteractionDistance = 2.6f;
+    public const int MonsterCaptureCost = 200;
+    public static readonly Vector2 ClassroomStatueFallbackPosition = new Vector2(4.25f, -4f);
 
     static InfinitePracticeMode instance;
     static bool active;
     static Vector2 practiceReturnPosition;
     static bool hasPracticeReturnPosition;
+    static Vector2 classroomStatuePosition = ClassroomStatueFallbackPosition;
 
     GameObject canvasGO;
     GameObject coinHudGO;
@@ -36,7 +39,19 @@ public sealed class InfinitePracticeMode : MonoBehaviour, IJoyConBackHandler
     Font font;
 
     public static bool IsActive => active;
-    public static int Coins => Mathf.Max(0, PlayerPrefs.GetInt(CoinSaveKey, 0));
+    public static int Coins
+    {
+        get
+        {
+            if (!PlayerPrefs.HasKey(CoinSaveKey))
+            {
+                PlayerPrefs.SetInt(CoinSaveKey, 1000);
+                PlayerPrefs.Save();
+            }
+            return Mathf.Max(0, PlayerPrefs.GetInt(CoinSaveKey, 1000));
+        }
+    }
+    public static Vector2 ClassroomStatuePosition => classroomStatuePosition;
     public bool IsJoyConBackAvailable => active &&
         (SceneManager.GetActiveScene().name == QuestionScene || SceneManager.GetActiveScene().name == ResultScene);
     public int JoyConBackPriority => -1; // 無彈窗時，B 退回 home；實際彈窗優先關閉
@@ -97,7 +112,12 @@ public sealed class InfinitePracticeMode : MonoBehaviour, IJoyConBackHandler
         if (statueEllipsisGO != null) statueEllipsisGO.SetActive(false);
         classroomStatue = null;
         playerTransform = null;
-        if (isHome) SetupClassroomStatue();
+        if (isHome)
+        {
+            SetupClassroomStatue();
+            if (!active && Coins < MonsterCaptureCost)
+                playerControl.playerPos = classroomStatuePosition;
+        }
         coinHudGO.SetActive(scene.name != "start");
         practiceExitGO.SetActive(isPracticeScene);
         PositionCoinHud(scene.name);
@@ -133,6 +153,29 @@ public sealed class InfinitePracticeMode : MonoBehaviour, IJoyConBackHandler
         playerControl.playerPos = hasPracticeReturnPosition ? practiceReturnPosition : HomeSpawnPosition;
         hasPracticeReturnPosition = false;
         SceneManager.LoadScene(HomeScene);
+    }
+
+    public static void ReturnToClassroomForInsufficientFunds()
+    {
+        active = false;
+        hasPracticeReturnPosition = false;
+        backpack.pendingMonster = null;
+        showImage.forceQuestion = null;
+        playerControl.playerPos = classroomStatuePosition;
+        SceneManager.LoadScene(HomeScene);
+    }
+
+    public static bool TrySpendCoins(int amount)
+    {
+        if (amount < 0 || Coins < amount) return false;
+        PlayerPrefs.SetInt(CoinSaveKey, Coins - amount);
+        PlayerPrefs.Save();
+        if (instance != null)
+        {
+            instance.lastRewardMessage = null;
+            instance.RefreshCoinLabels();
+        }
+        return true;
     }
 
     public static void AwardAnswer(bool isCorrect, bool answered)
@@ -187,6 +230,7 @@ public sealed class InfinitePracticeMode : MonoBehaviour, IJoyConBackHandler
         classroomStatue.name = "InfinitePracticeStatue";
         Vector3 advicePosition = adviceObject.transform.position;
         classroomStatue.position = new Vector3(-advicePosition.x, advicePosition.y, advicePosition.z);
+        classroomStatuePosition = classroomStatue.position;
         playerTransform = playerObject.transform;
     }
 

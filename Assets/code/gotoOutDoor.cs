@@ -26,7 +26,11 @@ public class gotoOutDoor : MonoBehaviour
     GameObject canvasGO;
     Vector3 portalTop;   // 傳送門圖片的上緣（按鈕放在這上面）
     RectTransform buttonRT;
+    Button teleportButton;
+    Text teleportLabel;
+    GameObject fundsBarrier;
     bool near;
+    static Sprite fundsBarrierSprite;
 
     void Start()
     {
@@ -35,6 +39,7 @@ public class gotoOutDoor : MonoBehaviour
         portalTop = psr != null ? new Vector3(psr.bounds.center.x, psr.bounds.max.y, 0f) : transform.position + Vector3.up * 1.2f;
         ConfigureParticle();
         BuildButton();
+        UpdateFundsBarrier();
         SetNear(false);
 
         // Home keeps its original central portal and adds a matching sign-out
@@ -65,6 +70,7 @@ public class gotoOutDoor : MonoBehaviour
 
     void Update()
     {
+        UpdateFundsBarrier();
         if (studyGuard.IsBlocked || player == null) return;
         bool isNear = (player.transform.position - transform.position).magnitude < showDistance;
         if (isNear != near) SetNear(isNear);
@@ -84,6 +90,16 @@ public class gotoOutDoor : MonoBehaviour
         }
 
         if (Input.GetKeyDown(hotkey)) Teleport();
+
+        if (teleportLabel != null)
+        {
+            bool blocked = IsHomeHuntingGate() && InfinitePracticeMode.Coins < InfinitePracticeMode.MonsterCaptureCost;
+            teleportLabel.text = blocked
+                ? "資金不足\n無法抓捕怪物"
+                : Application.isMobilePlatform ? DestinationLabel()
+                : DestinationLabel() + "\n<size=20><color=#A8B0D0>(Press " + hotkey + ")</color></size>";
+            teleportLabel.color = blocked ? new Color32(255, 211, 121, 255) : new Color(0.98f, 0.91f, 0.76f, 1f);
+        }
     }
 
     void SetNear(bool v)
@@ -185,6 +201,14 @@ public class gotoOutDoor : MonoBehaviour
     public void Teleport()
     {
         string targetScene = string.IsNullOrWhiteSpace(destinationScene) ? gameObject.name : destinationScene.Trim();
+        if (targetScene == "outDoor" && SceneManager.GetActiveScene().name == "home" &&
+            InfinitePracticeMode.Coins < InfinitePracticeMode.MonsterCaptureCost)
+        {
+            playerControl.playerPos = InfinitePracticeMode.ClassroomStatuePosition;
+            if (player != null) player.transform.position = InfinitePracticeMode.ClassroomStatuePosition;
+            return;
+        }
+
         playerControl.playerPos = new Vector2(0, 0);
         if (targetScene == "home")
             playerControl.playerPos = new Vector2(0, 23);
@@ -233,9 +257,9 @@ public class gotoOutDoor : MonoBehaviour
         buttonRT.sizeDelta = new Vector2(450f, 84f);
         var img = buttonRT.gameObject.AddComponent<Image>();
         img.color = bg;
-        var btn = buttonRT.gameObject.AddComponent<Button>();
-        btn.targetGraphic = img;
-        btn.onClick.AddListener(Teleport);
+        teleportButton = buttonRT.gameObject.AddComponent<Button>();
+        teleportButton.targetGraphic = img;
+        teleportButton.onClick.AddListener(Teleport);
         var ol = buttonRT.gameObject.AddComponent<Outline>();
         ol.effectColor = accent;
         ol.effectDistance = new Vector2(3f, -3f);
@@ -252,7 +276,8 @@ public class gotoOutDoor : MonoBehaviour
         var label = NewUI("label", buttonRT);
         label.anchorMin = Vector2.zero; label.anchorMax = Vector2.one;
         label.offsetMin = new Vector2(84f, 0f); label.offsetMax = new Vector2(-18f, 0f);
-        var t = label.gameObject.AddComponent<Text>();
+        teleportLabel = label.gameObject.AddComponent<Text>();
+        Text t = teleportLabel;
         t.font = retroPixelTypography.LoadFont();
         // 手機沒有鍵盤，不顯示按鍵提示
         t.text = Application.isMobilePlatform ? DestinationLabel()
@@ -263,6 +288,53 @@ public class gotoOutDoor : MonoBehaviour
         t.supportRichText = true;
         t.raycastTarget = false;
         t.horizontalOverflow = HorizontalWrapMode.Overflow;
+    }
+
+    bool IsHomeHuntingGate()
+    {
+        string target = string.IsNullOrWhiteSpace(destinationScene) ? gameObject.name : destinationScene.Trim();
+        return SceneManager.GetActiveScene().name == "home" && target == "outDoor";
+    }
+
+    void UpdateFundsBarrier()
+    {
+        bool blocked = IsHomeHuntingGate() && InfinitePracticeMode.Coins < InfinitePracticeMode.MonsterCaptureCost;
+        if (blocked && fundsBarrier == null) BuildFundsBarrier();
+        if (fundsBarrier != null && fundsBarrier.activeSelf != blocked) fundsBarrier.SetActive(blocked);
+    }
+
+    void BuildFundsBarrier()
+    {
+        var go = new GameObject("InsufficientFundsSafetyTape", typeof(SpriteRenderer), typeof(BoxCollider2D));
+        go.transform.SetParent(transform, false);
+        go.transform.localPosition = new Vector3(0f, -0.65f, 0f);
+        go.transform.localScale = new Vector3(1.9f, 1f, 1f);
+        SpriteRenderer renderer = go.GetComponent<SpriteRenderer>();
+        if (fundsBarrierSprite == null) fundsBarrierSprite = MakeFundsBarrierSprite();
+        renderer.sprite = fundsBarrierSprite;
+        renderer.sortingOrder = 80;
+        BoxCollider2D blocker = go.GetComponent<BoxCollider2D>();
+        blocker.size = new Vector2(2.35f, 0.28f);
+        blocker.isTrigger = false;
+        fundsBarrier = go;
+        fundsBarrier.SetActive(false);
+    }
+
+    static Sprite MakeFundsBarrierSprite()
+    {
+        const int width = 128, height = 24;
+        Texture2D texture = new Texture2D(width, height, TextureFormat.RGBA32, false);
+        texture.filterMode = FilterMode.Bilinear;
+        texture.wrapMode = TextureWrapMode.Clamp;
+        Color32 yellow = new Color32(245, 190, 45, 255);
+        Color32 black = new Color32(45, 35, 25, 255);
+        var pixels = new Color32[width * height];
+        for (int y = 0; y < height; y++)
+            for (int x = 0; x < width; x++)
+                pixels[y * width + x] = (((x + y * 2) / 14) % 2 == 0) ? yellow : black;
+        texture.SetPixels32(pixels);
+        texture.Apply();
+        return Sprite.Create(texture, new Rect(0, 0, width, height), new Vector2(0.5f, 0.5f), 64f);
     }
 
     void OnDestroy()

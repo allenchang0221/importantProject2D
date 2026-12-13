@@ -21,6 +21,17 @@ public class playerControl : MonoBehaviour
     int idx = 0;
     bool dialogAuto = false;
     string[] data;
+
+    [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
+    static void LockToLandscape()
+    {
+        Screen.autorotateToPortrait = false;
+        Screen.autorotateToPortraitUpsideDown = false;
+        Screen.autorotateToLandscapeLeft = true;
+        Screen.autorotateToLandscapeRight = true;
+        Screen.orientation = ScreenOrientation.AutoRotation;
+    }
+
     // Start is called before the first frame update
     void Start()
     {

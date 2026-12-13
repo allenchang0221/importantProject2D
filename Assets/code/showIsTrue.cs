@@ -82,9 +82,12 @@ public class showIsTrue : MonoBehaviour, IJoyConBackHandler
         // 答對：把剛才挑戰的怪獸放進背包
         if (isCorrect && backpack.pendingMonster != null)
         {
-            bool isNew = !monsterBook.IsCaught(backpack.pendingMonster);
-            backpack.Add(backpack.pendingMonster);
-            capturePopup.Show(backpack.pendingMonster, isNew);   // 顯示捕獲到的怪物、名稱和稀有度
+            if (InfinitePracticeMode.TrySpendCoins(InfinitePracticeMode.MonsterCaptureCost))
+            {
+                bool isNew = !monsterBook.IsCaught(backpack.pendingMonster);
+                backpack.Add(backpack.pendingMonster);
+                capturePopup.Show(backpack.pendingMonster, isNew);   // 顯示捕獲到的怪物、名稱和稀有度
+            }
         }
         backpack.pendingMonster = null;
 
@@ -149,6 +152,16 @@ public class showIsTrue : MonoBehaviour, IJoyConBackHandler
             gemini = GetComponent<aiFeedBack>();
 
         StartCoroutine(RunExplanation(tex != null ? tex : textFigure, isCorrect, answered));
+        if (!InfinitePracticeMode.IsActive && InfinitePracticeMode.Coins < InfinitePracticeMode.MonsterCaptureCost)
+            StartCoroutine(ReturnHomeForInsufficientFunds());
+    }
+
+    IEnumerator ReturnHomeForInsufficientFunds()
+    {
+        yield return new WaitForSecondsRealtime(3f);
+        if (!leaving && SceneManager.GetActiveScene().name == "showIsTrue" &&
+            !InfinitePracticeMode.IsActive && InfinitePracticeMode.Coins < InfinitePracticeMode.MonsterCaptureCost)
+            InfinitePracticeMode.ReturnToClassroomForInsufficientFunds();
     }
 
     void ShowTextQuestion(QuestionBank.Question q)
@@ -432,6 +445,12 @@ public class showIsTrue : MonoBehaviour, IJoyConBackHandler
     {
         if (leaving) return;
         leaving = true;
+
+        if (!InfinitePracticeMode.IsActive && InfinitePracticeMode.Coins < InfinitePracticeMode.MonsterCaptureCost)
+        {
+            InfinitePracticeMode.ReturnToClassroomForInsufficientFunds();
+            return;
+        }
 
         if (InfinitePracticeMode.IsActive)
         {
