@@ -399,7 +399,7 @@ public sealed class LanBattleMode : MonoBehaviour, IJoyConBackHandler
     {
         string name = RequireNickname();
         if (name == null) return;
-        randomSeed = Environment.TickCount ^ UnityEngine.Random.Range(int.MinValue, int.MaxValue);
+        randomSeed = Environment.TickCount ^ Guid.NewGuid().GetHashCode();
         host = true;
         localNickname = name;
         opponentNickname = "等待對手";
@@ -844,11 +844,17 @@ public sealed class LanBattleMode : MonoBehaviour, IJoyConBackHandler
         {
             try
             {
-                foreach (NetworkInterface network in NetworkInterface.GetAllNetworkInterfaces())
+                NetworkInterface[] networks = NetworkInterface.GetAllNetworkInterfaces()
+                    .Where(network => network.OperationalStatus == OperationalStatus.Up)
+                    .OrderByDescending(network => network.NetworkInterfaceType == NetworkInterfaceType.Wireless80211 ||
+                                                   network.NetworkInterfaceType == NetworkInterfaceType.Ethernet)
+                    .ToArray();
+                foreach (NetworkInterface network in networks)
                 {
-                    if (network.OperationalStatus != OperationalStatus.Up) continue;
                     foreach (UnicastIPAddressInformation address in network.GetIPProperties().UnicastAddresses)
-                        if (address.Address.AddressFamily == AddressFamily.InterNetwork && !IPAddress.IsLoopback(address.Address))
+                        if (address.Address.AddressFamily == AddressFamily.InterNetwork &&
+                            !IPAddress.IsLoopback(address.Address) &&
+                            !address.Address.ToString().StartsWith("169.254.", StringComparison.Ordinal))
                             return address.Address.ToString();
                 }
             }

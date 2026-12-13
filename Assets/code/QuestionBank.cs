@@ -42,6 +42,7 @@ public static class QuestionBank
 
     static Dictionary<string, Question> map;
     static Dictionary<string, Texture2D> remoteFigures;
+    static Texture2D oscilloscopeFigure113;
 
     static Dictionary<string, Question> Map
     {
@@ -183,6 +184,105 @@ public static class QuestionBank
     public static Texture2D LoadFigure(string name)
     {
         return string.IsNullOrEmpty(name) ? null : Resources.Load<Texture2D>("electronicFig/" + name);
+    }
+
+    public static Texture2D LoadFigure(Question question)
+    {
+        if (question == null) return null;
+        Texture2D figure = LoadFigure(question.figure);
+        if (figure != null) return figure;
+        return Is113OscilloscopeFigureQuestion(question.stem) ? CreateOscilloscopeFigure113() : null;
+    }
+
+    static bool Is113OscilloscopeFigureQuestion(string stem)
+    {
+        if (string.IsNullOrEmpty(stem)) return false;
+        string compact = System.Text.RegularExpressions.Regex.Replace(stem, @"\s+", "").ToLowerInvariant();
+        return compact.Contains("6sin(157t)") && compact.Contains("示波器") &&
+            (compact.Contains("time/div") || compact.Contains("水平刻度"));
+    }
+
+    static Texture2D CreateOscilloscopeFigure113()
+    {
+        if (oscilloscopeFigure113 != null) return oscilloscopeFigure113;
+
+        const int width = 1024, height = 480;
+        const int left = 92, bottom = 54, divisionsX = 10, divisionsY = 8;
+        const int divisionWidth = 86, divisionHeight = 44;
+        int right = left + divisionsX * divisionWidth;
+        int top = bottom + divisionsY * divisionHeight;
+        int zeroY = bottom + (divisionsY / 2) * divisionHeight;
+        var pixels = new Color32[width * height];
+        Color32 background = new Color32(255, 255, 255, 255);
+        for (int i = 0; i < pixels.Length; i++) pixels[i] = background;
+
+        Color32 minorGrid = new Color32(211, 218, 224, 255);
+        Color32 majorGrid = new Color32(177, 188, 198, 255);
+        for (int xDiv = 0; xDiv <= divisionsX; xDiv++)
+        {
+            int x = left + xDiv * divisionWidth;
+            DrawFigureLine(pixels, width, height, x, bottom, x, top,
+                xDiv % 5 == 0 ? majorGrid : minorGrid, 2);
+        }
+        for (int yDiv = 0; yDiv <= divisionsY; yDiv++)
+        {
+            int y = bottom + yDiv * divisionHeight;
+            DrawFigureLine(pixels, width, height, left, y, right, y,
+                yDiv % 4 == 0 ? majorGrid : minorGrid, 2);
+        }
+
+        Color32 axis = new Color32(62, 71, 79, 255);
+        DrawFigureLine(pixels, width, height, left, zeroY, right + 18, zeroY, axis, 4);
+        DrawFigureLine(pixels, width, height, left, bottom - 12, left, top + 16, axis, 4);
+        DrawFigureLine(pixels, width, height, right + 18, zeroY, right + 6, zeroY + 8, axis, 4);
+        DrawFigureLine(pixels, width, height, right + 18, zeroY, right + 6, zeroY - 8, axis, 4);
+        DrawFigureLine(pixels, width, height, left, top + 16, left - 8, top + 4, axis, 4);
+        DrawFigureLine(pixels, width, height, left, top + 16, left + 8, top + 4, axis, 4);
+
+        Color32 wave = new Color32(210, 49, 63, 255);
+        int previousX = left;
+        int previousY = zeroY;
+        const int samples = 1200;
+        for (int i = 1; i <= samples; i++)
+        {
+            float phase = i / (float)samples;
+            int x = left + Mathf.RoundToInt(phase * 8f * divisionWidth);
+            int y = zeroY + Mathf.RoundToInt(Mathf.Sin(phase * Mathf.PI * 2f) * 3f * divisionHeight);
+            DrawFigureLine(pixels, width, height, previousX, previousY, x, y, wave, 5);
+            previousX = x;
+            previousY = y;
+        }
+
+        oscilloscopeFigure113 = new Texture2D(width, height, TextureFormat.RGBA32, false);
+        oscilloscopeFigure113.name = "OscilloscopeFigure_113_Fifteen";
+        oscilloscopeFigure113.filterMode = FilterMode.Bilinear;
+        oscilloscopeFigure113.wrapMode = TextureWrapMode.Clamp;
+        oscilloscopeFigure113.SetPixels32(pixels);
+        oscilloscopeFigure113.Apply(false, true);
+        return oscilloscopeFigure113;
+    }
+
+    static void DrawFigureLine(Color32[] pixels, int width, int height,
+        int x0, int y0, int x1, int y1, Color32 color, int thickness)
+    {
+        int dx = Mathf.Abs(x1 - x0), sx = x0 < x1 ? 1 : -1;
+        int dy = -Mathf.Abs(y1 - y0), sy = y0 < y1 ? 1 : -1;
+        int error = dx + dy;
+        while (true)
+        {
+            int radius = Mathf.Max(0, thickness / 2);
+            for (int oy = -radius; oy <= radius; oy++)
+                for (int ox = -radius; ox <= radius; ox++)
+                {
+                    int x = x0 + ox, y = y0 + oy;
+                    if (x >= 0 && x < width && y >= 0 && y < height)
+                        pixels[y * width + x] = color;
+                }
+            if (x0 == x1 && y0 == y1) break;
+            int twiceError = 2 * error;
+            if (twiceError >= dy) { error += dy; x0 += sx; }
+            if (twiceError <= dx) { error += dx; y0 += sy; }
+        }
     }
 
     /// <summary>取得已下載的 HTML 題庫圖片快取，供作答及結果畫面重用。</summary>

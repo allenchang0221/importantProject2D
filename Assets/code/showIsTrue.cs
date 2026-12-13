@@ -82,12 +82,9 @@ public class showIsTrue : MonoBehaviour, IJoyConBackHandler
         // 答對：把剛才挑戰的怪獸放進背包
         if (isCorrect && backpack.pendingMonster != null)
         {
-            if (InfinitePracticeMode.TrySpendCoins(InfinitePracticeMode.MonsterCaptureCost))
-            {
-                bool isNew = !monsterBook.IsCaught(backpack.pendingMonster);
-                backpack.Add(backpack.pendingMonster);
-                capturePopup.Show(backpack.pendingMonster, isNew);   // 顯示捕獲到的怪物、名稱和稀有度
-            }
+            bool isNew = !monsterBook.IsCaught(backpack.pendingMonster);
+            backpack.Add(backpack.pendingMonster);
+            capturePopup.Show(backpack.pendingMonster, isNew);   // 抓捕只檢查進入時金幣門檻，不再從答題獎勵扣款。
         }
         backpack.pendingMonster = null;
 
