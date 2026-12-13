@@ -33,6 +33,7 @@ public class saveCode : MonoBehaviour, IJoyConBackHandler
     {
         public int version = 2;
         public string created;     // 產生代碼的時間
+        public string nickname;    // 舊代碼無此欄位，還原時保留本機暱稱
         public string dex;         // 圖鑑：怪物名稱以 | 分隔
         public string history;     // 做題紀錄：每行 題目\t作答\t正解\tticks
         public string backpack;    // 背包：怪物名稱以 | 分隔
@@ -52,6 +53,7 @@ public class saveCode : MonoBehaviour, IJoyConBackHandler
         return new SaveData
         {
             created = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"),
+            nickname = PlayerNickname.Current,
             dex = PlayerPrefs.GetString(KeyDex, ""),
             history = PlayerPrefs.GetString(KeyHistory, ""),
             backpack = PlayerPrefs.GetString(KeyBackpack, ""),
@@ -113,6 +115,7 @@ public class saveCode : MonoBehaviour, IJoyConBackHandler
         PlayerPrefs.SetString(KeyDex, d.dex ?? "");
         PlayerPrefs.SetString(KeyHistory, d.history ?? "");
         PlayerPrefs.SetString(KeyBackpack, d.backpack ?? "");
+        if (!string.IsNullOrWhiteSpace(d.nickname)) PlayerNickname.TrySave(d.nickname, out _);
         PlayerPrefs.Save();
         backpack.ReloadFromPrefs();
         questionHistory.ReloadFromPrefs();
@@ -130,7 +133,7 @@ public class saveCode : MonoBehaviour, IJoyConBackHandler
         monsterBook.ReloadFromPrefs();
         createMonster.monstersPos.Clear();
         studyGuard.ClearForPlayerReset();
-        startScreen.ClearProductKeyInput();
+        startScreen.ClearPlayerInputs();
 
         bool plaintextKeyCleared = true;
         try
@@ -354,6 +357,7 @@ public class saveCode : MonoBehaviour, IJoyConBackHandler
         if (confirming)
         {
             string replacedData = "圖鑑、做題紀錄與背包" + (pending != null && pending.version >= 2 ? "、金幣與科目篩選" : "");
+            if (pending != null && !string.IsNullOrWhiteSpace(pending.nickname)) replacedData = "暱稱、" + replacedData;
             restoreStatus.text += $"\n<color=#{ColorUtility.ToHtmlStringRGB(Warn)}>！ {replacedData}將套用代碼內容；自訂題庫會合併，既有題目不刪除。確定請再按一次。</color>";
         }
     }

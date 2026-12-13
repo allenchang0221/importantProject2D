@@ -17,7 +17,6 @@ public sealed class LanBattleMode : MonoBehaviour, IJoyConBackHandler
     const string HomeScene = "home";
     const string StatueName = "LanBattleStatue";
     const string AdviceStatueName = "PF Props - Statue 01";
-    const string NicknameKey = "lan_battle_nickname";
     const int MatchSeconds = 60;
     const int NetworkPort = 45831;
     const float InteractionDistance = 2.6f;
@@ -38,7 +37,7 @@ public sealed class LanBattleMode : MonoBehaviour, IJoyConBackHandler
     RectTransform statueHintRect;
     GameObject lobbyPanel;
     GameObject battlePanel;
-    InputField nicknameInput;
+    Text lobbyNickname;
     InputField addressInput;
     Text hostAddressText;
     Text lobbyStatusText;
@@ -120,9 +119,13 @@ public sealed class LanBattleMode : MonoBehaviour, IJoyConBackHandler
         GameObject source = GameObject.Find(AdviceStatueName);
         GameObject playerObject = GameObject.Find("player");
         if (source == null || playerObject == null) return;
-        battleStatue = Instantiate(source).transform;
+        // 石像的錨點在底座，對準登出傳送門左上方草地的站位。
+        Vector3 statueBase = new Vector3(-4.4f, 3.85f, source.transform.position.z);
+        battleStatue = Instantiate(source, statueBase, source.transform.rotation).transform;
         battleStatue.name = StatueName;
-        battleStatue.position = new Vector3(0f, 0f, source.transform.position.z);
+        // 讓石像顯示在後方的岩石與灌木前面。
+        SpriteRenderer statueSprite = battleStatue.GetComponent<SpriteRenderer>();
+        if (statueSprite != null) statueSprite.sortingOrder++;
         player = playerObject.transform;
         sceneCamera = Camera.main;
         if (statueButtonObject != null) statueButtonObject.SetActive(false);
@@ -223,8 +226,10 @@ public sealed class LanBattleMode : MonoBehaviour, IJoyConBackHandler
         lobbyPanel = BuildDialogBase("LanBattleLobby", new Vector2(1080f, 740f), out RectTransform card);
         NewText(card, "區域網路對戰", 42, TextAnchor.MiddleCenter, TextColor).rectTransform.anchoredPosition = new Vector2(0f, 300f);
 
-        NewText(card, "玩家暱稱", 24, TextAnchor.MiddleLeft, TextColor).rectTransform.anchoredPosition = new Vector2(-350f, 220f);
-        nicknameInput = NewInput(card, "NicknameInput", "輸入玩家暱稱", new Vector2(0f, 158f), new Vector2(700f, 68f));
+        lobbyNickname = NewText(card, "", 30, TextAnchor.MiddleCenter, AccentColor);
+        lobbyNickname.supportRichText = false;
+        lobbyNickname.rectTransform.anchoredPosition = new Vector2(0f, 185f);
+        lobbyNickname.rectTransform.sizeDelta = new Vector2(900f, 68f);
 
         MakeButton(card, "建立房間", new Vector2(0f, 65f), new Vector2(430f, 72f), StartHosting);
         hostAddressText = NewText(card, "同一個 Wi-Fi 的玩家可輸入本機 IP 加入", 22, TextAnchor.MiddleCenter, AccentColor);
@@ -234,7 +239,7 @@ public sealed class LanBattleMode : MonoBehaviour, IJoyConBackHandler
         addressInput = NewInput(card, "AddressInput", "輸入房主 IP，例如 192.168.1.10", new Vector2(-195f, -93f), new Vector2(500f, 68f));
         MakeButton(card, "加入房間", new Vector2(310f, -93f), new Vector2(300f, 72f), JoinRoom);
 
-        lobbyStatusText = NewText(card, "請先輸入玩家暱稱，再建立或加入房間。", 22, TextAnchor.MiddleCenter, TextColor);
+        lobbyStatusText = NewText(card, "", 22, TextAnchor.MiddleCenter, TextColor);
         lobbyStatusText.rectTransform.anchoredPosition = new Vector2(0f, -190f);
         lobbyStatusText.rectTransform.sizeDelta = new Vector2(900f, 80f);
         MakeButton(card, "關閉", new Vector2(0f, -300f), new Vector2(260f, 62f), CloseDialog);
@@ -251,6 +256,7 @@ public sealed class LanBattleMode : MonoBehaviour, IJoyConBackHandler
         timerText.rectTransform.sizeDelta = new Vector2(340f, 70f);
 
         scoreText = NewText(card, "", 27, TextAnchor.MiddleCenter, TextColor);
+        scoreText.supportRichText = false;
         scoreText.rectTransform.anchorMin = new Vector2(0.25f, 1f);
         scoreText.rectTransform.anchorMax = new Vector2(0.75f, 1f);
         scoreText.rectTransform.pivot = new Vector2(0.5f, 1f);
@@ -287,6 +293,7 @@ public sealed class LanBattleMode : MonoBehaviour, IJoyConBackHandler
                 () => SubmitAnswer(answer));
         }
         resultText = NewText(card, "", 25, TextAnchor.MiddleCenter, AccentColor);
+        resultText.supportRichText = false;
         resultText.rectTransform.anchorMin = new Vector2(0.04f, 0.13f);
         resultText.rectTransform.anchorMax = new Vector2(0.96f, 0.23f);
         resultText.rectTransform.offsetMin = resultText.rectTransform.offsetMax = Vector2.zero;
@@ -319,10 +326,12 @@ public sealed class LanBattleMode : MonoBehaviour, IJoyConBackHandler
         background.color = new Color32(241, 231, 211, 255);
         InputField input = rect.gameObject.AddComponent<InputField>();
         Text text = NewText(rect, "", 26, TextAnchor.MiddleLeft, new Color32(57, 40, 29, 255));
+        Stretch(text.rectTransform);
         text.rectTransform.offsetMin = new Vector2(16f, 4f);
         text.rectTransform.offsetMax = new Vector2(-16f, -4f);
         text.supportRichText = false;
         Text placeholder = NewText(rect, placeholderText, 23, TextAnchor.MiddleLeft, new Color32(128, 111, 91, 255));
+        Stretch(placeholder.rectTransform);
         placeholder.rectTransform.offsetMin = new Vector2(16f, 4f);
         placeholder.rectTransform.offsetMax = new Vector2(-16f, -4f);
         placeholder.supportRichText = false;
@@ -368,31 +377,27 @@ public sealed class LanBattleMode : MonoBehaviour, IJoyConBackHandler
 
     void OpenLobby()
     {
+        string nickname = PlayerNickname.Current;
+        lobbyNickname.text = string.IsNullOrEmpty(nickname) ? "尚未設定暱稱" : "玩家暱稱　" + nickname;
         if (LanBattleTransport.IsRunning)
         {
             lobbyPanel.SetActive(true);
             lobbyStatusText.text = "目前已有房間連線，請關閉後再建立新房間。";
             return;
         }
-        nicknameInput.text = PlayerPrefs.GetString(NicknameKey, "");
         addressInput.text = "";
         hostAddressText.text = "同一個 Wi-Fi 的玩家可輸入本機 IP 加入";
-        lobbyStatusText.text = "輸入暱稱後，建立房間或輸入房主 IP 加入。";
+        lobbyStatusText.text = "建立房間，或輸入房主 IP 加入。";
         lobbyPanel.SetActive(true);
         battlePanel.SetActive(false);
     }
 
     string RequireNickname()
     {
-        string name = CleanNickname(nicknameInput != null ? nicknameInput.text : "");
-        if (name.Length == 0)
-        {
-            lobbyStatusText.text = "請先輸入玩家暱稱。";
-            return null;
-        }
-        PlayerPrefs.SetString(NicknameKey, name);
-        PlayerPrefs.Save();
-        return name;
+        string name = PlayerNickname.Current;
+        if (!string.IsNullOrEmpty(name)) return name;
+        lobbyStatusText.text = "請先回到開始畫面設定玩家暱稱。";
+        return null;
     }
 
     void StartHosting()
@@ -465,7 +470,7 @@ public sealed class LanBattleMode : MonoBehaviour, IJoyConBackHandler
                     {
                         int seed;
                         if (!int.TryParse(parts[1], out seed)) seed = Environment.TickCount;
-                        opponentNickname = LanBattleTransport.Decode(parts[2]);
+                        opponentNickname = PlayerNickname.Normalize(LanBattleTransport.Decode(parts[2]));
                         BeginBattle(seed);
                     }
                     break;
@@ -634,13 +639,6 @@ public sealed class LanBattleMode : MonoBehaviour, IJoyConBackHandler
         }
     }
 
-    static string CleanNickname(string value)
-    {
-        string name = (value ?? "").Replace("|", " ").Replace("\r", " ").Replace("\n", " ").Trim();
-        if (name.Length > 12) name = name.Substring(0, 12);
-        return name;
-    }
-
     static RectTransform NewRect(string name, Transform parent)
     {
         GameObject go = new GameObject(name, typeof(RectTransform));
@@ -749,7 +747,7 @@ public sealed class LanBattleMode : MonoBehaviour, IJoyConBackHandler
                 if (join.Length < 2 || join[0] != "JOIN") throw new IOException("對手暱稱無法讀取");
                 string opponent = Decode(join[1]);
                 SendLine("START|" + seed + "|" + Encode(hostName));
-                Enqueue("CONNECTED|" + CleanNickname(opponent) + "|" + seed);
+                Enqueue("CONNECTED|" + PlayerNickname.Normalize(opponent) + "|" + seed);
                 ReadLoop(token);
             }
             catch (Exception e)

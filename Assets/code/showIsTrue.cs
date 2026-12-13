@@ -113,7 +113,7 @@ public class showIsTrue : MonoBehaviour, IJoyConBackHandler
             tex = Resources.Load<Texture2D>("electronic/" + showImage.currentQuestionName);
         QuestionBank.Question textQuestion = QuestionBank.Get(showImage.currentQuestionName);
         Texture2D textFigure = textQuestion == null ? null :
-            (QuestionBank.LoadFigure(textQuestion.figure) ?? QuestionBank.LoadCachedRemoteFigure(textQuestion.figureUrl));
+            (QuestionBank.LoadFigure(textQuestion) ?? QuestionBank.LoadCachedRemoteFigure(textQuestion.figureUrl));
         if (questionImage != null && tex != null)
         {
             questionImage.texture = tex;
@@ -149,7 +149,7 @@ public class showIsTrue : MonoBehaviour, IJoyConBackHandler
             gemini = GetComponent<aiFeedBack>();
 
         StartCoroutine(RunExplanation(tex != null ? tex : textFigure, isCorrect, answered));
-        if (!InfinitePracticeMode.IsActive && InfinitePracticeMode.Coins < InfinitePracticeMode.MonsterCaptureCost)
+        if (!InfinitePracticeMode.IsActive && InfinitePracticeMode.Coins < InfinitePracticeMode.MinimumCoinsToCaptureMonster)
             StartCoroutine(ReturnHomeForInsufficientFunds());
     }
 
@@ -157,7 +157,7 @@ public class showIsTrue : MonoBehaviour, IJoyConBackHandler
     {
         yield return new WaitForSecondsRealtime(3f);
         if (!leaving && SceneManager.GetActiveScene().name == "showIsTrue" &&
-            !InfinitePracticeMode.IsActive && InfinitePracticeMode.Coins < InfinitePracticeMode.MonsterCaptureCost)
+            !InfinitePracticeMode.IsActive && InfinitePracticeMode.Coins < InfinitePracticeMode.MinimumCoinsToCaptureMonster)
             InfinitePracticeMode.ReturnToClassroomForInsufficientFunds();
     }
 
@@ -184,7 +184,7 @@ public class showIsTrue : MonoBehaviour, IJoyConBackHandler
         var textObject = new GameObject("QuestionText", typeof(RectTransform), typeof(TextMeshProUGUI));
         RectTransform textRect = (RectTransform)textObject.transform;
         textRect.SetParent(panel, false);
-        Texture2D figure = QuestionBank.LoadFigure(q.figure) ?? QuestionBank.LoadCachedRemoteFigure(q.figureUrl);
+        Texture2D figure = QuestionBank.LoadFigure(q) ?? QuestionBank.LoadCachedRemoteFigure(q.figureUrl);
         bool hasFigure = figure != null || !string.IsNullOrEmpty(q.figureUrl);
         textRect.anchorMin = hasFigure ? new Vector2(0f, 0.42f) : Vector2.zero;
         textRect.anchorMax = Vector2.one;
@@ -274,7 +274,7 @@ public class showIsTrue : MonoBehaviour, IJoyConBackHandler
         QuestionBank.Question textQuestion = QuestionBank.Get(showImage.currentQuestionName);
         Texture2D promptFigure = tex;
         if (promptFigure == null && textQuestion != null)
-            promptFigure = QuestionBank.LoadFigure(textQuestion.figure) ?? QuestionBank.LoadCachedRemoteFigure(textQuestion.figureUrl);
+            promptFigure = QuestionBank.LoadFigure(textQuestion) ?? QuestionBank.LoadCachedRemoteFigure(textQuestion.figureUrl);
         if (promptFigure == null && textQuestion != null && !string.IsNullOrEmpty(textQuestion.figureUrl))
             yield return QuestionBank.LoadRemoteFigure(textQuestion.figureUrl, loaded => promptFigure = loaded);
         byte[] jpg = promptFigure != null ? aiFeedBack.EncodeToJpg(promptFigure, gemini.maxImageSide) : null;
@@ -443,7 +443,7 @@ public class showIsTrue : MonoBehaviour, IJoyConBackHandler
         if (leaving) return;
         leaving = true;
 
-        if (!InfinitePracticeMode.IsActive && InfinitePracticeMode.Coins < InfinitePracticeMode.MonsterCaptureCost)
+        if (!InfinitePracticeMode.IsActive && InfinitePracticeMode.Coins < InfinitePracticeMode.MinimumCoinsToCaptureMonster)
         {
             InfinitePracticeMode.ReturnToClassroomForInsufficientFunds();
             return;

@@ -8,11 +8,12 @@ public sealed class InfinitePracticeMode : MonoBehaviour, IJoyConBackHandler
     public const string CoinSaveKey = "infinite_practice_coins";
     public static readonly Vector2 HomeSpawnPosition = new Vector2(0f, 23f);
     const string HomeScene = "home";
+    const string OutdoorScene = "outDoor";
     const string QuestionScene = "question";
     const string ResultScene = "showIsTrue";
     const string AdviceStatueName = "PF Props - Statue 01";
     const float StatueInteractionDistance = 2.6f;
-    public const int MonsterCaptureCost = 200;
+    public const int MinimumCoinsToCaptureMonster = 200;
     public static readonly Vector2 ClassroomStatueFallbackPosition = new Vector2(4.25f, -4f);
 
     static InfinitePracticeMode instance;
@@ -30,6 +31,9 @@ public sealed class InfinitePracticeMode : MonoBehaviour, IJoyConBackHandler
     RectTransform statueEllipsisRect;
     Text coinLabel;
     Image coinIcon;
+    CanvasGroup fundsToast;
+    float fundsToastUntil;
+    bool returningForInsufficientFunds;
     Transform classroomStatue;
     Transform playerTransform;
     RectTransform canvasRect;
@@ -96,6 +100,13 @@ public sealed class InfinitePracticeMode : MonoBehaviour, IJoyConBackHandler
 
     void Update()
     {
+        if (fundsToast.gameObject.activeSelf)
+        {
+            float remaining = fundsToastUntil - Time.unscaledTime;
+            fundsToast.alpha = Mathf.Clamp01(remaining / 0.3f);
+            if (remaining <= 0f) fundsToast.gameObject.SetActive(false);
+        }
+
         if (active && SceneManager.GetActiveScene().name == QuestionScene &&
             (Input.GetKeyDown(KeyCode.Escape) || Input.GetKeyDown(KeyCode.JoystickButton7)))
             ExitToHome();
@@ -112,16 +123,16 @@ public sealed class InfinitePracticeMode : MonoBehaviour, IJoyConBackHandler
         if (statueEllipsisGO != null) statueEllipsisGO.SetActive(false);
         classroomStatue = null;
         playerTransform = null;
-        if (isHome)
-        {
-            SetupClassroomStatue();
-            if (!active && Coins < MonsterCaptureCost)
-                playerControl.playerPos = classroomStatuePosition;
-        }
+        // 由進入 home 的流程指定落點，避免低金幣存檔覆蓋開局的 (0, 0)。
+        if (isHome) SetupClassroomStatue();
         coinHudGO.SetActive(scene.name != "start");
         practiceExitGO.SetActive(isPracticeScene);
         PositionCoinHud(scene.name);
         if (scene.name != ResultScene) lastRewardMessage = null;
+        fundsToast.gameObject.SetActive(false);
+        // 只在因金幣不足被送回來時延續提示，低餘額開局或離開無限刷題都不提示。
+        if (isHome && returningForInsufficientFunds) ShowFundsToast();
+        returningForInsufficientFunds = false;
         RefreshCoinLabels();
     }
 
@@ -157,6 +168,7 @@ public sealed class InfinitePracticeMode : MonoBehaviour, IJoyConBackHandler
 
     public static void ReturnToClassroomForInsufficientFunds()
     {
+        if (instance != null) instance.returningForInsufficientFunds = true;
         active = false;
         hasPracticeReturnPosition = false;
         backpack.pendingMonster = null;
@@ -193,6 +205,8 @@ public sealed class InfinitePracticeMode : MonoBehaviour, IJoyConBackHandler
                 : answered ? "答錯 -200" : "未作答 -200";
             instance.lastRewardMessage = result + "　" + nextBalance.ToString("N0");
             instance.RefreshCoinLabels();
+            if (!active && nextBalance < MinimumCoinsToCaptureMonster)
+                instance.ShowFundsToast(3.5f);
         }
     }
 
@@ -214,6 +228,7 @@ public sealed class InfinitePracticeMode : MonoBehaviour, IJoyConBackHandler
         BuildStatueEllipsis(canvasGO.transform);
         BuildCoinHud(canvasGO.transform);
         BuildPracticeExitButton(canvasGO.transform);
+        BuildFundsToast(canvasGO.transform);
     }
 
     void SetupClassroomStatue()
@@ -353,11 +368,38 @@ public sealed class InfinitePracticeMode : MonoBehaviour, IJoyConBackHandler
         practiceExitGO = practiceExitRect.gameObject;
     }
 
+    void BuildFundsToast(Transform root)
+    {
+        RectTransform rect = NewRect("InsufficientFundsToast", root);
+        rect.anchorMin = rect.anchorMax = rect.pivot = new Vector2(0.5f, 0f);
+        rect.anchoredPosition = new Vector2(0f, 72f);
+        rect.sizeDelta = new Vector2(660f, 78f);
+        fundsToast = rect.gameObject.AddComponent<CanvasGroup>();
+        fundsToast.blocksRaycasts = false;
+        fundsToast.interactable = false;
+        Image background = rect.gameObject.AddComponent<Image>();
+        background.color = new Color32(54, 33, 19, 242);
+        background.raycastTarget = false;
+        Text message = NewText(rect, $"金幣不足，至少需要 {MinimumCoinsToCaptureMonster} 枚才能抓捕怪物",
+            30, TextAnchor.MiddleCenter, new Color32(255, 218, 138, 255));
+        Stretch(message.rectTransform);
+        rect.gameObject.SetActive(false);
+    }
+
+    void ShowFundsToast(float seconds = 2.5f)
+    {
+        fundsToastUntil = Time.unscaledTime + seconds;
+        fundsToast.alpha = 1f;
+        fundsToast.gameObject.SetActive(true);
+    }
+
     void RefreshCoinLabels()
     {
         int balance = Coins;
         if (coinLabel != null)
             coinLabel.text = !string.IsNullOrEmpty(lastRewardMessage) ? lastRewardMessage : balance.ToString("N0");
+        if (SceneManager.GetActiveScene().name == OutdoorScene && balance < MinimumCoinsToCaptureMonster)
+            ShowFundsToast();
     }
 
     void PositionCoinHud(string sceneName)

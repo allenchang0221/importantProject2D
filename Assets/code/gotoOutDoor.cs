@@ -28,7 +28,10 @@ public class gotoOutDoor : MonoBehaviour
     RectTransform buttonRT;
     Button teleportButton;
     Text teleportLabel;
-    GameObject fundsBarrier;
+    SpriteRenderer fundsBarrier;
+    // home 兩段樓梯在 y = 13 接合，左右扶手中心分別為 x = -1.1 和 2.1。
+    static readonly Vector3 StairCenter = new Vector3(0.5f, 13f, 0f);
+    const float StairWidth = 3.2f;
     bool near;
     static Sprite fundsBarrierSprite;
 
@@ -39,7 +42,6 @@ public class gotoOutDoor : MonoBehaviour
         portalTop = psr != null ? new Vector3(psr.bounds.center.x, psr.bounds.max.y, 0f) : transform.position + Vector3.up * 1.2f;
         ConfigureParticle();
         BuildButton();
-        UpdateFundsBarrier();
         SetNear(false);
 
         // Home keeps its original central portal and adds a matching sign-out
@@ -70,18 +72,21 @@ public class gotoOutDoor : MonoBehaviour
 
     void Update()
     {
-        UpdateFundsBarrier();
-        if (studyGuard.IsBlocked || player == null) return;
-        bool isNear = (player.transform.position - transform.position).magnitude < showDistance;
-        if (isNear != near) SetNear(isNear);
+        bool blocked = IsHuntingBlocked();
+        UpdateFundsBarrier(blocked);
+        if (studyGuard.IsBlocked || player == null || homeSubjectSelector.IsNameDialogOpen) return;
+        Vector3 nearest = blocked ? fundsBarrier.bounds.ClosestPoint(player.transform.position) : transform.position;
+        bool isNear = Vector3.Distance(player.transform.position, nearest) < showDistance;
+        if (isNear != near) SetNear(isNear, blocked);
         if (!near) return;
 
-        // 按鈕跟著傳送門在畫面上的位置
+        // 封鎖時，提示跟著樓梯上的封鎖線。
         Camera cam = Camera.main;
         if (cam != null)
         {
             // 跟著傳送門，但不超出螢幕邊緣（窄螢幕時傳送門靠邊也看得到整顆按鈕）
-            Vector3 p = cam.WorldToScreenPoint(portalTop + Vector3.up * buttonHeight);
+            Vector3 top = blocked ? StairCenter + Vector3.up * fundsBarrier.bounds.extents.y : portalTop;
+            Vector3 p = cam.WorldToScreenPoint(top + Vector3.up * buttonHeight);
             float s = buttonRT.lossyScale.x;
             float hw = buttonRT.rect.width * 0.5f * s, h = buttonRT.rect.height * s;
             p.x = Mathf.Clamp(p.x, hw + 8f, Screen.width - hw - 8f);
@@ -93,7 +98,6 @@ public class gotoOutDoor : MonoBehaviour
 
         if (teleportLabel != null)
         {
-            bool blocked = IsHomeHuntingGate() && InfinitePracticeMode.Coins < InfinitePracticeMode.MonsterCaptureCost;
             teleportLabel.text = blocked
                 ? "資金不足\n無法抓捕怪物"
                 : Application.isMobilePlatform ? DestinationLabel()
@@ -102,12 +106,12 @@ public class gotoOutDoor : MonoBehaviour
         }
     }
 
-    void SetNear(bool v)
+    void SetNear(bool v, bool blocked = false)
     {
         near = v;
         if (canvasGO != null) canvasGO.SetActive(v);
         if (particle == null) return;
-        if (v)
+        if (v && !blocked)
         {
             if (!particle.isEmitting) particle.Play(true);
         }
@@ -201,8 +205,7 @@ public class gotoOutDoor : MonoBehaviour
     public void Teleport()
     {
         string targetScene = string.IsNullOrWhiteSpace(destinationScene) ? gameObject.name : destinationScene.Trim();
-        if (targetScene == "outDoor" && SceneManager.GetActiveScene().name == "home" &&
-            InfinitePracticeMode.Coins < InfinitePracticeMode.MonsterCaptureCost)
+        if (IsHuntingBlocked())
         {
             playerControl.playerPos = InfinitePracticeMode.ClassroomStatuePosition;
             if (player != null) player.transform.position = InfinitePracticeMode.ClassroomStatuePosition;
@@ -290,34 +293,33 @@ public class gotoOutDoor : MonoBehaviour
         t.horizontalOverflow = HorizontalWrapMode.Overflow;
     }
 
-    bool IsHomeHuntingGate()
+    bool IsHuntingBlocked()
     {
         string target = string.IsNullOrWhiteSpace(destinationScene) ? gameObject.name : destinationScene.Trim();
-        return SceneManager.GetActiveScene().name == "home" && target == "outDoor";
+        return SceneManager.GetActiveScene().name == "home" && target == "outDoor" &&
+            InfinitePracticeMode.Coins < InfinitePracticeMode.MinimumCoinsToCaptureMonster;
     }
 
-    void UpdateFundsBarrier()
+    void UpdateFundsBarrier(bool blocked)
     {
-        bool blocked = IsHomeHuntingGate() && InfinitePracticeMode.Coins < InfinitePracticeMode.MonsterCaptureCost;
         if (blocked && fundsBarrier == null) BuildFundsBarrier();
-        if (fundsBarrier != null && fundsBarrier.activeSelf != blocked) fundsBarrier.SetActive(blocked);
+        if (fundsBarrier != null && fundsBarrier.gameObject.activeSelf != blocked)
+            fundsBarrier.gameObject.SetActive(blocked);
     }
 
     void BuildFundsBarrier()
     {
         var go = new GameObject("InsufficientFundsSafetyTape", typeof(SpriteRenderer), typeof(BoxCollider2D));
-        go.transform.SetParent(transform, false);
-        go.transform.localPosition = new Vector3(0f, -0.65f, 0f);
-        go.transform.localScale = new Vector3(1.9f, 1f, 1f);
-        SpriteRenderer renderer = go.GetComponent<SpriteRenderer>();
+        go.transform.position = StairCenter;
         if (fundsBarrierSprite == null) fundsBarrierSprite = MakeFundsBarrierSprite();
-        renderer.sprite = fundsBarrierSprite;
-        renderer.sortingOrder = 80;
+        Vector2 tapeSize = fundsBarrierSprite.bounds.size;
+        go.transform.localScale = new Vector3(StairWidth / tapeSize.x, 1f, 1f);
+        fundsBarrier = go.GetComponent<SpriteRenderer>();
+        fundsBarrier.sprite = fundsBarrierSprite;
+        fundsBarrier.sortingOrder = 80;
         BoxCollider2D blocker = go.GetComponent<BoxCollider2D>();
-        blocker.size = new Vector2(2.35f, 0.28f);
+        blocker.size = tapeSize;
         blocker.isTrigger = false;
-        fundsBarrier = go;
-        fundsBarrier.SetActive(false);
     }
 
     static Sprite MakeFundsBarrierSprite()
@@ -340,6 +342,7 @@ public class gotoOutDoor : MonoBehaviour
     void OnDestroy()
     {
         if (canvasGO != null) Destroy(canvasGO);
+        if (fundsBarrier != null) Destroy(fundsBarrier.gameObject);
     }
 
     static RectTransform NewUI(string name, Transform parent)

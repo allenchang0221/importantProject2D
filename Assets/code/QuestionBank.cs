@@ -258,7 +258,7 @@ public static class QuestionBank
         oscilloscopeFigure113.filterMode = FilterMode.Bilinear;
         oscilloscopeFigure113.wrapMode = TextureWrapMode.Clamp;
         oscilloscopeFigure113.SetPixels32(pixels);
-        oscilloscopeFigure113.Apply(false, true);
+        oscilloscopeFigure113.Apply(false, false);
         return oscilloscopeFigure113;
     }
 

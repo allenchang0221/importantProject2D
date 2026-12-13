@@ -262,7 +262,7 @@ public class showImage : MonoBehaviour, IJoyConBackHandler
         stem.lineSpacing = 8f;
         stem.raycastTarget = false;
 
-        Texture2D fig = QuestionBank.LoadFigure(q.figure);
+        Texture2D fig = QuestionBank.LoadFigure(q);
         bool hasFigure = fig != null || !string.IsNullOrEmpty(q.figureUrl);
         float maxStemH = hasFigure ? areaH * 0.42f : areaH;
         float prefH = stem.GetPreferredValues(q.stem, areaW, 0f).y;

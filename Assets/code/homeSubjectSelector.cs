@@ -9,7 +9,7 @@ using UnityEngine.EventSystems;
 using UnityEngine.SceneManagement;
 using UnityEngine.UI;
 
-/// <summary>Home 畫面的科目複選選單，並提供自訂題庫 HTML 匯入。</summary>
+/// <summary>Home 左上角的暱稱、科目複選選單與自訂題庫 HTML 匯入。</summary>
 public sealed class homeSubjectSelector : MonoBehaviour, IJoyConBackHandler
 {
     const string SaveKey = "question_subjects";
@@ -17,6 +17,12 @@ public sealed class homeSubjectSelector : MonoBehaviour, IJoyConBackHandler
     const string AllSubjects = "全部科目";
     const string BankKeyPrefix = "custombank:";
     const string DefaultSubject = "電子學";
+    const float CornerMargin = 30f;
+    const float HeaderWidth = 420f;
+    const float NicknameHeight = 60f;
+    const float SubjectHeight = 72f;
+    const float SubjectTop = CornerMargin + NicknameHeight + 10f;
+    const float DropdownTop = SubjectTop + SubjectHeight + 10f;
     static readonly string[] SubjectNames = { "電子學", "電學", "數位邏輯", "程式設計", "微處理機", "自訂題庫" };
 
     static homeSubjectSelector instance;
@@ -32,11 +38,16 @@ public sealed class homeSubjectSelector : MonoBehaviour, IJoyConBackHandler
     GameObject dismissGO;
     GameObject menuGO;
     GameObject feedbackGO;
-    GameObject bankNameDialogGO;
+    CanvasGroup header;
+    GameObject nameDialogGO;
+    Text nicknameLabel;
     Text buttonLabel;
     Text feedbackLabel;
-    Text bankNameError;
-    InputField bankNameInput;
+    Text nameTitle, nameHint, namePlaceholder, nameError, confirmLabel;
+    InputField nameInput;
+    enum NameTarget { Nickname, QuestionBank }
+    NameTarget nameTarget;
+    IMECompositionMode previousImeMode;
     string pendingHtml;
     string pendingFileName;
     Font font;
@@ -44,13 +55,14 @@ public sealed class homeSubjectSelector : MonoBehaviour, IJoyConBackHandler
     readonly List<Text> choiceLabels = new List<Text>();
     readonly List<string> optionSubjects = new List<string>();
 
-    public bool IsJoyConBackAvailable => canvasGO != null && canvasGO.activeInHierarchy &&
-        ((bankNameDialogGO != null && bankNameDialogGO.activeSelf) || (menuGO != null && menuGO.activeSelf));
+    public static bool IsNameDialogOpen => instance != null && instance.nameDialogGO != null &&
+        instance.nameDialogGO.activeInHierarchy;
+    public bool IsJoyConBackAvailable => IsNameDialogOpen || (menuGO != null && menuGO.activeInHierarchy);
     public int JoyConBackPriority => canvasGO != null && canvasGO.GetComponent<Canvas>() != null ? canvasGO.GetComponent<Canvas>().sortingOrder : 0;
     public bool HandleJoyConBack()
     {
         if (!IsJoyConBackAvailable) return false;
-        if (bankNameDialogGO != null && bankNameDialogGO.activeSelf) CancelBankName();
+        if (IsNameDialogOpen) CloseNameDialog();
         else CloseDropdown();
         return true;
     }
@@ -214,6 +226,7 @@ public sealed class homeSubjectSelector : MonoBehaviour, IJoyConBackHandler
         DontDestroyOnLoad(gameObject);
         font = retroPixelTypography.LoadFont();
         BuildUI();
+        PlayerNickname.Changed += ShowNickname;
         SceneManager.sceneLoaded += OnSceneLoaded;
         OnSceneLoaded(SceneManager.GetActiveScene(), LoadSceneMode.Single);
     }
@@ -221,23 +234,26 @@ public sealed class homeSubjectSelector : MonoBehaviour, IJoyConBackHandler
     void OnDestroy()
     {
         if (instance != this) return;
+        PlayerNickname.Changed -= ShowNickname;
         SceneManager.sceneLoaded -= OnSceneLoaded;
         instance = null;
     }
 
     void OnSceneLoaded(Scene scene, LoadSceneMode mode)
     {
+        CloseNameDialog();
         CloseDropdown();
         bool visible = scene.name == "home";
         canvasGO.SetActive(visible);
+        if (visible) ShowNickname(PlayerNickname.Current);
         if (visible && FindObjectOfType<EventSystem>() == null)
             new GameObject("EventSystem", typeof(EventSystem), typeof(StandaloneInputModule));
     }
 
     void Update()
     {
-        if (canvasGO != null && canvasGO.activeSelf && menuGO.activeSelf && Input.GetKeyDown(KeyCode.Escape))
-            CloseDropdown();
+        if (IsJoyConBackAvailable && Input.GetKeyDown(KeyCode.Escape))
+            HandleJoyConBack();
     }
 
     void BuildUI()
@@ -257,15 +273,36 @@ public sealed class homeSubjectSelector : MonoBehaviour, IJoyConBackHandler
         canvasGO.AddComponent<GraphicRaycaster>();
 
         Transform root = canvasGO.transform;
-        Button openButton = NewButton(root, "科目：全部科目　▼", RowBg, ToggleDropdown, 30);
+        RectTransform headerRect = NewRect("PlayerHeader", root);
+        Stretch(headerRect);
+        header = headerRect.gameObject.AddComponent<CanvasGroup>();
+        RectTransform nameBar = NewRect("PlayerNickname", headerRect);
+        nameBar.anchorMin = nameBar.anchorMax = nameBar.pivot = new Vector2(0f, 1f);
+        nameBar.anchoredPosition = new Vector2(CornerMargin, -CornerMargin);
+        nameBar.sizeDelta = new Vector2(HeaderWidth, NicknameHeight);
+        Image nameBg = nameBar.gameObject.AddComponent<Image>();
+        nameBg.color = PanelBg;
+        Button editName = nameBar.gameObject.AddComponent<Button>();
+        editName.targetGraphic = nameBg;
+        editName.onClick.AddListener(() => OpenNameDialog(NameTarget.Nickname, PlayerNickname.Current));
+        Text caption = NewText(nameBar, "玩家", 24, TextAnchor.MiddleLeft, Accent);
+        Place(caption.rectTransform, 0f, 0f, 0f, 1f, 18f, 80f);
+        nicknameLabel = NewText(nameBar, "", 30, TextAnchor.MiddleLeft, TextMain);
+        Place(nicknameLabel.rectTransform, 0f, 1f, 0f, 1f, 80f, -76f, 8f, -8f);
+        FitHeaderText(nicknameLabel);
+        Text editLabel = NewText(nameBar, "修改", 22, TextAnchor.MiddleRight, Accent);
+        Place(editLabel.rectTransform, 1f, 1f, 0f, 1f, -72f, -16f);
+
+        Button openButton = NewButton(headerRect, "科目：全部科目　▼", RowBg, ToggleDropdown, 30);
         RectTransform openRect = (RectTransform)openButton.transform;
         openRect.anchorMin = openRect.anchorMax = openRect.pivot = new Vector2(0f, 1f);
-        openRect.anchoredPosition = new Vector2(30f, -30f);
-        openRect.sizeDelta = new Vector2(420f, 72f);
+        openRect.anchoredPosition = new Vector2(CornerMargin, -SubjectTop);
+        openRect.sizeDelta = new Vector2(HeaderWidth, SubjectHeight);
         Outline openOutline = openButton.gameObject.AddComponent<Outline>();
         openOutline.effectColor = Accent;
         openOutline.effectDistance = new Vector2(2f, -2f);
         buttonLabel = openButton.GetComponentInChildren<Text>();
+        FitHeaderText(buttonLabel);
         UpdateButtonLabel();
 
         RectTransform dismiss = NewRect("DismissSubjectDropdown", root);
@@ -279,7 +316,21 @@ public sealed class homeSubjectSelector : MonoBehaviour, IJoyConBackHandler
 
         BuildMenu(root);
         BuildFeedback(root);
-        BuildBankNameDialog(root);
+        BuildNameDialog(root);
+    }
+
+    static void FitHeaderText(Text label)
+    {
+        label.supportRichText = false;
+        label.resizeTextForBestFit = true;
+        label.resizeTextMinSize = 18;
+        label.resizeTextMaxSize = label.fontSize;
+        label.verticalOverflow = VerticalWrapMode.Truncate;
+    }
+
+    void ShowNickname(string nickname)
+    {
+        nicknameLabel.text = string.IsNullOrEmpty(nickname) ? "尚未設定" : nickname;
     }
 
     void BuildMenu(Transform root)
@@ -287,9 +338,10 @@ public sealed class homeSubjectSelector : MonoBehaviour, IJoyConBackHandler
         List<SubjectChoice> choices = BuildChoices();
         RectTransform menu = NewRect("SubjectDropdown", root);
         menu.anchorMin = menu.anchorMax = menu.pivot = new Vector2(0f, 1f);
-        menu.anchoredPosition = new Vector2(30f, -112f);
+        menu.anchoredPosition = new Vector2(CornerMargin, -DropdownTop);
         const float rowHeight = 58f;
-        menu.sizeDelta = new Vector2(440f, Mathf.Max(180f, Mathf.Min(640f, 72f + rowHeight * choices.Count)));
+        // 下方留給虛擬搖桿，超過八列的題庫可捲動。
+        menu.sizeDelta = new Vector2(440f, Mathf.Clamp(72f + rowHeight * choices.Count, 180f, 72f + rowHeight * 8));
         Image panel = menu.gameObject.AddComponent<Image>();
         panel.color = PanelBg;
         Outline edge = menu.gameObject.AddComponent<Outline>();
@@ -404,31 +456,30 @@ public sealed class homeSubjectSelector : MonoBehaviour, IJoyConBackHandler
         BuildMenu(canvasGO.transform);
     }
 
-    void BuildBankNameDialog(Transform root)
+    void BuildNameDialog(Transform root)
     {
-        RectTransform overlay = NewRect("CustomBankNameDialog", root);
+        RectTransform overlay = NewRect("NameDialog", root);
         Stretch(overlay);
-        Image shade = overlay.gameObject.AddComponent<Image>();
+        RectTransform backdrop = NewRect("Backdrop", overlay);
+        Stretch(backdrop);
+        Image shade = backdrop.gameObject.AddComponent<Image>();
         shade.color = new Color(0f, 0f, 0f, 0.72f);
-        Button dismiss = overlay.gameObject.AddComponent<Button>();
-        dismiss.transition = Selectable.Transition.None;
-        dismiss.onClick.AddListener(CancelBankName);
+        // 點背景取消，但不讓手把把整片背景當成按鈕。
+        var dismiss = new EventTrigger.Entry { eventID = EventTriggerType.PointerClick };
+        dismiss.callback.AddListener(_ => CloseNameDialog());
+        backdrop.gameObject.AddComponent<EventTrigger>().triggers.Add(dismiss);
 
         RectTransform card = NewRect("DialogCard", overlay);
         card.anchorMin = card.anchorMax = card.pivot = new Vector2(0.5f, 0.5f);
         card.sizeDelta = new Vector2(760f, 430f);
         Image cardImage = card.gameObject.AddComponent<Image>();
         cardImage.color = PanelBg;
-        cardImage.raycastTarget = true;
-        Button blockClicks = card.gameObject.AddComponent<Button>();
-        blockClicks.transition = Selectable.Transition.None;
+        nameTitle = NewText(card, "", 38, TextAnchor.MiddleLeft, TextMain);
+        Place(nameTitle.rectTransform, 0f, 1f, 1f, 1f, 42f, -42f, -92f, -30f);
+        nameHint = NewText(card, "", 23, TextAnchor.MiddleLeft, TextDim);
+        Place(nameHint.rectTransform, 0f, 1f, 1f, 1f, 42f, -42f, -145f, -95f);
 
-        Text title = NewText(card, "新增自訂題庫", 38, TextAnchor.MiddleLeft, TextMain);
-        Place(title.rectTransform, 0f, 1f, 1f, 1f, 42f, -42f, -92f, -30f);
-        Text hint = NewText(card, "請為這份題庫命名；名稱會顯示在科目勾選清單。", 23, TextAnchor.MiddleLeft, TextDim);
-        Place(hint.rectTransform, 0f, 1f, 1f, 1f, 42f, -42f, -145f, -95f);
-
-        RectTransform inputRect = NewRect("BankNameInput", card);
+        RectTransform inputRect = NewRect("NameInput", card);
         inputRect.anchorMin = new Vector2(0f, 1f);
         inputRect.anchorMax = new Vector2(1f, 1f);
         inputRect.pivot = new Vector2(0.5f, 1f);
@@ -436,43 +487,46 @@ public sealed class homeSubjectSelector : MonoBehaviour, IJoyConBackHandler
         inputRect.offsetMax = new Vector2(-42f, -165f);
         Image inputImage = inputRect.gameObject.AddComponent<Image>();
         inputImage.color = new Color(0.98f, 0.94f, 0.84f, 1f);
-        bankNameInput = inputRect.gameObject.AddComponent<InputField>();
-        bankNameInput.characterLimit = 40;
-        bankNameInput.lineType = InputField.LineType.SingleLine;
+        nameInput = inputRect.gameObject.AddComponent<InputField>();
+        nameInput.targetGraphic = inputImage;
+        nameInput.lineType = InputField.LineType.SingleLine;
         Text inputText = NewText(inputRect, "", 26, TextAnchor.MiddleLeft, new Color(0.18f, 0.13f, 0.09f, 1f));
+        inputText.supportRichText = false;
         Stretch(inputText.rectTransform);
         inputText.rectTransform.offsetMin = new Vector2(14f, 4f);
         inputText.rectTransform.offsetMax = new Vector2(-14f, -4f);
-        Text placeholder = NewText(inputRect, "輸入題庫名稱", 25, TextAnchor.MiddleLeft, new Color(0.48f, 0.42f, 0.34f, 1f));
-        Stretch(placeholder.rectTransform);
-        placeholder.rectTransform.offsetMin = new Vector2(14f, 4f);
-        placeholder.rectTransform.offsetMax = new Vector2(-14f, -4f);
-        bankNameInput.textComponent = inputText;
-        bankNameInput.placeholder = placeholder;
+        namePlaceholder = NewText(inputRect, "", 25, TextAnchor.MiddleLeft, new Color(0.48f, 0.42f, 0.34f, 1f));
+        Stretch(namePlaceholder.rectTransform);
+        namePlaceholder.rectTransform.offsetMin = new Vector2(14f, 4f);
+        namePlaceholder.rectTransform.offsetMax = new Vector2(-14f, -4f);
+        nameInput.textComponent = inputText;
+        nameInput.placeholder = namePlaceholder;
 
-        bankNameError = NewText(card, "", 21, TextAnchor.MiddleLeft, new Color32(255, 175, 150, 255));
-        Place(bankNameError.rectTransform, 0f, 1f, 0f, 0f, 42f, -42f, 94f, 132f);
+        nameError = NewText(card, "", 21, TextAnchor.MiddleLeft, new Color32(255, 175, 150, 255));
+        Place(nameError.rectTransform, 0f, 1f, 0f, 0f, 42f, -42f, 94f, 132f);
+        nameInput.onValueChanged.AddListener(_ => nameError.text = "");
 
-        Button cancel = NewButton(card, "取消", RowBg, CancelBankName, 25);
+        Button cancel = NewButton(card, "取消", RowBg, CloseNameDialog, 25);
         RectTransform cancelRect = (RectTransform)cancel.transform;
         cancelRect.anchorMin = cancelRect.anchorMax = cancelRect.pivot = new Vector2(1f, 0f);
         cancelRect.anchoredPosition = new Vector2(-210f, 28f);
         cancelRect.sizeDelta = new Vector2(150f, 58f);
-        Button confirm = NewButton(card, "新增題庫", SelectedBg, ConfirmBankName, 25);
+        Button confirm = NewButton(card, "儲存", SelectedBg, ConfirmName, 25);
+        confirmLabel = confirm.GetComponentInChildren<Text>();
         RectTransform confirmRect = (RectTransform)confirm.transform;
         confirmRect.anchorMin = confirmRect.anchorMax = confirmRect.pivot = new Vector2(1f, 0f);
         confirmRect.anchoredPosition = new Vector2(-42f, 28f);
         confirmRect.sizeDelta = new Vector2(150f, 58f);
 
-        bankNameDialogGO = overlay.gameObject;
-        bankNameDialogGO.SetActive(false);
+        nameDialogGO = overlay.gameObject;
+        nameDialogGO.SetActive(false);
     }
 
     void BuildFeedback(Transform root)
     {
         RectTransform rect = NewRect("QuestionImportFeedback", root);
         rect.anchorMin = rect.anchorMax = rect.pivot = new Vector2(0f, 1f);
-        rect.anchoredPosition = new Vector2(30f, -112f);
+        rect.anchoredPosition = new Vector2(CornerMargin, -DropdownTop);
         rect.sizeDelta = new Vector2(480f, 72f);
         Image bg = rect.gameObject.AddComponent<Image>();
         bg.color = PanelBg;
@@ -497,6 +551,7 @@ public sealed class homeSubjectSelector : MonoBehaviour, IJoyConBackHandler
             dismissGO.SetActive(true);
             menuGO.SetActive(true);
             dismissGO.transform.SetAsLastSibling();
+            header.transform.SetAsLastSibling();
             menuGO.transform.SetAsLastSibling();
         }
     }
@@ -602,20 +657,58 @@ public sealed class homeSubjectSelector : MonoBehaviour, IJoyConBackHandler
 
         pendingHtml = html;
         pendingFileName = fileName;
-        bankNameInput.text = fileName;
-        bankNameError.text = "";
-        bankNameDialogGO.SetActive(true);
-        bankNameDialogGO.transform.SetAsLastSibling();
-        bankNameInput.Select();
-        bankNameInput.ActivateInputField();
+        OpenNameDialog(NameTarget.QuestionBank, fileName);
+    }
+
+    void OpenNameDialog(NameTarget target, string currentName)
+    {
+        if (IsNameDialogOpen) return;
+        CloseDropdown();
+        feedbackGO.SetActive(false);
+        nameTarget = target;
+        bool nickname = target == NameTarget.Nickname;
+        nameTitle.text = nickname ? "修改暱稱" : "新增自訂題庫";
+        nameHint.text = nickname
+            ? $"最多 {PlayerNickname.MaxLength} 字，會顯示在首頁和區域網路對戰中。"
+            : "請為這份題庫命名，名稱會顯示在科目勾選清單。";
+        namePlaceholder.text = nickname ? "請輸入玩家暱稱" : "輸入題庫名稱";
+        confirmLabel.text = nickname ? "儲存" : "新增題庫";
+        nameInput.characterLimit = nickname ? PlayerNickname.MaxLength : 40;
+        nameInput.text = currentName;
+        nameError.text = "";
+        previousImeMode = Input.imeCompositionMode;
+        Input.imeCompositionMode = IMECompositionMode.Auto;
+        header.interactable = false;
+        nameDialogGO.transform.SetAsLastSibling();
+        nameDialogGO.SetActive(true);
+        nameInput.Select();
+        nameInput.ActivateInputField();
+    }
+
+    void ConfirmName()
+    {
+        if (nameTarget == NameTarget.QuestionBank)
+        {
+            ConfirmBankName();
+            return;
+        }
+
+        if (!PlayerNickname.TrySave(nameInput.text, out _))
+        {
+            nameError.text = "請輸入玩家暱稱。";
+            nameInput.Select();
+            nameInput.ActivateInputField();
+            return;
+        }
+        CloseNameDialog();
     }
 
     void ConfirmBankName()
     {
-        string name = bankNameInput.text.Trim();
+        string name = nameInput.text.Trim();
         if (string.IsNullOrEmpty(name))
         {
-            bankNameError.text = "請輸入題庫名稱。";
+            nameError.text = "請輸入題庫名稱。";
             return;
         }
 
@@ -623,12 +716,12 @@ public sealed class homeSubjectSelector : MonoBehaviour, IJoyConBackHandler
         QuestionBank.CustomBankInfo sameId = QuestionBank.CustomBanks.FirstOrDefault(bank => bank.id == bankId);
         if (sameId != null && !string.Equals(sameId.name, name, StringComparison.CurrentCultureIgnoreCase))
         {
-            bankNameError.text = "這個名稱與現有題庫太相似，請換個名稱。";
+            nameError.text = "這個名稱與現有題庫太相似，請換個名稱。";
             return;
         }
         if (CustomQuestionBankStore.HasBankName(name, bankId))
         {
-            bankNameError.text = "已有同名題庫，請換個名稱。";
+            nameError.text = "已有同名題庫，請換個名稱。";
             return;
         }
 
@@ -636,22 +729,23 @@ public sealed class homeSubjectSelector : MonoBehaviour, IJoyConBackHandler
         string error;
         if (!CustomQuestionBankStore.ImportHtml(pendingHtml, pendingFileName, name, out bankId, out added, out updated, out error))
         {
-            bankNameError.text = error;
+            nameError.text = error;
             return;
         }
 
-        bankNameDialogGO.SetActive(false);
-        pendingHtml = null;
-        pendingFileName = null;
+        CloseNameDialog();
         SaveSelectedSubjects(new HashSet<string> { BankKeyPrefix + bankId });
         RefreshChoiceCounts();
         UpdateButtonLabel();
         ShowFeedback("題庫匯入完成：新增 " + added + " 題、更新 " + updated + " 題。", false);
     }
 
-    void CancelBankName()
+    void CloseNameDialog()
     {
-        if (bankNameDialogGO != null) bankNameDialogGO.SetActive(false);
+        if (!nameDialogGO.activeSelf) return;
+        nameDialogGO.SetActive(false);
+        header.interactable = true;
+        Input.imeCompositionMode = previousImeMode;
         pendingHtml = null;
         pendingFileName = null;
     }

@@ -6,7 +6,7 @@ using UnityEngine.UI;
 
 /// <summary>
 /// 起始畫面（start 場景，非 home）：
-/// - 顯示遊戲標題、目前本機存檔摘要、開始遊戲按鈕。
+/// - 首次遊玩時要求設定暱稱，已有暱稱時直接顯示開始遊戲按鈕。
 /// - 提供「上傳遊戲資料（複製代碼）」與「下載遊戲資料（還原代碼）」按鈕（已從 home 移到此畫面）。
 /// </summary>
 public class startScreen : MonoBehaviour, IJoyConBackHandler
@@ -34,6 +34,10 @@ public class startScreen : MonoBehaviour, IJoyConBackHandler
 
     Font font;
     GameObject canvasGO;
+    GameObject nicknameRow;
+    InputField nicknameInput;
+    Text nicknameError;
+    RectTransform startButtonRect;
     GameObject keyDialog;
     InputField passphraseInput;
     Text keyErrorText;
@@ -51,12 +55,14 @@ public class startScreen : MonoBehaviour, IJoyConBackHandler
     {
         font = retroPixelTypography.LoadFont();
         BuildUI();
+        PlayerNickname.Changed += RefreshNicknamePrompt;
         SceneManager.sceneLoaded += OnSceneLoaded;
         OnSceneLoaded(SceneManager.GetActiveScene(), LoadSceneMode.Single);
     }
 
     void OnDestroy()
     {
+        PlayerNickname.Changed -= RefreshNicknamePrompt;
         SceneManager.sceneLoaded -= OnSceneLoaded;
     }
 
@@ -69,12 +75,25 @@ public class startScreen : MonoBehaviour, IJoyConBackHandler
         if (FindObjectOfType<EventSystem>() == null)
             new GameObject("EventSystem", typeof(EventSystem), typeof(StandaloneInputModule));
 
+        Input.imeCompositionMode = IMECompositionMode.Auto;
+        RefreshNicknamePrompt(PlayerNickname.Current);
+        keyDialog.SetActive(false);
     }
 
-    public static void ClearProductKeyInput()
+    void RefreshNicknamePrompt(string nickname)
+    {
+        bool needsNickname = string.IsNullOrEmpty(nickname);
+        nicknameInput.text = "";
+        nicknameError.text = "";
+        nicknameRow.SetActive(needsNickname);
+        startButtonRect.anchoredPosition = new Vector2(0f, needsNickname ? -78f : -30f);
+    }
+
+    public static void ClearPlayerInputs()
     {
         GeminiKeyEncryption.SetPassphrase(null);
         if (instance == null) return;
+        instance.RefreshNicknamePrompt(PlayerNickname.Current);
         if (instance.passphraseInput != null) instance.passphraseInput.text = "";
         if (instance.keyErrorText != null) instance.keyErrorText.text = "";
         if (instance.keyDialog != null) instance.keyDialog.SetActive(false);
@@ -83,6 +102,13 @@ public class startScreen : MonoBehaviour, IJoyConBackHandler
     void StartGame()
     {
         if (studyGuard.IsBlocked) return;
+        if (string.IsNullOrEmpty(PlayerNickname.Current) && !PlayerNickname.TrySave(nicknameInput.text, out _))
+        {
+            nicknameError.text = "請先輸入玩家暱稱";
+            nicknameInput.Select();
+            nicknameInput.ActivateInputField();
+            return;
+        }
         keyDialog.SetActive(true);
         passphraseInput.text = "";
         keyErrorText.text = "";
@@ -162,13 +188,26 @@ public class startScreen : MonoBehaviour, IJoyConBackHandler
         var sub = NewText(card, "答對題目收服怪獸，打造你的學習圖鑑", 30, TextAnchor.MiddleCenter, TextDim);
         Place(sub.rectTransform, 0.08f, 0.92f, 0.62f, 0.73f);
 
-        // 本機紀錄摘要框
+        var nameRow = NewUI("NicknameRow", card);
+        Stretch(nameRow);
+        nicknameRow = nameRow.gameObject;
+        var nameLabel = NewText(nameRow, "玩家暱稱", 28, TextAnchor.MiddleLeft, TextMain);
+        var nameRect = nameLabel.rectTransform;
+        nameRect.anchorMin = nameRect.anchorMax = nameRect.pivot = new Vector2(0.5f, 0.5f);
+        nameRect.anchoredPosition = new Vector2(-210f, 58f);
+        nameRect.sizeDelta = new Vector2(140f, 68f);
+        nicknameInput = NewInput(nameRow, "NicknameInput", $"請輸入暱稱（最多 {PlayerNickname.MaxLength} 字）",
+            new Vector2(70f, 58f), new Vector2(420f, 68f));
+        nicknameInput.characterLimit = PlayerNickname.MaxLength;
+        nicknameError = NewText(nameRow, "", 23, TextAnchor.MiddleCenter, new Color32(255, 179, 141, 255));
+        Place(nicknameError.rectTransform, 0.15f, 0.85f, 0.475f, 0.525f);
+        nicknameInput.onValueChanged.AddListener(_ => nicknameError.text = "");
+
         // 開始遊戲主按鈕
         var startBtn = NewButton(card, "開始遊戲", Accent, StartGame, 42);
-        var srt = (RectTransform)startBtn.transform;
-        srt.anchorMin = srt.anchorMax = srt.pivot = new Vector2(0.5f, 0.5f);
-        srt.anchoredPosition = new Vector2(0f, -55f);
-        srt.sizeDelta = new Vector2(560f, 108f);
+        startButtonRect = (RectTransform)startBtn.transform;
+        startButtonRect.anchorMin = startButtonRect.anchorMax = startButtonRect.pivot = new Vector2(0.5f, 0.5f);
+        startButtonRect.sizeDelta = new Vector2(560f, 108f);
         var sol = startBtn.gameObject.AddComponent<Outline>();
         sol.effectColor = new Color(0.89f, 0.62f, 0.31f, 0.9f);
         sol.effectDistance = new Vector2(3f, -3f);
@@ -212,26 +251,8 @@ public class startScreen : MonoBehaviour, IJoyConBackHandler
         var hint = NewText(panel, "輸入可享有完整功能", 24, TextAnchor.MiddleCenter, TextDim);
         Place(hint.rectTransform, 0.06f, 0.94f, 0.65f, 0.78f);
 
-        var inputRect = NewUI("PassphraseInput", panel);
-        inputRect.anchorMin = inputRect.anchorMax = inputRect.pivot = new Vector2(0.5f, 0.5f);
-        inputRect.anchoredPosition = new Vector2(0f, 20f);
-        inputRect.sizeDelta = new Vector2(600f, 74f);
-        var inputImage = inputRect.gameObject.AddComponent<Image>();
-        inputImage.color = new Color(0.96f, 0.91f, 0.79f, 1f);
-        passphraseInput = inputRect.gameObject.AddComponent<InputField>();
-        passphraseInput.contentType = InputField.ContentType.Standard;
-        passphraseInput.lineType = InputField.LineType.SingleLine;
-        passphraseInput.targetGraphic = inputImage;
-        var inputText = NewText(inputRect, "", 28, TextAnchor.MiddleLeft, new Color(0.18f, 0.12f, 0.08f));
-        Stretch(inputText.rectTransform);
-        inputText.rectTransform.offsetMin = new Vector2(18f, 8f);
-        inputText.rectTransform.offsetMax = new Vector2(-18f, -8f);
-        passphraseInput.textComponent = inputText;
-        var placeholder = NewText(inputRect, "請輸入產品金鑰", 26, TextAnchor.MiddleLeft, new Color(0.48f, 0.40f, 0.32f));
-        Stretch(placeholder.rectTransform);
-        placeholder.rectTransform.offsetMin = new Vector2(18f, 8f);
-        placeholder.rectTransform.offsetMax = new Vector2(-18f, -8f);
-        passphraseInput.placeholder = placeholder;
+        passphraseInput = NewInput(panel, "PassphraseInput", "請輸入產品金鑰",
+            new Vector2(0f, 20f), new Vector2(600f, 74f));
         passphraseInput.onValueChanged.AddListener(_ => passphraseInput.ForceLabelUpdate());
 
         keyErrorText = NewText(panel, "", 22, TextAnchor.MiddleCenter, new Color(1f, 0.48f, 0.34f));
@@ -252,6 +273,31 @@ public class startScreen : MonoBehaviour, IJoyConBackHandler
         cancelRect.anchoredPosition = new Vector2(-150f, -220f);
         cancelRect.sizeDelta = new Vector2(230f, 72f);
         keyDialog.SetActive(false);
+    }
+
+    InputField NewInput(Transform parent, string name, string hint, Vector2 position, Vector2 size)
+    {
+        var rect = NewUI(name, parent);
+        rect.anchorMin = rect.anchorMax = rect.pivot = new Vector2(0.5f, 0.5f);
+        rect.anchoredPosition = position;
+        rect.sizeDelta = size;
+        var background = rect.gameObject.AddComponent<Image>();
+        background.color = new Color(0.96f, 0.91f, 0.79f, 1f);
+        var input = rect.gameObject.AddComponent<InputField>();
+        input.lineType = InputField.LineType.SingleLine;
+        input.targetGraphic = background;
+        var value = NewText(rect, "", 28, TextAnchor.MiddleLeft, new Color(0.18f, 0.12f, 0.08f));
+        var placeholder = NewText(rect, hint, 26, TextAnchor.MiddleLeft, new Color(0.42f, 0.34f, 0.26f));
+        foreach (Text label in new[] { value, placeholder })
+        {
+            label.supportRichText = false;
+            Stretch(label.rectTransform);
+            label.rectTransform.offsetMin = new Vector2(18f, 8f);
+            label.rectTransform.offsetMax = new Vector2(-18f, -8f);
+        }
+        input.textComponent = value;
+        input.placeholder = placeholder;
+        return input;
     }
 
     Button NewIconButton(Transform parent, string title, string subtitle, Color bg, Texture2D iconTex, UnityAction onClick)

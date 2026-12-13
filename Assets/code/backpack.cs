@@ -173,7 +173,7 @@ public class backpack : MonoBehaviour, IJoyConBackHandler
 
     void Update()
     {
-        if (studyGuard.IsBlocked || !canvasGO.activeSelf) return;
+        if (studyGuard.IsBlocked || !canvasGO.activeSelf || homeSubjectSelector.IsNameDialogOpen) return;
         if (Input.GetKeyDown(KeyCode.B)) TogglePanel();
         if (Input.GetKeyDown(KeyCode.Escape))
         {

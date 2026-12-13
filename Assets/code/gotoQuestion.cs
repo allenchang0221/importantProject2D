@@ -35,7 +35,7 @@ public class gotoQuestion : MonoBehaviour
     }
     public void hunt()
     {
-        if (InfinitePracticeMode.Coins < InfinitePracticeMode.MonsterCaptureCost)
+        if (InfinitePracticeMode.Coins < InfinitePracticeMode.MinimumCoinsToCaptureMonster)
         {
             InfinitePracticeMode.ReturnToClassroomForInsufficientFunds();
             return;
