@@ -1,0 +1,329 @@
+using UnityEngine;
+using UnityEngine.SceneManagement;
+using UnityEngine.UI;
+
+/// <summary>Home 課堂入口、無限刷題流程與持久化金幣。</summary>
+public sealed class InfinitePracticeMode : MonoBehaviour
+{
+    public const string CoinSaveKey = "infinite_practice_coins";
+    public static readonly Vector2 HomeSpawnPosition = new Vector2(0f, 23f);
+    const string HomeScene = "home";
+    const string QuestionScene = "question";
+    const string ResultScene = "showIsTrue";
+    const string AdviceStatueName = "PF Props - Statue 01";
+    const float StatueInteractionDistance = 2.6f;
+
+    static InfinitePracticeMode instance;
+    static bool active;
+    static Vector2 practiceReturnPosition;
+    static bool hasPracticeReturnPosition;
+
+    GameObject canvasGO;
+    GameObject coinHudGO;
+    GameObject practiceExitGO;
+    RectTransform coinHudRect;
+    RectTransform practiceExitRect;
+    Text coinLabel;
+    Transform classroomStatue;
+    Transform playerTransform;
+    RectTransform canvasRect;
+    RectTransform statueButtonRect;
+    GameObject statueButtonGO;
+    string lastRewardMessage;
+    Font font;
+
+    public static bool IsActive => active;
+    public static int Coins => Mathf.Max(0, PlayerPrefs.GetInt(CoinSaveKey, 0));
+
+    [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
+    static void Initialize()
+    {
+        if (instance != null) return;
+        var go = new GameObject("[InfinitePracticeMode]");
+        DontDestroyOnLoad(go);
+        instance = go.AddComponent<InfinitePracticeMode>();
+    }
+
+    void Awake()
+    {
+        if (instance != null && instance != this)
+        {
+            Destroy(gameObject);
+            return;
+        }
+
+        instance = this;
+        DontDestroyOnLoad(gameObject);
+        font = retroPixelTypography.LoadFont();
+        BuildUI();
+        SceneManager.sceneLoaded += OnSceneLoaded;
+        OnSceneLoaded(SceneManager.GetActiveScene(), LoadSceneMode.Single);
+    }
+
+    void OnDestroy()
+    {
+        if (instance != this) return;
+        SceneManager.sceneLoaded -= OnSceneLoaded;
+        instance = null;
+    }
+
+    void Update()
+    {
+        if (active && SceneManager.GetActiveScene().name == QuestionScene &&
+            (Input.GetKeyDown(KeyCode.Escape) || Input.GetKeyDown(KeyCode.JoystickButton7)))
+            ExitToHome();
+
+        if (SceneManager.GetActiveScene().name == HomeScene)
+            UpdateStatueInteraction();
+    }
+
+    void OnSceneLoaded(Scene scene, LoadSceneMode mode)
+    {
+        bool isHome = scene.name == HomeScene;
+        bool isPracticeScene = active && (scene.name == QuestionScene || scene.name == ResultScene);
+        statueButtonGO.SetActive(false);
+        classroomStatue = null;
+        playerTransform = null;
+        if (isHome) SetupClassroomStatue();
+        coinHudGO.SetActive(scene.name != "start");
+        practiceExitGO.SetActive(isPracticeScene);
+        PositionCoinHud(scene.name);
+        if (scene.name != ResultScene) lastRewardMessage = null;
+        RefreshCoinLabels();
+    }
+
+    public static void Begin()
+    {
+        GameObject player = GameObject.Find("player");
+        if (player != null)
+        {
+            practiceReturnPosition = player.transform.position;
+            hasPracticeReturnPosition = true;
+        }
+        else
+        {
+            practiceReturnPosition = HomeSpawnPosition;
+            hasPracticeReturnPosition = false;
+        }
+        active = true;
+        if (instance != null) instance.lastRewardMessage = null;
+        backpack.pendingMonster = null;
+        showImage.forceQuestion = null;
+        SceneManager.LoadScene(QuestionScene);
+    }
+
+    public static void ExitToHome()
+    {
+        active = false;
+        backpack.pendingMonster = null;
+        showImage.forceQuestion = null;
+        playerControl.playerPos = hasPracticeReturnPosition ? practiceReturnPosition : HomeSpawnPosition;
+        hasPracticeReturnPosition = false;
+        SceneManager.LoadScene(HomeScene);
+    }
+
+    public static void AwardAnswer(bool isCorrect, bool answered)
+    {
+        int balance = Coins;
+        int change = isCorrect ? 100 : active ? 0 : -200;
+        long adjusted = (long)balance + change;
+        int nextBalance = adjusted < 0 ? 0 : adjusted > int.MaxValue ? int.MaxValue : (int)adjusted;
+        PlayerPrefs.SetInt(CoinSaveKey, nextBalance);
+        PlayerPrefs.Save();
+        if (instance != null)
+        {
+            string result = isCorrect ? "答對 +100"
+                : active ? answered ? "答錯 不扣金幣" : "未作答 不扣金幣"
+                : answered ? "答錯 -200" : "未作答 -200";
+            instance.lastRewardMessage = result + "　金幣 " + nextBalance;
+            instance.RefreshCoinLabels();
+        }
+    }
+
+    void BuildUI()
+    {
+        canvasGO = new GameObject("InfinitePracticeCanvas", typeof(RectTransform));
+        canvasGO.transform.SetParent(transform, false);
+        Canvas canvas = canvasGO.AddComponent<Canvas>();
+        canvas.renderMode = RenderMode.ScreenSpaceOverlay;
+        canvas.sortingOrder = 110;
+        CanvasScaler scaler = canvasGO.AddComponent<CanvasScaler>();
+        scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
+        scaler.referenceResolution = new Vector2(1920f, 1080f);
+        scaler.screenMatchMode = CanvasScaler.ScreenMatchMode.Expand;
+        canvasGO.AddComponent<GraphicRaycaster>();
+
+        canvasRect = canvasGO.GetComponent<RectTransform>();
+        BuildStatueInteractionButton(canvasGO.transform);
+        BuildCoinHud(canvasGO.transform);
+        BuildPracticeExitButton(canvasGO.transform);
+    }
+
+    void SetupClassroomStatue()
+    {
+        GameObject adviceObject = GameObject.Find(AdviceStatueName);
+        GameObject playerObject = GameObject.Find("player");
+        if (adviceObject == null || playerObject == null)
+        {
+            Debug.LogWarning("無法建立課堂石像互動：找不到原石像或玩家。");
+            return;
+        }
+
+        classroomStatue = Instantiate(adviceObject).transform;
+        classroomStatue.name = "InfinitePracticeStatue";
+        Vector3 advicePosition = adviceObject.transform.position;
+        classroomStatue.position = new Vector3(-advicePosition.x, advicePosition.y, advicePosition.z);
+        playerTransform = playerObject.transform;
+    }
+
+    void BuildStatueInteractionButton(Transform root)
+    {
+        statueButtonRect = NewRect("InfinitePracticeStatueButton", root);
+        statueButtonRect.anchorMin = statueButtonRect.anchorMax = statueButtonRect.pivot = new Vector2(0.5f, 0.5f);
+        statueButtonRect.sizeDelta = new Vector2(390f, 76f);
+        Image image = statueButtonRect.gameObject.AddComponent<Image>();
+        image.color = new Color32(73, 48, 29, 248);
+        Button button = statueButtonRect.gameObject.AddComponent<Button>();
+        button.targetGraphic = image;
+        button.onClick.AddListener(Begin);
+        Outline outline = statueButtonRect.gameObject.AddComponent<Outline>();
+        outline.effectColor = new Color32(222, 166, 91, 255);
+        outline.effectDistance = new Vector2(3f, -3f);
+
+        Text label = NewText(statueButtonRect, "進入無限刷題", 28, TextAnchor.MiddleCenter,
+            new Color32(255, 233, 190, 255));
+        Stretch(label.rectTransform);
+        statueButtonGO = statueButtonRect.gameObject;
+        statueButtonGO.SetActive(false);
+    }
+
+    void UpdateStatueInteraction()
+    {
+        if (classroomStatue == null || playerTransform == null || statueButtonRect == null) return;
+
+        bool near = Vector2.Distance(playerTransform.position, classroomStatue.position) <= StatueInteractionDistance;
+        Camera sceneCamera = Camera.main;
+        Vector3 screenPoint = Vector3.zero;
+        if (near && sceneCamera != null)
+        {
+            Renderer statueRenderer = classroomStatue.GetComponentInChildren<Renderer>();
+            Vector3 worldPoint = statueRenderer != null
+                ? new Vector3(statueRenderer.bounds.center.x, statueRenderer.bounds.max.y + 0.45f, classroomStatue.position.z)
+                : classroomStatue.position + Vector3.up * 1.8f;
+            screenPoint = sceneCamera.WorldToScreenPoint(worldPoint);
+            Vector3 viewport = sceneCamera.WorldToViewportPoint(worldPoint);
+            near = screenPoint.z > 0f && viewport.x >= 0f && viewport.x <= 1f && viewport.y >= 0f && viewport.y <= 1f;
+        }
+        else near = false;
+
+        if (statueButtonGO.activeSelf != near) statueButtonGO.SetActive(near);
+        if (!near) return;
+
+        Vector2 localPoint;
+        if (RectTransformUtility.ScreenPointToLocalPointInRectangle(canvasRect, screenPoint, null, out localPoint))
+        {
+            Rect bounds = canvasRect.rect;
+            float halfWidth = statueButtonRect.rect.width * 0.5f;
+            float halfHeight = statueButtonRect.rect.height * 0.5f;
+            localPoint.y += halfHeight + 16f;
+            localPoint.x = Mathf.Clamp(localPoint.x, bounds.xMin + halfWidth + 8f, bounds.xMax - halfWidth - 8f);
+            localPoint.y = Mathf.Clamp(localPoint.y, bounds.yMin + halfHeight + 8f, bounds.yMax - halfHeight - 8f);
+            statueButtonRect.anchoredPosition = localPoint;
+        }
+    }
+
+    void BuildCoinHud(Transform root)
+    {
+        coinHudRect = NewRect("CoinHud", root);
+        coinHudRect.anchorMin = coinHudRect.anchorMax = coinHudRect.pivot = new Vector2(1f, 1f);
+        coinHudRect.anchoredPosition = new Vector2(-22f, -22f);
+        coinHudRect.sizeDelta = new Vector2(260f, 58f);
+        Image coinCardImage = coinHudRect.gameObject.AddComponent<Image>();
+        coinCardImage.color = new Color32(61, 41, 26, 238);
+        coinCardImage.raycastTarget = false;
+        coinLabel = NewText(coinHudRect, "金幣　0", 22, TextAnchor.MiddleCenter, new Color32(244, 203, 128, 255));
+        Stretch(coinLabel.rectTransform);
+        coinHudGO = coinHudRect.gameObject;
+    }
+
+    void BuildPracticeExitButton(Transform root)
+    {
+        practiceExitRect = NewRect("ExitPractice", root);
+        practiceExitRect.anchorMin = practiceExitRect.anchorMax = practiceExitRect.pivot = new Vector2(1f, 1f);
+        practiceExitRect.anchoredPosition = new Vector2(-22f, -92f);
+        practiceExitRect.sizeDelta = new Vector2(220f, 54f);
+        Image exitImage = practiceExitRect.gameObject.AddComponent<Image>();
+        exitImage.color = new Color32(100, 56, 35, 245);
+        Button exit = practiceExitRect.gameObject.AddComponent<Button>();
+        exit.targetGraphic = exitImage;
+        exit.onClick.AddListener(ExitToHome);
+        Text exitLabel = NewText(practiceExitRect, "離開無限刷題模式", 22, TextAnchor.MiddleCenter, new Color32(255, 232, 195, 255));
+        Stretch(exitLabel.rectTransform);
+        practiceExitGO = practiceExitRect.gameObject;
+    }
+
+    void RefreshCoinLabels()
+    {
+        int balance = Coins;
+        if (coinLabel != null)
+            coinLabel.text = !string.IsNullOrEmpty(lastRewardMessage) ? lastRewardMessage : "金幣　" + balance;
+    }
+
+    void PositionCoinHud(string sceneName)
+    {
+        if (coinHudRect == null) return;
+        if (sceneName == HomeScene)
+        {
+            coinHudRect.anchorMin = coinHudRect.anchorMax = coinHudRect.pivot = new Vector2(0.5f, 1f);
+            coinHudRect.anchoredPosition = new Vector2(0f, -22f);
+        }
+        else
+        {
+            coinHudRect.anchorMin = coinHudRect.anchorMax = coinHudRect.pivot = new Vector2(1f, 1f);
+            coinHudRect.anchoredPosition = new Vector2(-22f, -22f);
+        }
+    }
+
+    Text NewText(Transform parent, string value, int size, TextAnchor alignment, Color color)
+    {
+        Text text = NewRect("Label", parent).gameObject.AddComponent<Text>();
+        text.font = font;
+        text.text = value;
+        text.fontSize = size;
+        text.alignment = alignment;
+        text.color = color;
+        text.raycastTarget = false;
+        text.horizontalOverflow = HorizontalWrapMode.Overflow;
+        text.verticalOverflow = VerticalWrapMode.Overflow;
+        return text;
+    }
+
+    static RectTransform NewRect(string name, Transform parent)
+    {
+        var go = new GameObject(name, typeof(RectTransform));
+        go.transform.SetParent(parent, false);
+        return (RectTransform)go.transform;
+    }
+
+    static RectTransform PlaceRect(string name, Transform parent, Vector2 position, Vector2 size)
+    {
+        RectTransform rect = NewRect(name, parent);
+        PlaceRect(rect, position, size);
+        return rect;
+    }
+
+    static void PlaceRect(RectTransform rect, Vector2 position, Vector2 size)
+    {
+        rect.anchorMin = rect.anchorMax = rect.pivot = new Vector2(0.5f, 0.5f);
+        rect.anchoredPosition = position;
+        rect.sizeDelta = size;
+    }
+
+    static void Stretch(RectTransform rect)
+    {
+        rect.anchorMin = Vector2.zero;
+        rect.anchorMax = Vector2.one;
+        rect.offsetMin = Vector2.zero;
+        rect.offsetMax = Vector2.zero;
+    }
+}

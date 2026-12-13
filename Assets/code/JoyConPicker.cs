@@ -46,6 +46,11 @@ public class JoyConPicker : MonoBehaviour
         InputSystem.onDeviceChange -= OnInputDeviceChange;
     }
 
+    void Update()
+    {
+        JoyConSupport.UpdateButtonMappings();
+    }
+
     void OnInputDeviceChange(InputDevice device, InputDeviceChange change)
     {
         if (dialogGO == null || !dialogGO.activeSelf) return;
@@ -157,12 +162,28 @@ public class JoyConPicker : MonoBehaviour
             return;
         }
 
-        statusText.text = "找到 " + devices.Count + " 個 Joy-Con，點選裝置即可選取或取消。";
+        int leftCount = 0;
+        int rightCount = 0;
+        foreach (InputDevice device in devices)
+        {
+            if (JoyConSupport.GetSide(device) == JoyConSupport.Side.Left) leftCount++;
+            else if (JoyConSupport.GetSide(device) == JoyConSupport.Side.Right) rightCount++;
+        }
+        string configuration = devices.Count == 1
+            ? "單側（" + JoyConSupport.GetSideLabel(devices[0]) + "）"
+            : leftCount > 0 && rightCount > 0
+                ? "雙側（左＋右）"
+                : devices.Count == 2
+                    ? "兩個單側手把（左右辨識不完整）"
+                    : "多個手把";
+        statusText.text = "已偵測 " + devices.Count + " 個 Joy-Con：" + configuration +
+            "\n左側方向鍵／搖桿移動；右側 A 鍵對應 Tab。點選裝置可啟用或停用。";
         for (int i = 0; i < devices.Count; i++)
         {
             InputDevice device = devices[i];
             bool selected = JoyConSupport.IsSelected(device);
-            string label = (selected ? "✓  使用中    " : "選取    ") + JoyConSupport.GetDisplayName(device);
+            string label = (selected ? "✓  使用中    " : "選取    ") + JoyConSupport.GetSideLabel(device) +
+                " Joy-Con　" + JoyConSupport.GetDisplayName(device);
             var row = NewButton(deviceList, label, selected ? Accent : AccentSub, () =>
             {
                 JoyConSupport.SetSelected(device, !JoyConSupport.IsSelected(device));

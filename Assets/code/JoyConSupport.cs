@@ -1,12 +1,42 @@
 using System.Collections.Generic;
+using System;
 using UnityEngine;
 using UnityEngine.InputSystem;
 using UnityEngine.InputSystem.Controls;
+using UnityEngine.EventSystems;
+using UnityEngine.UI;
+
+public interface IJoyConBackHandler
+{
+    bool IsJoyConBackAvailable { get; }
+    int JoyConBackPriority { get; }
+    bool HandleJoyConBack();
+}
 
 public static class JoyConSupport
 {
+    public enum Side { Unknown, Left, Right }
+
     static readonly HashSet<int> selectedDeviceIds = new HashSet<int>();
     static readonly HashSet<int> deselectedDeviceIds = new HashSet<int>();
+    static bool aButtonHeld, yButtonHeld, bButtonHeld, xButtonHeld;
+    static bool navigationKeyHeld, navigationShiftHeld;
+    static Keyboard virtualKeyboard;
+    static GameObject focusFrame;
+    static Selectable framedSelectable;
+    static readonly Color FocusGold = new Color32(255, 198, 55, 255);
+
+    [Serializable]
+    sealed class HidCapabilities
+    {
+        public int productId;
+    }
+
+    /// <summary>右 Joy-Con 的 A 鍵目前是否在本幀新按下，可供遊戲輸入使用。</summary>
+    public static bool TabPressedThisFrame { get; private set; }
+    public static bool PreviousTabPressedThisFrame { get; private set; }
+    public static bool ConfirmPressedThisFrame { get; private set; }
+    public static bool BackPressedThisFrame { get; private set; }
 
     static JoyConSupport()
     {
@@ -55,6 +85,257 @@ public static class JoyConSupport
         return nintendo && (capabilities.Contains("8198") || capabilities.Contains("8199") ||
             capabilities.IndexOf("0x2006", System.StringComparison.OrdinalIgnoreCase) >= 0 ||
             capabilities.IndexOf("0x2007", System.StringComparison.OrdinalIgnoreCase) >= 0);
+    }
+
+    public static Side GetSide(InputDevice device)
+    {
+        if (device == null) return Side.Unknown;
+        string text = (device.description.product ?? "") + " " + (device.displayName ?? "") + " " + (device.layout ?? "");
+        if (text.IndexOf("(L)", StringComparison.OrdinalIgnoreCase) >= 0 ||
+            text.IndexOf("Left", StringComparison.OrdinalIgnoreCase) >= 0)
+            return Side.Left;
+        if (text.IndexOf("(R)", StringComparison.OrdinalIgnoreCase) >= 0 ||
+            text.IndexOf("Right", StringComparison.OrdinalIgnoreCase) >= 0)
+            return Side.Right;
+
+        string capabilities = device.description.capabilities ?? "";
+        try
+        {
+            HidCapabilities parsed = JsonUtility.FromJson<HidCapabilities>(capabilities);
+            if (parsed != null)
+            {
+                if (parsed.productId == 8198) return Side.Left;  // Nintendo USB HID product 0x2006
+                if (parsed.productId == 8199) return Side.Right; // Nintendo USB HID product 0x2007
+            }
+        }
+        catch { }
+        if (capabilities.IndexOf("0x2006", StringComparison.OrdinalIgnoreCase) >= 0) return Side.Left;
+        if (capabilities.IndexOf("0x2007", StringComparison.OrdinalIgnoreCase) >= 0) return Side.Right;
+        return Side.Unknown;
+    }
+
+    public static string GetSideLabel(InputDevice device)
+    {
+        switch (GetSide(device))
+        {
+            case Side.Left: return "左側";
+            case Side.Right: return "右側";
+            default: return "未辨識左右";
+        }
+    }
+
+    /// <summary>讀取右 Joy-Con 的選單控制：A 下一項、Y 上一項、B 返回、X 確認。</summary>
+    public static void UpdateButtonMappings()
+    {
+        SelectConnectedJoyCons();
+        bool aPressed = false, yPressed = false, bPressed = false, xPressed = false;
+        foreach (InputDevice device in InputSystem.devices)
+        {
+            if (!selectedDeviceIds.Contains(device.deviceId) || GetSide(device) != Side.Right) continue;
+            foreach (InputControl control in device.allControls)
+            {
+                if (!(control is ButtonControl button) || !button.isPressed) continue;
+                string name = control.name ?? "";
+                string displayName = control.displayName ?? "";
+                if (MatchesButton(name, displayName, "buttonEast", "A")) aPressed = true;
+                else if (MatchesButton(name, displayName, "buttonWest", "Y")) yPressed = true;
+                else if (MatchesButton(name, displayName, "buttonSouth", "B")) bPressed = true;
+                else if (MatchesButton(name, displayName, "buttonNorth", "X")) xPressed = true;
+            }
+        }
+
+        TabPressedThisFrame = aPressed && !aButtonHeld;
+        PreviousTabPressedThisFrame = yPressed && !yButtonHeld;
+        ConfirmPressedThisFrame = xPressed && !xButtonHeld;
+        BackPressedThisFrame = bPressed && !bButtonHeld;
+
+        bool navigationHeld = aPressed || yPressed;
+        bool navigationShift = yPressed && !aPressed;
+        if (navigationHeld != navigationKeyHeld || navigationShift != navigationShiftHeld)
+            QueueNavigationKeys(navigationHeld, navigationShift);
+        if (PreviousTabPressedThisFrame) MoveUISelection(-1);
+        else if (TabPressedThisFrame) MoveUISelection(1);
+        if (ConfirmPressedThisFrame) SubmitUISelection();
+        if (BackPressedThisFrame) CloseTopPopup();
+
+        aButtonHeld = aPressed;
+        yButtonHeld = yPressed;
+        bButtonHeld = bPressed;
+        xButtonHeld = xPressed;
+        navigationKeyHeld = navigationHeld;
+        navigationShiftHeld = navigationShift;
+        RefreshFocusFrame();
+    }
+
+    static bool MatchesButton(string controlName, string displayName, string expectedControlName, string expectedLabel)
+    {
+        return controlName.Equals(expectedControlName, StringComparison.OrdinalIgnoreCase) ||
+            displayName.Equals(expectedLabel, StringComparison.OrdinalIgnoreCase);
+    }
+
+    static void QueueNavigationKeys(bool tabHeld, bool shiftHeld)
+    {
+        Keyboard keyboard = Keyboard.current;
+        if (keyboard == null)
+        {
+            if (virtualKeyboard == null || !virtualKeyboard.added)
+                virtualKeyboard = InputSystem.AddDevice<Keyboard>();
+            keyboard = virtualKeyboard;
+        }
+        if (keyboard == null) return;
+        InputSystem.QueueDeltaStateEvent(keyboard.tabKey, tabHeld ? 1f : 0f);
+        InputSystem.QueueDeltaStateEvent(keyboard.leftShiftKey, shiftHeld ? 1f : 0f);
+    }
+
+    static List<Selectable> GetTopCanvasSelectables()
+    {
+        var candidates = new List<Selectable>();
+        Selectable[] selectables = Selectable.allSelectablesArray;
+        if (selectables == null) return candidates;
+        int topOrder = int.MinValue;
+        int topRenderOrder = int.MinValue;
+        foreach (Selectable candidate in selectables)
+        {
+            if (!IsNavigable(candidate)) continue;
+            GetCanvasPriority(candidate, out int order, out int renderOrder);
+            if (order > topOrder || (order == topOrder && renderOrder > topRenderOrder))
+            {
+                topOrder = order;
+                topRenderOrder = renderOrder;
+                candidates.Clear();
+                candidates.Add(candidate);
+            }
+            else if (order == topOrder && renderOrder == topRenderOrder)
+            {
+                candidates.Add(candidate);
+            }
+        }
+        return candidates;
+    }
+
+    static bool IsNavigable(Selectable selectable)
+    {
+        return selectable != null && selectable.isActiveAndEnabled && selectable.IsInteractable() &&
+            selectable.gameObject.activeInHierarchy;
+    }
+
+    static void GetCanvasPriority(Selectable selectable, out int order, out int renderOrder)
+    {
+        Canvas canvas = selectable.GetComponentInParent<Canvas>();
+        if (canvas == null)
+        {
+            order = 0;
+            renderOrder = 0;
+            return;
+        }
+        order = canvas.overrideSorting ? canvas.sortingOrder : canvas.rootCanvas.sortingOrder;
+        renderOrder = canvas.rootCanvas.renderOrder;
+    }
+
+    static void MoveUISelection(int delta)
+    {
+        EventSystem eventSystem = EventSystem.current;
+        if (eventSystem == null) return;
+        List<Selectable> selectables = GetTopCanvasSelectables();
+        if (selectables.Count == 0) return;
+
+        Selectable current = eventSystem.currentSelectedGameObject != null
+            ? eventSystem.currentSelectedGameObject.GetComponent<Selectable>() : null;
+        int index = selectables.IndexOf(current);
+        index = index < 0
+            ? (delta > 0 ? 0 : selectables.Count - 1)
+            : (index + delta + selectables.Count) % selectables.Count;
+        eventSystem.SetSelectedGameObject(selectables[index].gameObject);
+    }
+
+    static void SubmitUISelection()
+    {
+        EventSystem eventSystem = EventSystem.current;
+        GameObject selected = eventSystem != null ? eventSystem.currentSelectedGameObject : null;
+        if (selected == null || !selected.activeInHierarchy) return;
+        ExecuteEvents.Execute(selected, new BaseEventData(eventSystem), ExecuteEvents.submitHandler);
+    }
+
+    static void CloseTopPopup()
+    {
+        MonoBehaviour[] components = Resources.FindObjectsOfTypeAll<MonoBehaviour>();
+        MonoBehaviour bestComponent = null;
+        IJoyConBackHandler bestHandler = null;
+        foreach (MonoBehaviour component in components)
+        {
+            if (component == null || !component.enabled || !component.gameObject.activeInHierarchy ||
+                !component.gameObject.scene.IsValid()) continue;
+            IJoyConBackHandler handler = component as IJoyConBackHandler;
+            if (handler == null || !handler.IsJoyConBackAvailable) continue;
+            if (bestHandler == null || handler.JoyConBackPriority > bestHandler.JoyConBackPriority)
+            {
+                bestComponent = component;
+                bestHandler = handler;
+            }
+        }
+        if (bestHandler != null && bestHandler.HandleJoyConBack()) return;
+
+        EventSystem eventSystem = EventSystem.current;
+        if (eventSystem != null && eventSystem.currentSelectedGameObject != null)
+            ExecuteEvents.Execute(eventSystem.currentSelectedGameObject, new BaseEventData(eventSystem), ExecuteEvents.cancelHandler);
+    }
+
+    static void RefreshFocusFrame()
+    {
+        EventSystem eventSystem = EventSystem.current;
+        Selectable selected = eventSystem != null && eventSystem.currentSelectedGameObject != null
+            ? eventSystem.currentSelectedGameObject.GetComponent<Selectable>() : null;
+        if (!IsNavigable(selected))
+        {
+            if (selected != null && eventSystem != null) eventSystem.SetSelectedGameObject(null);
+            if (focusFrame != null) focusFrame.SetActive(false);
+            framedSelectable = null;
+            return;
+        }
+
+        if (focusFrame == null) CreateFocusFrame();
+        if (framedSelectable != selected || focusFrame.transform.parent != selected.transform)
+        {
+            focusFrame.transform.SetParent(selected.transform, false);
+            RectTransform rect = (RectTransform)focusFrame.transform;
+            rect.anchorMin = Vector2.zero;
+            rect.anchorMax = Vector2.one;
+            rect.offsetMin = new Vector2(-4f, -4f);
+            rect.offsetMax = new Vector2(4f, 4f);
+            focusFrame.transform.SetAsLastSibling();
+            framedSelectable = selected;
+        }
+        focusFrame.SetActive(true);
+    }
+
+    static void CreateFocusFrame()
+    {
+        focusFrame = new GameObject("JoyConGoldFocusFrame", typeof(RectTransform));
+        RectTransform root = (RectTransform)focusFrame.transform;
+        root.anchorMin = Vector2.zero;
+        root.anchorMax = Vector2.one;
+        root.offsetMin = new Vector2(-4f, -4f);
+        root.offsetMax = new Vector2(4f, 4f);
+        AddFocusEdge(root, "Top", new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0f, 6f), new Vector2(0f, 3f));
+        AddFocusEdge(root, "Bottom", Vector2.zero, new Vector2(1f, 0f), new Vector2(0f, 6f), new Vector2(0f, -3f));
+        AddFocusEdge(root, "Left", Vector2.zero, new Vector2(0f, 1f), new Vector2(6f, 0f), new Vector2(-3f, 0f));
+        AddFocusEdge(root, "Right", new Vector2(1f, 0f), Vector2.one, new Vector2(6f, 0f), new Vector2(3f, 0f));
+        focusFrame.SetActive(false);
+    }
+
+    static void AddFocusEdge(Transform parent, string name, Vector2 anchorMin, Vector2 anchorMax, Vector2 size, Vector2 position)
+    {
+        var go = new GameObject(name, typeof(RectTransform), typeof(Image));
+        go.transform.SetParent(parent, false);
+        RectTransform rect = (RectTransform)go.transform;
+        rect.anchorMin = anchorMin;
+        rect.anchorMax = anchorMax;
+        rect.pivot = new Vector2(0.5f, 0.5f);
+        rect.sizeDelta = size;
+        rect.anchoredPosition = position;
+        Image image = go.GetComponent<Image>();
+        image.color = FocusGold;
+        image.raycastTarget = false;
     }
 
     public static List<InputDevice> GetConnectedDevices()
@@ -130,10 +411,6 @@ public static class JoyConSupport
             Vector2 dpadDirection = ReadDpad(device);
             if (dpadDirection.sqrMagnitude > direction.sqrMagnitude)
                 direction = dpadDirection;
-            Vector2 faceButtonDirection = ReadFaceButtons(device);
-            if (faceButtonDirection.sqrMagnitude > direction.sqrMagnitude)
-                direction = faceButtonDirection;
-
             if (direction.sqrMagnitude > strongest.sqrMagnitude)
                 strongest = direction;
         }
@@ -160,18 +437,4 @@ public static class JoyConSupport
         return Vector2.ClampMagnitude(direction, 1f);
     }
 
-    static Vector2 ReadFaceButtons(InputDevice device)
-    {
-        Vector2 direction = Vector2.zero;
-        foreach (InputControl control in device.allControls)
-        {
-            if (!(control is ButtonControl button) || !button.isPressed) continue;
-            string name = control.name.ToLowerInvariant();
-            if (name.Contains("north") || name == "buttonup") direction.y += 1f;
-            else if (name.Contains("south") || name == "buttondown") direction.y -= 1f;
-            else if (name.Contains("west") || name == "buttonleft") direction.x -= 1f;
-            else if (name.Contains("east") || name == "buttonright") direction.x += 1f;
-        }
-        return Vector2.ClampMagnitude(direction, 1f);
-    }
 }

@@ -58,6 +58,8 @@ public class showIsTrue : MonoBehaviour
         bool isCorrect = answered && showImage.correct == showImage.ans;
         Color accent = isCorrect ? correctColor : answered ? wrongColor : unansweredColor;
 
+        InfinitePracticeMode.AwardAnswer(isCorrect, answered);
+
         // 記到做題紀錄（主畫面「做題紀錄」按鈕會列出）
         questionHistory.Add(showImage.currentQuestionName, showImage.ans, showImage.correct);
 
@@ -414,6 +416,12 @@ public class showIsTrue : MonoBehaviour
     {
         if (leaving) return;
         leaving = true;
+
+        if (InfinitePracticeMode.IsActive)
+        {
+            SceneManager.LoadScene("question");
+            return;
+        }
 
         // 背包超過 6 隻怪獸：回到主畫面（home）
         if (backpack.Items.Count > MaxBackpackItems)

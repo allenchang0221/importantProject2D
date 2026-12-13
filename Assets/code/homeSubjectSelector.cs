@@ -10,7 +10,7 @@ using UnityEngine.SceneManagement;
 using UnityEngine.UI;
 
 /// <summary>Home 畫面的科目複選選單，並提供自訂題庫 HTML 匯入。</summary>
-public sealed class homeSubjectSelector : MonoBehaviour
+public sealed class homeSubjectSelector : MonoBehaviour, IJoyConBackHandler
 {
     const string SaveKey = "question_subjects";
     const string LegacySaveKey = "question_subject";
@@ -43,6 +43,17 @@ public sealed class homeSubjectSelector : MonoBehaviour
     readonly List<Toggle> subjectToggles = new List<Toggle>();
     readonly List<Text> choiceLabels = new List<Text>();
     readonly List<string> optionSubjects = new List<string>();
+
+    public bool IsJoyConBackAvailable => canvasGO != null && canvasGO.activeInHierarchy &&
+        ((bankNameDialogGO != null && bankNameDialogGO.activeSelf) || (menuGO != null && menuGO.activeSelf));
+    public int JoyConBackPriority => canvasGO != null && canvasGO.GetComponent<Canvas>() != null ? canvasGO.GetComponent<Canvas>().sortingOrder : 0;
+    public bool HandleJoyConBack()
+    {
+        if (!IsJoyConBackAvailable) return false;
+        if (bankNameDialogGO != null && bankNameDialogGO.activeSelf) CancelBankName();
+        else CloseDropdown();
+        return true;
+    }
 
     struct SubjectChoice
     {

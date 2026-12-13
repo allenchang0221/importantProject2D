@@ -11,6 +11,89 @@ public static class CustomQuestionBankStore
     [Serializable]
     sealed class Wrapper { public QuestionBank.Question[] questions; }
 
+    static string PersistentPath => Path.Combine(Application.persistentDataPath, "customQuestionText.json");
+
+    /// <summary>取得裝置匯入的題庫原始資料，供存檔代碼搬移。</summary>
+    public static string ReadPersistentDataJson()
+    {
+        try { return File.Exists(PersistentPath) ? File.ReadAllText(PersistentPath, Encoding.UTF8) : ""; }
+        catch (Exception e)
+        {
+            Debug.LogWarning("讀取裝置自訂題庫供存檔失敗：" + e.Message);
+            throw;
+        }
+    }
+
+    public static bool IsValidPersistentDataJson(string json)
+    {
+        if (string.IsNullOrWhiteSpace(json)) return true;
+        try
+        {
+            Wrapper wrapper = JsonUtility.FromJson<Wrapper>(json);
+            return wrapper != null && wrapper.questions != null;
+        }
+        catch { return false; }
+    }
+
+    public static int CountPersistentQuestions(string json)
+    {
+        if (string.IsNullOrWhiteSpace(json)) return 0;
+        try
+        {
+            Wrapper wrapper = JsonUtility.FromJson<Wrapper>(json);
+            return wrapper != null && wrapper.questions != null ? wrapper.questions.Length : 0;
+        }
+        catch { return 0; }
+    }
+
+    public static int CountPersistentBanks(string json)
+    {
+        if (string.IsNullOrWhiteSpace(json)) return 0;
+        try
+        {
+            Wrapper wrapper = JsonUtility.FromJson<Wrapper>(json);
+            return wrapper == null || wrapper.questions == null
+                ? 0
+                : wrapper.questions.Where(question => question != null && !string.IsNullOrEmpty(question.bankId))
+                    .Select(question => question.bankId).Distinct().Count();
+        }
+        catch { return 0; }
+    }
+
+    /// <summary>合併匯入的題庫資料；相同題目 ID 更新，既有題目不刪除。</summary>
+    public static void RestorePersistentDataJson(string json)
+    {
+        if (!IsValidPersistentDataJson(json))
+            throw new InvalidDataException("存檔代碼中的自訂題庫資料格式不正確。");
+
+        string path = PersistentPath;
+        var questionsById = new Dictionary<string, QuestionBank.Question>();
+        if (File.Exists(path))
+        {
+            string currentJson = File.ReadAllText(path, Encoding.UTF8);
+            if (!IsValidPersistentDataJson(currentJson))
+                throw new InvalidDataException("本機自訂題庫資料格式不正確，為避免覆蓋，沒有匯入存檔代碼。");
+            Wrapper current = string.IsNullOrWhiteSpace(currentJson) ? null : JsonUtility.FromJson<Wrapper>(currentJson);
+            if (current != null && current.questions != null)
+                foreach (QuestionBank.Question question in current.questions)
+                    if (question != null && !string.IsNullOrEmpty(question.id)) questionsById[question.id] = question;
+        }
+
+        if (!string.IsNullOrWhiteSpace(json))
+        {
+            Wrapper incoming = JsonUtility.FromJson<Wrapper>(json);
+            foreach (QuestionBank.Question question in incoming.questions)
+                if (question != null && !string.IsNullOrEmpty(question.id)) questionsById[question.id] = question;
+        }
+
+        if (questionsById.Count > 0)
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(path));
+            File.WriteAllText(path, JsonUtility.ToJson(new Wrapper { questions = questionsById.Values.ToArray() }, true), new UTF8Encoding(false));
+        }
+        QuestionBank.Reload();
+    }
+
     public static string GetBankId(string bankName)
     {
         return CustomQuestionHtmlParser.SafeBankId(bankName);
@@ -51,7 +134,7 @@ public static class CustomQuestionBankStore
                 byId[question.id] = question;
             }
 
-            string path = Path.Combine(Application.persistentDataPath, "customQuestionText.json");
+            string path = PersistentPath;
             Directory.CreateDirectory(Path.GetDirectoryName(path));
             File.WriteAllText(path, JsonUtility.ToJson(new Wrapper { questions = byId.Values.ToArray() }, true), new UTF8Encoding(false));
             QuestionBank.Reload();

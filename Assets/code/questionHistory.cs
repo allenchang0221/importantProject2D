@@ -14,7 +14,7 @@ using UnityEngine.UI;
 /// 點任一筆可看題目圖片、正確答案和當時的作答。
 /// 這支腳本會在遊戲啟動時自動建立，不需要拖到任何場景上。
 /// </summary>
-public class questionHistory : MonoBehaviour
+public class questionHistory : MonoBehaviour, IJoyConBackHandler
 {
     const string SaveKey = "question_history";
     const int MaxRecords = 500;
@@ -107,11 +107,22 @@ public class questionHistory : MonoBehaviour
     GameObject accuracyChartGO, accuracyEmptyGO;
     RectTransform listContent;
     ScrollRect scroll;
-    Text summaryText, emptyText, detailTitle, detailInfo, detailAnswer, detailMissing, accuracyEmpty;
+    Text summaryText, emptyText, detailTitle, detailInfo, detailAnswer, detailMissing, accuracyEmpty, accuracyTitle, accuracyUnit;
     RawImage detailImage;
     UIChart accuracyChart;
     RectTransform detailImageArea;
     readonly List<GameObject> rows = new List<GameObject>();
+
+    public bool IsJoyConBackAvailable => canvasGO != null && canvasGO.activeInHierarchy &&
+        ((panelGO != null && panelGO.activeSelf) || (detailGO != null && detailGO.activeSelf));
+    public int JoyConBackPriority => canvasGO != null && canvasGO.GetComponent<Canvas>() != null ? canvasGO.GetComponent<Canvas>().sortingOrder : 0;
+    public bool HandleJoyConBack()
+    {
+        if (!IsJoyConBackAvailable) return false;
+        if (detailGO != null && detailGO.activeSelf) detailGO.SetActive(false);
+        else ClosePanel();
+        return true;
+    }
 
     void Awake()
     {
@@ -191,7 +202,7 @@ public class questionHistory : MonoBehaviour
         if (answered.Count == 0)
         {
             accuracyChartGO.SetActive(false);
-            accuracyEmpty.text = "答對率趨勢　尚無已作答紀錄";
+            accuracyEmpty.text = "尚無已作答紀錄";
             accuracyEmptyGO.SetActive(true);
             return;
         }
@@ -215,9 +226,9 @@ public class questionHistory : MonoBehaviour
 
         var spec = new ChartSpec
         {
-            title = "累積答對率趨勢（最近 30 題）",
+            title = "",
             xLabel = "最近作答次數",
-            yLabel = "答對率 (%)",
+            yLabel = "",
             series = new List<ChartSpec.Series>
             {
                 new ChartSpec.Series { name = "累積答對率", points = points }
@@ -393,7 +404,11 @@ public class questionHistory : MonoBehaviour
         accuracyChart.rectTransform.offsetMax = new Vector2(-8f, -4f);
         accuracyChart.raycastTarget = false;
         accuracyChartGO = accuracyChart.gameObject;
-        accuracyEmpty = NewText(chartCard, "答對率趨勢　尚無已作答紀錄", 27, TextAnchor.MiddleCenter, TextDim);
+        accuracyTitle = NewText(chartCard, "累積答對率趨勢（最近 30 題）", 25, TextAnchor.MiddleLeft, TextMain);
+        Place(accuracyTitle.rectTransform, 0f, 0.68f, 1f, 1f, 18f, -6f, -4f, -40f);
+        accuracyUnit = NewText(chartCard, "答對率 (%)", 21, TextAnchor.MiddleRight, TextDim);
+        Place(accuracyUnit.rectTransform, 0.68f, 1f, 1f, 1f, 0f, -18f, -4f, -40f);
+        accuracyEmpty = NewText(chartCard, "尚無已作答紀錄", 27, TextAnchor.MiddleCenter, TextDim);
         Stretch(accuracyEmpty.rectTransform);
         accuracyEmptyGO = accuracyEmpty.gameObject;
 

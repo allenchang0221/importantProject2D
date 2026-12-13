@@ -13,7 +13,7 @@ using UnityEngine.UI;
 /// 捕獲紀錄和背包分開保存，背包清空也不會影響圖鑑。
 /// 這支腳本會在遊戲啟動時自動建立，不需要拖到任何場景上。
 /// </summary>
-public class monsterBook : MonoBehaviour
+public class monsterBook : MonoBehaviour, IJoyConBackHandler
 {
     const string SaveKey = "monster_dex";
 
@@ -92,6 +92,17 @@ public class monsterBook : MonoBehaviour
     readonly List<GameObject> entryObjects = new List<GameObject>();
     List<Sprite> allMonsters = new List<Sprite>();
     int spread = 0;
+
+    public bool IsJoyConBackAvailable => canvasGO != null && canvasGO.activeInHierarchy &&
+        ((panelGO != null && panelGO.activeSelf) || (previewGO != null && previewGO.activeSelf));
+    public int JoyConBackPriority => canvasGO != null && canvasGO.GetComponent<Canvas>() != null ? canvasGO.GetComponent<Canvas>().sortingOrder : 0;
+    public bool HandleJoyConBack()
+    {
+        if (!IsJoyConBackAvailable) return false;
+        if (previewGO != null && previewGO.activeSelf) previewGO.SetActive(false);
+        else ClosePanel();
+        return true;
+    }
 
     void Awake()
     {

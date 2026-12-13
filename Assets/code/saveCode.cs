@@ -11,11 +11,11 @@ using UnityEngine.UI;
 
 /// <summary>
 /// 存檔代碼：在 home 場景右上角（「做題紀錄」下方）放「上傳」圖示按鈕（顯示/複製代碼）和「下載」圖示按鈕（貼上代碼還原），
-/// 點下後跳出視窗，顯示一串代表玩家所有紀錄（圖鑑、做題紀錄、背包）的代碼，可以一鍵複製。
+/// 點下後跳出視窗，顯示一串代表玩家遊戲資料（圖鑑、做題紀錄、背包、金幣、自訂題庫與科目選擇）的代碼，可以一鍵複製。
 /// 代碼格式：EQ1- + Base64( GZip( JSON ) )。之後要做「輸入代碼還原」時，用 Decode() 解回 JSON 即可。
 /// 這支腳本會在遊戲啟動時自動建立，不需要拖到任何場景上。
 /// </summary>
-public class saveCode : MonoBehaviour
+public class saveCode : MonoBehaviour, IJoyConBackHandler
 {
     const string Prefix = "EQ1-";
     static readonly string[] visibleScenes = { "start" };
@@ -24,27 +24,43 @@ public class saveCode : MonoBehaviour
     const string KeyDex = "monster_dex";
     const string KeyHistory = "question_history";
     const string KeyBackpack = "backpack_monsters";
+    const string KeySubjectSelection = "question_subjects";
+    const string LegacyKeySubjectSelection = "question_subject";
     const string KeyBackup = "save_code_backup";   // 還原前自動備份的舊紀錄
 
     [Serializable]
     public class SaveData
     {
-        public int version = 1;
+        public int version = 2;
         public string created;     // 產生代碼的時間
         public string dex;         // 圖鑑：怪物名稱以 | 分隔
         public string history;     // 做題紀錄：每行 題目\t作答\t正解\tticks
         public string backpack;    // 背包：怪物名稱以 | 分隔
+        public int coins;          // 無限刷題金幣
+        public string customQuestions; // 裝置匯入的自訂題庫 JSON
+        public string subjectSelection; // 科目／自訂題庫篩選
+        public string legacySubjectSelection;
     }
 
     // ───────────── 代碼 產生 / 解析 ─────────────
     public static SaveData Collect()
     {
+        string customQuestions = CustomQuestionBankStore.ReadPersistentDataJson();
+        if (!CustomQuestionBankStore.IsValidPersistentDataJson(customQuestions))
+            throw new InvalidDataException("裝置上的自訂題庫 JSON 格式不正確，為避免漏掉題庫，沒有產生存檔代碼。");
+
         return new SaveData
         {
             created = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"),
             dex = PlayerPrefs.GetString(KeyDex, ""),
             history = PlayerPrefs.GetString(KeyHistory, ""),
             backpack = PlayerPrefs.GetString(KeyBackpack, ""),
+            coins = InfinitePracticeMode.Coins,
+            customQuestions = customQuestions,
+            subjectSelection = PlayerPrefs.HasKey(KeySubjectSelection)
+                ? PlayerPrefs.GetString(KeySubjectSelection, "")
+                : PlayerPrefs.GetString(LegacyKeySubjectSelection, "全部科目"),
+            legacySubjectSelection = PlayerPrefs.GetString(LegacyKeySubjectSelection, "全部科目"),
         };
     }
 
@@ -71,17 +87,29 @@ public class saveCode : MonoBehaviour
             using (var outMs = new MemoryStream())
             {
                 gz.CopyTo(outMs);
-                return JsonUtility.FromJson<SaveData>(Encoding.UTF8.GetString(outMs.ToArray()));
+                SaveData data = JsonUtility.FromJson<SaveData>(Encoding.UTF8.GetString(outMs.ToArray()));
+                if (data == null) return null;
+                if (data.version >= 2 &&
+                    (data.customQuestions == null || !CustomQuestionBankStore.IsValidPersistentDataJson(data.customQuestions))) return null;
+                return data;
             }
         }
         catch { return null; }
     }
 
-    /// <summary>把資料寫回 PlayerPrefs，並讓圖鑑／做題紀錄／背包重新讀取。</summary>
+    /// <summary>把資料寫回 PlayerPrefs 和裝置題庫，並讓各資料系統重新讀取。</summary>
     public static void Apply(SaveData d)
     {
+        if (d == null) throw new ArgumentNullException(nameof(d));
         // 還原前先把目前的紀錄做成代碼備份起來，萬一貼錯還找得回來
         PlayerPrefs.SetString(KeyBackup, Encode(Collect()));
+        if (d.version >= 2)
+        {
+            CustomQuestionBankStore.RestorePersistentDataJson(d.customQuestions ?? "");
+            PlayerPrefs.SetInt(InfinitePracticeMode.CoinSaveKey, Mathf.Max(0, d.coins));
+            PlayerPrefs.SetString(KeySubjectSelection, d.subjectSelection ?? "全部科目");
+            PlayerPrefs.SetString(LegacyKeySubjectSelection, d.legacySubjectSelection ?? d.subjectSelection ?? "全部科目");
+        }
         PlayerPrefs.SetString(KeyDex, d.dex ?? "");
         PlayerPrefs.SetString(KeyHistory, d.history ?? "");
         PlayerPrefs.SetString(KeyBackpack, d.backpack ?? "");
@@ -135,6 +163,20 @@ public class saveCode : MonoBehaviour
     static int CountItems(string s, char sep) =>
         string.IsNullOrEmpty(s) ? 0 : s.Split(new[] { sep }, StringSplitOptions.RemoveEmptyEntries).Length;
 
+    static string SubjectSelectionSummary(string value)
+    {
+        if (string.IsNullOrWhiteSpace(value) || value == "全部科目") return "全部科目";
+        return "已選 " + CountItems(value, '|') + " 個題庫";
+    }
+
+    static string DataSummary(SaveData data)
+    {
+        string summary = $"圖鑑 {CountItems(data.dex, '|')} 隻　·　做題紀錄 {CountItems(data.history, '\n')} 筆　·　背包 {CountItems(data.backpack, '|')} 隻";
+        if (data.version >= 2)
+            summary += $"　·　金幣 {Mathf.Max(0, data.coins)}　·　自訂題庫 {CustomQuestionBankStore.CountPersistentBanks(data.customQuestions)} 庫／{CustomQuestionBankStore.CountPersistentQuestions(data.customQuestions)} 題　·　篩選 {SubjectSelectionSummary(data.subjectSelection)}";
+        return summary;
+    }
+
     // ───────────── 自動建立 ─────────────
     static saveCode instance;
 
@@ -169,6 +211,17 @@ public class saveCode : MonoBehaviour
     string currentCode = "";
     float copiedUntil;
     bool clearedThisOpen;
+
+    public bool IsJoyConBackAvailable => canvasGO != null && canvasGO.activeInHierarchy &&
+        ((restorePanelGO != null && restorePanelGO.activeSelf) || (panelGO != null && panelGO.activeSelf));
+    public int JoyConBackPriority => canvasGO != null && canvasGO.GetComponent<Canvas>() != null ? canvasGO.GetComponent<Canvas>().sortingOrder : 0;
+    public bool HandleJoyConBack()
+    {
+        if (!IsJoyConBackAvailable) return false;
+        if (restorePanelGO != null && restorePanelGO.activeSelf) CloseRestore();
+        else ClosePanel();
+        return true;
+    }
 
     void Awake()
     {
@@ -214,15 +267,27 @@ public class saveCode : MonoBehaviour
     {
         uiLayoutFix.BringToFront(canvasGO, true);   // 開著的視窗蓋在其他按鈕上面
         canvasGO.SetActive(true);
-        var d = Collect();
-        currentCode = Encode(d);
         clearedThisOpen = false;
-        codeField.text = currentCode;
-        summaryText.text =
-            $"圖鑑 {CountItems(d.dex, '|')} 隻　·　做題紀錄 {CountItems(d.history, '\n')} 筆　·　背包 {CountItems(d.backpack, '|')} 隻" +
-            $"　·　代碼長度 {currentCode.Length} 字\n<color=#{ColorUtility.ToHtmlStringRGB(TextDim)}>產生時間 {d.created}</color>";
-        copyLabel.text = "複製代碼並清除紀錄";
         copiedUntil = 0f;
+        try
+        {
+            var d = Collect();
+            currentCode = Encode(d);
+            codeField.text = currentCode;
+            summaryText.text = DataSummary(d) +
+                $"\n代碼長度 {currentCode.Length} 字\n<color=#{ColorUtility.ToHtmlStringRGB(TextDim)}>產生時間 {d.created}</color>";
+            copyLabel.text = "複製代碼並清除紀錄";
+            copyLabel.transform.parent.GetComponent<Button>().interactable = true;
+        }
+        catch (Exception e)
+        {
+            Debug.LogException(e);
+            currentCode = "";
+            codeField.text = "";
+            summaryText.text = $"<color=#{ColorUtility.ToHtmlStringRGB(Bad)}>無法讀取完整玩家資料，因此沒有產生可搬移代碼。\n{e.Message}</color>";
+            copyLabel.text = "無法複製";
+            copyLabel.transform.parent.GetComponent<Button>().interactable = false;
+        }
         panelGO.SetActive(true);
     }
 
@@ -274,28 +339,44 @@ public class saveCode : MonoBehaviour
             restoreStatus.text = $"<color=#{ColorUtility.ToHtmlStringRGB(Bad)}>✗ 代碼不正確，請確認有完整複製（以 {Prefix} 開頭）。</color>";
         else
         {
-            var now = Collect();
+            string currentSummary;
+            try { currentSummary = DataSummary(Collect()); }
+            catch { currentSummary = "自訂題庫目前無法讀取，不能建立完整備份"; }
             restoreStatus.text =
                 $"<color=#{ColorUtility.ToHtmlStringRGB(Good)}>✓ 代碼正確</color>　產生時間 {pending.created}\n" +
-                $"代碼內容：圖鑑 {CountItems(pending.dex, '|')} 隻　·　做題紀錄 {CountItems(pending.history, '\n')} 筆　·　背包 {CountItems(pending.backpack, '|')} 隻\n" +
-                $"<color=#{dim}>目前紀錄：圖鑑 {CountItems(now.dex, '|')} 隻　·　做題紀錄 {CountItems(now.history, '\n')} 筆　·　背包 {CountItems(now.backpack, '|')} 隻</color>";
+                $"代碼內容：{DataSummary(pending)}\n" +
+                (pending.version < 2 ? $"<color=#{dim}>舊版代碼不含金幣、自訂題庫與科目篩選；還原時會保留此裝置上的資料。</color>\n" : "") +
+                $"<color=#{dim}>目前資料：{currentSummary}</color>";
         }
         restoreLabel.text = confirming ? "確定覆蓋並還原" : "還原紀錄";
         restoreLabel.transform.parent.GetComponent<Image>().color = confirming ? Bad : (pending != null ? Accent : new Color(0.38f, 0.25f, 0.15f, 1f));
         restoreLabel.transform.parent.GetComponent<Button>().interactable = pending != null;
         if (confirming)
-            restoreStatus.text += $"\n<color=#{ColorUtility.ToHtmlStringRGB(Warn)}>！ 目前的紀錄會被代碼內容取代，確定請再按一次。</color>";
+        {
+            string replacedData = "圖鑑、做題紀錄與背包" + (pending != null && pending.version >= 2 ? "、金幣與科目篩選" : "");
+            restoreStatus.text += $"\n<color=#{ColorUtility.ToHtmlStringRGB(Warn)}>！ {replacedData}將套用代碼內容；自訂題庫會合併，既有題目不刪除。確定請再按一次。</color>";
+        }
     }
 
     void DoRestore()
     {
         if (pending == null) return;
         if (!confirming) { confirming = true; UpdateRestoreState(); return; }
-        Apply(pending);
-        confirming = false;
-        restoreStatus.text = $"<color=#{ColorUtility.ToHtmlStringRGB(Good)}>✓ 已還原！畫面即將重新載入…</color>";
-        restoreLabel.transform.parent.GetComponent<Button>().interactable = false;
-        reloadAt = Time.unscaledTime + 1.2f;
+        try
+        {
+            Apply(pending);
+            confirming = false;
+            restoreStatus.text = $"<color=#{ColorUtility.ToHtmlStringRGB(Good)}>✓ 已還原！畫面即將重新載入…</color>";
+            restoreLabel.transform.parent.GetComponent<Button>().interactable = false;
+            reloadAt = Time.unscaledTime + 1.2f;
+        }
+        catch (Exception e)
+        {
+            Debug.LogException(e);
+            confirming = false;
+            UpdateRestoreState();
+            restoreStatus.text = $"<color=#{ColorUtility.ToHtmlStringRGB(Bad)}>還原失敗：{e.Message}</color>\n" + restoreStatus.text;
+        }
     }
 
     string ClearRecordsSucceededMessage()

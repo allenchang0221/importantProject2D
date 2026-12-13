@@ -11,7 +11,7 @@ using UnityEngine.UI;
 /// 背包系統：答對題目時把怪獸放進背包，點場景裡的 bapackButton（或按 B）打開背包，點格子可預覽。
 /// 這支腳本會在遊戲啟動時自動建立，不需要拖到任何場景上。
 /// </summary>
-public class backpack : MonoBehaviour
+public class backpack : MonoBehaviour, IJoyConBackHandler
 {
     const string SaveKey = "backpack_monsters";
 
@@ -110,6 +110,17 @@ public class backpack : MonoBehaviour
     Button prevBtn, nextBtn;
     readonly List<GameObject> slotObjects = new List<GameObject>();
     int page = 0;
+
+    public bool IsJoyConBackAvailable => canvasGO != null && canvasGO.activeInHierarchy &&
+        ((panelGO != null && panelGO.activeSelf) || (previewGO != null && previewGO.activeSelf));
+    public int JoyConBackPriority => canvasGO != null && canvasGO.GetComponent<Canvas>() != null ? canvasGO.GetComponent<Canvas>().sortingOrder : 0;
+    public bool HandleJoyConBack()
+    {
+        if (!IsJoyConBackAvailable) return false;
+        if (previewGO != null && previewGO.activeSelf) previewGO.SetActive(false);
+        else ClosePanel();
+        return true;
+    }
 
     void Awake()
     {

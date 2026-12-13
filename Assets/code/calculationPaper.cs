@@ -4,7 +4,7 @@ using UnityEngine.SceneManagement;
 using UnityEngine.UI;
 
 /// <summary>A shared calculation sheet for the question and explanation scenes.</summary>
-public sealed class calculationPaper : MonoBehaviour
+public sealed class calculationPaper : MonoBehaviour, IJoyConBackHandler
 {
     const int CanvasOrder = 180;
     const int TextureWidth = 1024;
@@ -36,6 +36,15 @@ public sealed class calculationPaper : MonoBehaviour
     Vector2 lastPoint;
     float activeBrushWidth;
     bool activeEraser;
+
+    public bool IsJoyConBackAvailable => canvasObject != null && canvasObject.activeInHierarchy && panelObject != null && panelObject.activeSelf;
+    public int JoyConBackPriority => canvasObject != null && canvasObject.GetComponent<Canvas>() != null ? canvasObject.GetComponent<Canvas>().sortingOrder : 0;
+    public bool HandleJoyConBack()
+    {
+        if (!IsJoyConBackAvailable) return false;
+        ClosePaper();
+        return true;
+    }
 
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
     static void Initialize()
