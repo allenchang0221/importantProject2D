@@ -61,6 +61,8 @@ public class showImage : MonoBehaviour, IJoyConBackHandler
 
     void Start()
     {
+        if (InfinitePracticeMode.HasPendingOutdoorHunt)
+            InfinitePracticeMode.ResumeOutdoorHunt();
         ans = 'Z'; // 每題重新開始，避免沿用上一題的答案
         List<string> allFilesName = homeSubjectSelector.SelectedQuestionIds();
         if (onlyTextQuestions)
@@ -75,6 +77,8 @@ public class showImage : MonoBehaviour, IJoyConBackHandler
             var pool = allFilesName.Where(n => n.StartsWith(diff)).ToList();
             if (pool.Count > 0) allFilesName = pool;
         }
+        if (!string.IsNullOrEmpty(forceQuestion) && !allFilesName.Contains(forceQuestion))
+            allFilesName.Add(forceQuestion);
         if (allFilesName.Count == 0)
         {
             currentQuestionName = "";
@@ -91,6 +95,7 @@ public class showImage : MonoBehaviour, IJoyConBackHandler
         texture = Resources.Load<Texture2D>($"electronic/{pick}");
 
         currentQuestionName = pick;
+        InfinitePracticeMode.SaveOutdoorHuntQuestion(pick);
         if (pick.Length > 0) correct = pick[pick.Length - 1];
         if (texture != null)
         {
@@ -112,6 +117,17 @@ public class showImage : MonoBehaviour, IJoyConBackHandler
         Texture2D zoomTexture = texture;
         QuestionBank.Question data = QuestionBank.Get(currentQuestionName);
         if (data != null && !string.IsNullOrEmpty(data.answer)) correct = data.answer[0];
+        bool hasTextQuestion = data != null && !string.IsNullOrWhiteSpace(data.stem);
+        if (texture == null && !hasTextQuestion)
+        {
+            if (myRawImage != null) myRawImage.gameObject.SetActive(false);
+            if (questionInfo != null) questionInfo.text = "題目圖片無法載入，這題已暫停作答。請更新題庫後再試。";
+            if (showYourAns != null) showYourAns.text = "題目圖片無法載入";
+            if (optionButtons != null)
+                foreach (Button button in optionButtons) if (button != null) button.interactable = false;
+            if (submitButton != null) submitButton.interactable = false;
+            return;
+        }
         if (data != null)
         {
             Texture2D fig = ApplyTextLayout(data);
@@ -133,6 +149,8 @@ public class showImage : MonoBehaviour, IJoyConBackHandler
             zoomOverlay.SetActive(false);
         }
 
+        char savedHuntAnswer = InfinitePracticeMode.PendingOutdoorHuntAnswer;
+        if (savedHuntAnswer >= 'A' && savedHuntAnswer <= 'D') ans = savedHuntAnswer;
         RefreshSelection();
     }
 
@@ -184,11 +202,13 @@ public class showImage : MonoBehaviour, IJoyConBackHandler
     public void chooseAnswer(GameObject gameObject)
     {
         ans = gameObject.name[0];
+        InfinitePracticeMode.SaveOutdoorHuntAnswer(ans);
         RefreshSelection();
     }
 
     public void submit()
     {
+        InfinitePracticeMode.MarkOutdoorHuntSubmitted();
         SceneManager.LoadScene("showIsTrue");
     }
 

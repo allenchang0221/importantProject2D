@@ -41,7 +41,8 @@ public class gotoQuestion : MonoBehaviour
             return;
         }
 
-        playerControl.playerPos = GameObject.Find("player").transform.position;
+        Vector2 huntReturnPosition = GameObject.Find("player").transform.position;
+        playerControl.playerPos = huntReturnPosition;
 
         // 記住這次挑戰的是哪一隻怪獸，答對後放進背包
         Sprite[] sprites = Resources.LoadAll<Sprite>("monsterImage");
@@ -49,6 +50,7 @@ public class gotoQuestion : MonoBehaviour
             ? createMonster.SpriteFor(createMonster.monstersPos[beHunted], sprites).name
             : null;
 
+        InfinitePracticeMode.BeginOutdoorHunt(backpack.pendingMonster, huntReturnPosition);
         createMonster.monstersPos.RemoveAt(beHunted);
         SceneManager.LoadScene("question");
     }

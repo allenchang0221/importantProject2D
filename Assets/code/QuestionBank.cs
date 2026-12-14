@@ -41,6 +41,7 @@ public static class QuestionBank
     class Wrapper { public Question[] questions; }
 
     static Dictionary<string, Question> map;
+    static Dictionary<string, Question> lanQuestions;
     static Dictionary<string, Texture2D> remoteFigures;
     static Texture2D oscilloscopeFigure113;
 
@@ -95,11 +96,28 @@ public static class QuestionBank
         map = null;
     }
 
+    /// <summary>設定房主傳來的連機題目，僅在本次連線期間覆蓋同 ID 的本機資料。</summary>
+    public static void SetLanQuestions(IEnumerable<Question> questions)
+    {
+        var received = new Dictionary<string, Question>();
+        if (questions != null)
+            foreach (Question question in questions)
+                if (question != null && !string.IsNullOrEmpty(question.id))
+                    received[question.id] = question;
+        lanQuestions = received;
+    }
+
+    public static void ClearLanQuestions()
+    {
+        lanQuestions = null;
+    }
+
     /// <summary>取得題目的文字資料；沒有就回傳 null。</summary>
     public static Question Get(string id)
     {
         if (string.IsNullOrEmpty(id)) return null;
         Question q;
+        if (lanQuestions != null && lanQuestions.TryGetValue(id, out q)) return q;
         return Map.TryGetValue(id, out q) ? q : null;
     }
 

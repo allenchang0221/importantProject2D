@@ -17,7 +17,7 @@ public sealed class LanBattleMode : MonoBehaviour, IJoyConBackHandler
     const string HomeScene = "home";
     const string StatueName = "LanBattleStatue";
     const string AdviceStatueName = "PF Props - Statue 01";
-    const int MatchSeconds = 60;
+    const int DefaultMatchSeconds = 60;
     const int NetworkPort = 45831;
     const int StakeAmount = 500;
     const float InteractionDistance = 2.6f;
@@ -46,6 +46,16 @@ public sealed class LanBattleMode : MonoBehaviour, IJoyConBackHandler
     Text lobbyNickname;
     Text lobbyTitle;
     Text lobbySelection;
+    InputField matchMinutesInput;
+    Button createRoomButton;
+    Button joinRoomButton;
+    RectTransform subjectContent;
+    ScrollRect subjectScroll;
+    readonly List<Toggle> subjectToggles = new List<Toggle>();
+    readonly List<string> subjectToggleKeys = new List<string>();
+    readonly List<string> subjectOptionKeys = new List<string>();
+    readonly HashSet<string> hostSubjectKeys = new HashSet<string>();
+    bool updatingSubjectToggles;
     InputField addressInput;
     Text hostAddressText;
     Text lobbyStatusText;
@@ -78,6 +88,19 @@ public sealed class LanBattleMode : MonoBehaviour, IJoyConBackHandler
     bool matchStarted;
     bool wagerSettled;
     bool wageredMatch;
+    int matchDurationSeconds = DefaultMatchSeconds;
+    string roomSubjectSummary = "全部科目";
+    string currentQuestionName;
+    bool currentQuestionRecorded;
+
+    [Serializable]
+    sealed class RoomSettings
+    {
+        public int durationSeconds;
+        public string subjectSummary;
+        public string[] questionIds;
+        public QuestionBank.Question[] customQuestions;
+    }
 
     public static bool IsBlockingPlayer => instance != null &&
         ((instance.lobbyPanel != null && instance.lobbyPanel.activeSelf) ||
@@ -274,13 +297,13 @@ public sealed class LanBattleMode : MonoBehaviour, IJoyConBackHandler
 
     void BuildLobbyPanel()
     {
-        lobbyPanel = BuildDialogBase("LanBattleLobby", new Vector2(1080f, 740f), out RectTransform card);
+        lobbyPanel = BuildDialogBase("LanBattleLobby", new Vector2(1160f, 930f), out RectTransform card);
         lobbyTitle = NewText(card, "區域網路對戰", 42, TextAnchor.MiddleCenter, TextColor);
-        lobbyTitle.rectTransform.anchoredPosition = new Vector2(0f, 300f);
+        lobbyTitle.rectTransform.anchoredPosition = new Vector2(0f, 400f);
 
         lobbyNickname = NewText(card, "", 30, TextAnchor.MiddleCenter, AccentColor);
         lobbyNickname.supportRichText = false;
-        lobbyNickname.rectTransform.anchoredPosition = new Vector2(0f, 218f);
+        lobbyNickname.rectTransform.anchoredPosition = new Vector2(0f, 340f);
         lobbyNickname.rectTransform.sizeDelta = new Vector2(900f, 68f);
         lobbySelection = NewText(card, "", 25, TextAnchor.MiddleCenter, TextColor);
         lobbySelection.supportRichText = false;
@@ -289,21 +312,214 @@ public sealed class LanBattleMode : MonoBehaviour, IJoyConBackHandler
         lobbySelection.resizeTextForBestFit = true;
         lobbySelection.resizeTextMinSize = 17;
         lobbySelection.resizeTextMaxSize = 25;
-        lobbySelection.rectTransform.anchoredPosition = new Vector2(0f, 153f);
-        lobbySelection.rectTransform.sizeDelta = new Vector2(980f, 72f);
+        lobbySelection.rectTransform.anchoredPosition = new Vector2(0f, 278f);
+        lobbySelection.rectTransform.sizeDelta = new Vector2(1000f, 52f);
 
-        MakeButton(card, "建立房間", new Vector2(0f, 65f), new Vector2(430f, 72f), StartHosting);
+        BuildSubjectSelector(card);
+
+        Text matchTimeLabel = NewText(card, "房主設定比賽時間（分鐘，1–60）", 24, TextAnchor.MiddleRight, TextColor);
+        matchTimeLabel.rectTransform.anchoredPosition = new Vector2(75f, -82f);
+        matchTimeLabel.rectTransform.sizeDelta = new Vector2(540f, 60f);
+        matchMinutesInput = NewInput(card, "MatchMinutes", "1", new Vector2(395f, -82f), new Vector2(120f, 60f));
+        matchMinutesInput.contentType = InputField.ContentType.IntegerNumber;
+        matchMinutesInput.characterLimit = 2;
+        matchMinutesInput.text = "1";
+
+        createRoomButton = MakeButton(card, "建立房間", new Vector2(0f, -165f), new Vector2(430f, 68f), StartHosting);
         hostAddressText = NewText(card, "同一個 Wi-Fi 的玩家可輸入本機 IP 加入", 22, TextAnchor.MiddleCenter, AccentColor);
-        hostAddressText.rectTransform.anchoredPosition = new Vector2(0f, 0f);
+        hostAddressText.rectTransform.anchoredPosition = new Vector2(0f, -222f);
         hostAddressText.rectTransform.sizeDelta = new Vector2(920f, 54f);
 
-        addressInput = NewInput(card, "AddressInput", "輸入房主 IP，例如 192.168.1.10", new Vector2(-195f, -93f), new Vector2(500f, 68f));
-        MakeButton(card, "加入房間", new Vector2(310f, -93f), new Vector2(300f, 72f), JoinRoom);
+        addressInput = NewInput(card, "AddressInput", "輸入房主 IP，例如 192.168.1.10", new Vector2(-195f, -300f), new Vector2(500f, 64f));
+        joinRoomButton = MakeButton(card, "加入房間", new Vector2(310f, -300f), new Vector2(300f, 64f), JoinRoom);
 
         lobbyStatusText = NewText(card, "", 22, TextAnchor.MiddleCenter, TextColor);
-        lobbyStatusText.rectTransform.anchoredPosition = new Vector2(0f, -190f);
-        lobbyStatusText.rectTransform.sizeDelta = new Vector2(900f, 80f);
-        MakeButton(card, "關閉", new Vector2(0f, -300f), new Vector2(260f, 62f), CloseDialog);
+        lobbyStatusText.rectTransform.anchoredPosition = new Vector2(0f, -374f);
+        lobbyStatusText.rectTransform.sizeDelta = new Vector2(1000f, 58f);
+        MakeButton(card, "關閉", new Vector2(0f, -432f), new Vector2(260f, 56f), CloseDialog);
+    }
+
+    void BuildSubjectSelector(Transform card)
+    {
+        Text hint = NewText(card, "房主選擇科目；加入者會使用相同題庫", 22, TextAnchor.MiddleLeft, AccentColor);
+        hint.rectTransform.anchoredPosition = new Vector2(-440f, 240f);
+        hint.rectTransform.sizeDelta = new Vector2(900f, 42f);
+
+        RectTransform viewport = NewRect("SubjectViewport", card);
+        Place(viewport, new Vector2(0.5f, 0.5f), new Vector2(0f, 98f), new Vector2(1040f, 250f));
+        Image viewportImage = viewport.gameObject.AddComponent<Image>();
+        viewportImage.color = new Color(0f, 0f, 0f, 0.01f);
+        viewport.gameObject.AddComponent<RectMask2D>();
+        subjectScroll = viewport.gameObject.AddComponent<ScrollRect>();
+        subjectScroll.viewport = viewport;
+        subjectScroll.horizontal = false;
+        subjectScroll.vertical = true;
+        subjectScroll.movementType = ScrollRect.MovementType.Clamped;
+        subjectScroll.scrollSensitivity = 40f;
+
+        subjectContent = NewRect("SubjectChoices", viewport);
+        subjectContent.anchorMin = new Vector2(0f, 1f);
+        subjectContent.anchorMax = new Vector2(1f, 1f);
+        subjectContent.pivot = new Vector2(0.5f, 1f);
+        subjectContent.offsetMin = subjectContent.offsetMax = Vector2.zero;
+        GridLayoutGroup grid = subjectContent.gameObject.AddComponent<GridLayoutGroup>();
+        grid.cellSize = new Vector2(330f, 52f);
+        grid.spacing = new Vector2(12f, 8f);
+        grid.constraint = GridLayoutGroup.Constraint.FixedColumnCount;
+        grid.constraintCount = 3;
+        grid.padding = new RectOffset(6, 6, 6, 6);
+        ContentSizeFitter fitter = subjectContent.gameObject.AddComponent<ContentSizeFitter>();
+        fitter.verticalFit = ContentSizeFitter.FitMode.PreferredSize;
+        subjectScroll.content = subjectContent;
+        RefreshSubjectChoices();
+    }
+
+    void RefreshSubjectChoices()
+    {
+        if (subjectContent == null) return;
+        foreach (Transform child in subjectContent) Destroy(child.gameObject);
+        subjectToggles.Clear();
+        subjectToggleKeys.Clear();
+        subjectOptionKeys.Clear();
+
+        List<homeSubjectSelector.QuestionSubjectOption> options = homeSubjectSelector.GetQuestionSubjectOptions();
+        if (options.All(option => option.key != homeSubjectSelector.AllSubjectsKey))
+            options.Insert(0, new homeSubjectSelector.QuestionSubjectOption
+            {
+                key = homeSubjectSelector.AllSubjectsKey,
+                label = homeSubjectSelector.AllSubjectsKey,
+                count = 0
+            });
+        subjectOptionKeys.AddRange(options.Select(option => option.key));
+        if (hostSubjectKeys.Count == 0 || hostSubjectKeys.All(key => !subjectOptionKeys.Contains(key)))
+        {
+            hostSubjectKeys.Clear();
+            hostSubjectKeys.Add(homeSubjectSelector.AllSubjectsKey);
+        }
+
+        foreach (homeSubjectSelector.QuestionSubjectOption option in options)
+        {
+            RectTransform row = NewRect("Subject_" + option.key, subjectContent);
+            Image rowImage = row.gameObject.AddComponent<Image>();
+            rowImage.color = new Color32(114, 70, 43, 255);
+            Toggle toggle = row.gameObject.AddComponent<Toggle>();
+            toggle.targetGraphic = rowImage;
+
+            RectTransform mark = NewRect("CheckMark", row);
+            mark.anchorMin = mark.anchorMax = mark.pivot = new Vector2(0f, 0.5f);
+            mark.anchoredPosition = new Vector2(24f, 0f);
+            mark.sizeDelta = new Vector2(22f, 22f);
+            Image markImage = mark.gameObject.AddComponent<Image>();
+            markImage.color = AccentColor;
+            toggle.graphic = markImage;
+
+            Text label = NewText(row, option.label + "　(" + option.count + ")", 20, TextAnchor.MiddleLeft, TextColor);
+            label.supportRichText = false;
+            label.resizeTextForBestFit = true;
+            label.resizeTextMinSize = 14;
+            label.resizeTextMaxSize = 20;
+            label.rectTransform.anchorMin = Vector2.zero;
+            label.rectTransform.anchorMax = Vector2.one;
+            label.rectTransform.offsetMin = new Vector2(48f, 2f);
+            label.rectTransform.offsetMax = new Vector2(-8f, -2f);
+
+            string key = option.key;
+            toggle.isOn = hostSubjectKeys.Contains(homeSubjectSelector.AllSubjectsKey) || hostSubjectKeys.Contains(key);
+            toggle.onValueChanged.AddListener(value => OnHostSubjectToggled(key, value));
+            subjectToggles.Add(toggle);
+            subjectToggleKeys.Add(key);
+        }
+        UpdateLobbySelection();
+        Canvas.ForceUpdateCanvases();
+        if (subjectScroll != null) subjectScroll.verticalNormalizedPosition = 1f;
+    }
+
+    void OnHostSubjectToggled(string key, bool isOn)
+    {
+        if (updatingSubjectToggles) return;
+        string allKey = homeSubjectSelector.AllSubjectsKey;
+        if (key == allKey)
+        {
+            hostSubjectKeys.Clear();
+            if (isOn) hostSubjectKeys.Add(allKey);
+            else foreach (string option in subjectOptionKeys) if (option != allKey) hostSubjectKeys.Add(option);
+        }
+        else
+        {
+            if (hostSubjectKeys.Contains(allKey))
+            {
+                hostSubjectKeys.Clear();
+                foreach (string option in subjectOptionKeys) if (option != allKey) hostSubjectKeys.Add(option);
+            }
+            if (key == homeSubjectSelector.AllCustomBanksKey)
+            {
+                foreach (string option in subjectOptionKeys)
+                    if (homeSubjectSelector.IsCustomQuestionBankKey(option)) hostSubjectKeys.Remove(option);
+            }
+            else if (homeSubjectSelector.IsCustomQuestionBankKey(key))
+            {
+                hostSubjectKeys.Remove(homeSubjectSelector.AllCustomBanksKey);
+            }
+            if (isOn) hostSubjectKeys.Add(key);
+            else hostSubjectKeys.Remove(key);
+            List<string> customBankKeys = subjectOptionKeys.Where(homeSubjectSelector.IsCustomQuestionBankKey).ToList();
+            if (customBankKeys.Count > 0 && customBankKeys.All(hostSubjectKeys.Contains))
+            {
+                foreach (string option in customBankKeys) hostSubjectKeys.Remove(option);
+                hostSubjectKeys.Add(homeSubjectSelector.AllCustomBanksKey);
+            }
+            if (hostSubjectKeys.Count == 0) hostSubjectKeys.Add(allKey);
+            else if (subjectOptionKeys.Where(option => option != allKey).All(hostSubjectKeys.Contains))
+            {
+                hostSubjectKeys.Clear();
+                hostSubjectKeys.Add(allKey);
+            }
+        }
+        updatingSubjectToggles = true;
+        for (int i = 0; i < subjectToggles.Count; i++)
+        {
+            string option = subjectToggleKeys[i];
+            bool selected = hostSubjectKeys.Contains(allKey) || hostSubjectKeys.Contains(option);
+            if (subjectToggles[i].isOn != selected) subjectToggles[i].isOn = selected;
+        }
+        updatingSubjectToggles = false;
+        UpdateLobbySelection();
+    }
+
+    void UpdateLobbySelection()
+    {
+        if (lobbySelection == null) return;
+        string summary = hostSubjectKeys.Contains(homeSubjectSelector.AllSubjectsKey)
+            ? "全部科目"
+            : string.Join("、", hostSubjectKeys.Select(homeSubjectSelector.QuestionSubjectLabel).ToArray());
+        int count = 0;
+        try { count = homeSubjectSelector.QuestionIdsForSubjects(hostSubjectKeys).Count; }
+        catch (Exception e) { Debug.LogWarning("讀取房間題庫失敗：" + e.Message); }
+        lobbySelection.text = $"房主題目範圍　{summary}（{count} 題）";
+    }
+
+    string SelectedSubjectSummary()
+    {
+        if (hostSubjectKeys.Contains(homeSubjectSelector.AllSubjectsKey)) return "全部科目";
+        return string.Join("、", hostSubjectKeys.Select(homeSubjectSelector.QuestionSubjectLabel).ToArray());
+    }
+
+    void SetLobbySettingsInteractable(bool interactable)
+    {
+        if (matchMinutesInput != null) matchMinutesInput.interactable = interactable;
+        foreach (Toggle toggle in subjectToggles) if (toggle != null) toggle.interactable = interactable;
+        if (addressInput != null) addressInput.interactable = interactable;
+        if (createRoomButton != null) createRoomButton.interactable = interactable;
+        if (joinRoomButton != null) joinRoomButton.interactable = interactable;
+    }
+
+    static bool IsPlayableQuestion(string id)
+    {
+        QuestionBank.Question data = QuestionBank.Get(id);
+        char answer = AnswerFor(id, data);
+        if (answer < 'A' || answer > 'D') return false;
+        if (!string.IsNullOrWhiteSpace(data?.stem)) return true;
+        return Resources.Load<Texture2D>("electronic/" + id) != null;
     }
 
     void BuildBattlePanel()
@@ -461,18 +677,16 @@ public sealed class LanBattleMode : MonoBehaviour, IJoyConBackHandler
             lobbyStatusText.text = "目前已有房間連線，請關閉後再建立新房間。";
             return;
         }
+        RefreshSubjectChoices();
         addressInput.text = "";
         hostAddressText.text = "同一個 Wi-Fi 的玩家可輸入本機 IP 加入";
         lobbyStatusText.text = wageredMatch
             ? CoinsCanEnter()
                 ? $"雙方各押注 {StakeAmount:N0} 金幣，勝者取得全部 {StakeAmount * 2:N0} 金幣，平手退還押金。"
                 : $"金幣不足。下注對戰需先準備 {StakeAmount:N0} 金幣。"
-            : "雙方使用各自在首頁勾選的題庫，答對題數較多者獲勝。";
-        // 房主與加入者只讀本機選擇。共用的亂數種子只決定抽題順序。
-        questionPool = homeSubjectSelector.SelectedQuestionIds()
-            .Distinct().OrderBy(id => id, StringComparer.Ordinal).ToList();
-        lobbySelection.text = $"我的出題範圍　{homeSubjectSelector.SelectionLabel()}（{questionPool.Count} 題）";
-        if (questionPool.Count == 0) lobbyStatusText.text = "沒有可用題目，請回首頁重新勾選科目或題庫。";
+            : "房主會設定科目與時間，加入者依房主題庫作答。";
+        matchMinutesInput.text = Mathf.Clamp(Mathf.CeilToInt(matchDurationSeconds / 60f), 1, 60).ToString();
+        SetLobbySettingsInteractable(true);
         lobbyPanel.SetActive(true);
         battlePanel.SetActive(false);
     }
@@ -487,7 +701,27 @@ public sealed class LanBattleMode : MonoBehaviour, IJoyConBackHandler
 
     void StartHosting()
     {
-        if (questionPool.Count == 0) return;
+        if (!int.TryParse(matchMinutesInput.text, out int matchMinutes) || matchMinutes < 1 || matchMinutes > 60)
+        {
+            lobbyStatusText.text = "比賽時間請輸入 1 到 60 分鐘。";
+            return;
+        }
+        matchDurationSeconds = matchMinutes * 60;
+        try
+        {
+            questionPool = homeSubjectSelector.QuestionIdsForSubjects(hostSubjectKeys)
+                .Where(IsPlayableQuestion).Distinct().OrderBy(id => id, StringComparer.Ordinal).ToList();
+        }
+        catch (Exception e)
+        {
+            lobbyStatusText.text = "讀取科目題庫失敗：" + e.Message;
+            return;
+        }
+        if (questionPool.Count == 0)
+        {
+            lobbyStatusText.text = "這個科目目前沒有可作答題目，請重新選擇。";
+            return;
+        }
         if (!CoinsCanEnter())
         {
             lobbyStatusText.text = $"金幣不足，下注對戰需要 {StakeAmount:N0} 金幣。";
@@ -502,11 +736,23 @@ public sealed class LanBattleMode : MonoBehaviour, IJoyConBackHandler
         opponentNickname = "等待對手";
         localScore = remoteScore = 0;
         remoteFinished = localFinished = resultShown = false;
+        var settings = new RoomSettings
+        {
+            durationSeconds = matchDurationSeconds,
+            subjectSummary = SelectedSubjectSummary(),
+            questionIds = questionPool.ToArray(),
+            customQuestions = questionPool
+                .Where(id => id.StartsWith("custom_", StringComparison.OrdinalIgnoreCase))
+                .Select(QuestionBank.Get).Where(question => question != null).ToArray()
+        };
+        roomSubjectSummary = settings.subjectSummary;
+        string encodedSettings = LanBattleTransport.Encode(JsonUtility.ToJson(settings));
         try
         {
-            LanBattleTransport.StartHost(name, randomSeed, NetworkPort, wageredMatch);
+            LanBattleTransport.StartHost(name, randomSeed, NetworkPort, wageredMatch, encodedSettings);
             hostAddressText.text = "房主 IP：" + LanBattleTransport.LocalAddress() + "　（請告訴同 Wi-Fi 的對手）";
-            lobbyStatusText.text = "房間已建立，正在等待另一位玩家加入…";
+            lobbyStatusText.text = $"房間已建立：{matchMinutes} 分鐘、{roomSubjectSummary}，正在等待另一位玩家加入…";
+            SetLobbySettingsInteractable(false);
         }
         catch (Exception e)
         {
@@ -516,7 +762,6 @@ public sealed class LanBattleMode : MonoBehaviour, IJoyConBackHandler
 
     void JoinRoom()
     {
-        if (questionPool.Count == 0) return;
         if (!CoinsCanEnter())
         {
             lobbyStatusText.text = $"金幣不足，下注對戰需要 {StakeAmount:N0} 金幣。";
@@ -540,6 +785,7 @@ public sealed class LanBattleMode : MonoBehaviour, IJoyConBackHandler
         {
             LanBattleTransport.StartJoin(parsed.ToString(), name, NetworkPort, wageredMatch);
             lobbyStatusText.text = "連線中，請稍候…";
+            SetLobbySettingsInteractable(false);
         }
         catch (Exception e)
         {
@@ -571,7 +817,7 @@ public sealed class LanBattleMode : MonoBehaviour, IJoyConBackHandler
                     }
                     break;
                 case "START":
-                    if (parts.Length >= 3)
+                    if (parts.Length >= 5)
                     {
                         int seed;
                         if (!int.TryParse(parts[1], out seed)) seed = Environment.TickCount;
@@ -582,6 +828,26 @@ public sealed class LanBattleMode : MonoBehaviour, IJoyConBackHandler
                             AbortWager("雙方選擇的對戰模式不同，請重新連線。", true);
                             break;
                         }
+                        RoomSettings settings = null;
+                        try { settings = JsonUtility.FromJson<RoomSettings>(LanBattleTransport.Decode(parts[4])); }
+                        catch (Exception e) { Debug.LogWarning("讀取房主對戰設定失敗：" + e.Message); }
+                        if (settings == null || settings.durationSeconds < 60 || settings.durationSeconds > 3600 ||
+                            settings.questionIds == null || settings.questionIds.Length == 0)
+                        {
+                            AbortWager("房主傳來的比賽設定無效，請重新連線。", true);
+                            break;
+                        }
+                        QuestionBank.SetLanQuestions(settings.customQuestions);
+                        matchDurationSeconds = settings.durationSeconds;
+                        roomSubjectSummary = string.IsNullOrWhiteSpace(settings.subjectSummary) ? "房主題庫" : settings.subjectSummary;
+                        if (settings.questionIds.Any(id => string.IsNullOrWhiteSpace(id) || !IsPlayableQuestion(id)))
+                        {
+                            AbortWager("房主選的題庫在此版本沒有可作答題目，請確認雙方遊戲版本。", true);
+                            break;
+                        }
+                        questionPool = settings.questionIds.Distinct().OrderBy(id => id, StringComparer.Ordinal).ToList();
+                        lobbySelection.text = $"房主設定　{roomSubjectSummary}（{questionPool.Count} 題）　·　{matchDurationSeconds / 60} 分鐘";
+                        matchMinutesInput.text = (matchDurationSeconds / 60).ToString();
                         PrepareWageredBattle();
                     }
                     break;
@@ -635,6 +901,7 @@ public sealed class LanBattleMode : MonoBehaviour, IJoyConBackHandler
                     if (lobbyPanel.activeSelf)
                     {
                         lobbyStatusText.text = "連線失敗：" + error;
+                        SetLobbySettingsInteractable(true);
                         CancelUnfinishedWager("連線失敗，押金已退還。", false);
                     }
                     if (battlePanel.activeSelf)
@@ -649,6 +916,7 @@ public sealed class LanBattleMode : MonoBehaviour, IJoyConBackHandler
                         CancelUnfinishedWager("對手離線，押金已退還。", false);
                         lobbyStatusText.text = "對手離線，押金已退還。";
                     }
+                    if (lobbyPanel.activeSelf && !matchStarted) SetLobbySettingsInteractable(true);
                     if (battlePanel.activeSelf)
                     {
                         if (localStakePaid && !wagerSettled)
@@ -676,7 +944,7 @@ public sealed class LanBattleMode : MonoBehaviour, IJoyConBackHandler
         lobbyPanel.SetActive(false);
         battlePanel.SetActive(true);
         battlePlaying = true;
-        endAt = Time.unscaledTime + MatchSeconds;
+        endAt = Time.unscaledTime + matchDurationSeconds;
         resultText.text = "";
         battleStatusText.text = wageredMatch
             ? $"押 {StakeAmount:N0}，勝者得 {StakeAmount * 2:N0}"
@@ -712,6 +980,8 @@ public sealed class LanBattleMode : MonoBehaviour, IJoyConBackHandler
                 continue;
             }
             currentAnswer = answer;
+            currentQuestionName = id;
+            currentQuestionRecorded = false;
             if (hasText) ShowTextQuestion(data);
             else
             {
@@ -729,6 +999,8 @@ public sealed class LanBattleMode : MonoBehaviour, IJoyConBackHandler
     void ClearQuestion()
     {
         currentAnswer = '\0';
+        currentQuestionName = null;
+        currentQuestionRecorded = false;
         questionImage.texture = null;
         questionImage.gameObject.SetActive(false);
         questionBody.gameObject.SetActive(false);
@@ -821,6 +1093,7 @@ public sealed class LanBattleMode : MonoBehaviour, IJoyConBackHandler
             return;
         }
         bool correct = currentAnswer == answer;
+        RecordCurrentQuestion(answer);
         if (correct) localScore++;
         resultText.text = correct ? "答對！" : "答錯";
         RefreshScoreText();
@@ -839,6 +1112,7 @@ public sealed class LanBattleMode : MonoBehaviour, IJoyConBackHandler
     void FinishBattle()
     {
         if (localFinished) return;
+        RecordCurrentQuestion('Z');
         battlePlaying = false;
         localFinished = true;
         LanBattleTransport.SendDone(localScore);
@@ -851,6 +1125,20 @@ public sealed class LanBattleMode : MonoBehaviour, IJoyConBackHandler
         {
             battleStatusText.text = "等待房主結算…";
         }
+    }
+
+    void RecordCurrentQuestion(char answer)
+    {
+        if (currentQuestionRecorded || string.IsNullOrEmpty(currentQuestionName) || currentAnswer < 'A' || currentAnswer > 'D') return;
+        QuestionBank.Question data = QuestionBank.Get(currentQuestionName);
+        string savedQuestionText = currentQuestionName.StartsWith("custom_", StringComparison.OrdinalIgnoreCase) && data != null
+            ? QuestionBank.FormatForDisplay(data)
+            : null;
+        string figureUrl = currentQuestionName.StartsWith("custom_", StringComparison.OrdinalIgnoreCase) && data != null
+            ? data.figureUrl
+            : null;
+        questionHistory.Add(currentQuestionName, answer, currentAnswer, savedQuestionText, figureUrl);
+        currentQuestionRecorded = true;
     }
 
     void TryPublishHostResult()
@@ -906,6 +1194,8 @@ public sealed class LanBattleMode : MonoBehaviour, IJoyConBackHandler
         LanBattleTransport.Stop();
         battlePlaying = false;
         ClearQuestion();
+        QuestionBank.ClearLanQuestions();
+        SetLobbySettingsInteractable(true);
         lobbyPanel.SetActive(false);
         battlePanel.SetActive(false);
         if (SceneManager.GetActiveScene().name == HomeScene)
@@ -958,10 +1248,12 @@ public sealed class LanBattleMode : MonoBehaviour, IJoyConBackHandler
         if (LanBattleTransport.IsRunning) LanBattleTransport.Stop();
         battlePlaying = false;
         ClearQuestion();
+        QuestionBank.ClearLanQuestions();
         if (battlePanel != null) battlePanel.SetActive(false);
         if (lobbyPanel != null)
         {
             lobbyPanel.SetActive(true);
+            SetLobbySettingsInteractable(true);
             if (lobbyStatusText != null) lobbyStatusText.text = message;
         }
     }
@@ -1029,13 +1321,14 @@ public sealed class LanBattleMode : MonoBehaviour, IJoyConBackHandler
         static bool hosting;
         static int session;
         static string hostName;
+        static string roomSettingsPayload;
         static int seed;
         static int port;
         static bool hostWagered;
 
         public static bool IsRunning { get { lock (sync) return running; } }
 
-        public static void StartHost(string nickname, int matchSeed, int listenPort, bool useWager)
+        public static void StartHost(string nickname, int matchSeed, int listenPort, bool useWager, string settingsPayload)
         {
             Stop();
             TcpListener newListener = new TcpListener(IPAddress.Any, listenPort);
@@ -1048,6 +1341,7 @@ public sealed class LanBattleMode : MonoBehaviour, IJoyConBackHandler
                 listener = newListener;
                 hosting = true;
                 hostName = nickname;
+                roomSettingsPayload = settingsPayload ?? "";
                 seed = matchSeed;
                 port = listenPort;
                 hostWagered = useWager;
@@ -1104,7 +1398,7 @@ public sealed class LanBattleMode : MonoBehaviour, IJoyConBackHandler
                 if (join.Length < 2 || join[0] != "JOIN") throw new IOException("對手暱稱無法讀取");
                 string opponent = Decode(join[1]);
                 bool opponentWagered = join.Length >= 3 && join[2] == "1";
-                SendLine("START|" + seed + "|" + Encode(hostName) + "|" + (hostWagered ? "1" : "0"));
+                SendLine("START|" + seed + "|" + Encode(hostName) + "|" + (hostWagered ? "1" : "0") + "|" + roomSettingsPayload);
                 Enqueue("CONNECTED|" + PlayerNickname.Normalize(opponent) + "|" + seed + "|" + (opponentWagered ? "1" : "0"));
                 ReadLoop(token);
             }
@@ -1130,7 +1424,8 @@ public sealed class LanBattleMode : MonoBehaviour, IJoyConBackHandler
                 string startLine = reader.ReadLine();
                 string[] start = (startLine ?? "").Split('|');
                 if (start.Length < 3 || start[0] != "START") throw new IOException("房主沒有回覆對戰資料");
-                Enqueue("START|" + start[1] + "|" + start[2] + "|" + (start.Length >= 4 ? start[3] : "0"));
+                Enqueue("START|" + start[1] + "|" + start[2] + "|" + (start.Length >= 4 ? start[3] : "0") +
+                    "|" + (start.Length >= 5 ? start[4] : ""));
                 ReadLoop(token);
             }
             catch (Exception e)

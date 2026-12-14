@@ -12,12 +12,19 @@ public sealed class InfinitePracticeMode : MonoBehaviour, IJoyConBackHandler
     const string QuestionScene = "question";
     const string ResultScene = "showIsTrue";
     const string AdviceStatueName = "PF Props - Statue 01";
+    const string OutdoorHuntActiveKey = "outdoor_hunt_resume_active";
+    const string OutdoorHuntQuestionKey = "outdoor_hunt_resume_question";
+    const string OutdoorHuntAnswerKey = "outdoor_hunt_resume_answer";
+    const string OutdoorHuntMonsterKey = "outdoor_hunt_resume_monster";
+    const string OutdoorHuntXKey = "outdoor_hunt_resume_x";
+    const string OutdoorHuntYKey = "outdoor_hunt_resume_y";
     const float StatueInteractionDistance = 2.6f;
     public const int MinimumCoinsToCaptureMonster = 200;
     public static readonly Vector2 ClassroomStatueFallbackPosition = new Vector2(4.25f, -4f);
 
     static InfinitePracticeMode instance;
     static bool active;
+    static bool outdoorHuntSubmitted;
     static Vector2 practiceReturnPosition;
     static bool hasPracticeReturnPosition;
     static Vector2 classroomStatuePosition = ClassroomStatueFallbackPosition;
@@ -43,6 +50,16 @@ public sealed class InfinitePracticeMode : MonoBehaviour, IJoyConBackHandler
     Font font;
 
     public static bool IsActive => active;
+    public static bool HasPendingOutdoorHunt => PlayerPrefs.GetInt(OutdoorHuntActiveKey, 0) == 1;
+    public static char PendingOutdoorHuntAnswer
+    {
+        get
+        {
+            if (!HasPendingOutdoorHunt) return 'Z';
+            string saved = PlayerPrefs.GetString(OutdoorHuntAnswerKey, "Z");
+            return string.IsNullOrEmpty(saved) ? 'Z' : saved[0];
+        }
+    }
     public static int Coins
     {
         get
@@ -123,6 +140,12 @@ public sealed class InfinitePracticeMode : MonoBehaviour, IJoyConBackHandler
 
     void OnSceneLoaded(Scene scene, LoadSceneMode mode)
     {
+        if (HasPendingOutdoorHunt && !outdoorHuntSubmitted)
+        {
+            ResumeOutdoorHunt();
+            if (scene.name != QuestionScene) return;
+        }
+
         bool isHome = scene.name == HomeScene;
         bool isPracticeScene = active && (scene.name == QuestionScene || scene.name == ResultScene);
         statueButtonGO.SetActive(false);
@@ -159,6 +182,65 @@ public sealed class InfinitePracticeMode : MonoBehaviour, IJoyConBackHandler
         backpack.pendingMonster = null;
         showImage.forceQuestion = null;
         SceneManager.LoadScene(QuestionScene);
+    }
+
+    public static void BeginOutdoorHunt(string monster, Vector2 returnPosition)
+    {
+        outdoorHuntSubmitted = false;
+        PlayerPrefs.SetInt(OutdoorHuntActiveKey, 1);
+        PlayerPrefs.SetString(OutdoorHuntMonsterKey, monster ?? "");
+        PlayerPrefs.DeleteKey(OutdoorHuntQuestionKey);
+        PlayerPrefs.DeleteKey(OutdoorHuntAnswerKey);
+        PlayerPrefs.SetFloat(OutdoorHuntXKey, returnPosition.x);
+        PlayerPrefs.SetFloat(OutdoorHuntYKey, returnPosition.y);
+        PlayerPrefs.Save();
+    }
+
+    public static void SaveOutdoorHuntQuestion(string questionId)
+    {
+        if (!HasPendingOutdoorHunt || string.IsNullOrEmpty(questionId)) return;
+        PlayerPrefs.SetString(OutdoorHuntQuestionKey, questionId);
+        PlayerPrefs.Save();
+    }
+
+    public static void SaveOutdoorHuntAnswer(char answer)
+    {
+        if (!HasPendingOutdoorHunt || answer < 'A' || answer > 'D') return;
+        PlayerPrefs.SetString(OutdoorHuntAnswerKey, answer.ToString());
+        PlayerPrefs.Save();
+    }
+
+    public static bool ResumeOutdoorHunt()
+    {
+        if (!HasPendingOutdoorHunt) return false;
+        outdoorHuntSubmitted = false;
+        active = false;
+        backpack.pendingMonster = PlayerPrefs.GetString(OutdoorHuntMonsterKey, "");
+        showImage.forceQuestion = PlayerPrefs.GetString(OutdoorHuntQuestionKey, "");
+        playerControl.playerPos = new Vector2(
+            PlayerPrefs.GetFloat(OutdoorHuntXKey, HomeSpawnPosition.x),
+            PlayerPrefs.GetFloat(OutdoorHuntYKey, HomeSpawnPosition.y));
+        if (SceneManager.GetActiveScene().name != QuestionScene)
+            SceneManager.LoadScene(QuestionScene);
+        return true;
+    }
+
+    public static void MarkOutdoorHuntSubmitted()
+    {
+        if (HasPendingOutdoorHunt) outdoorHuntSubmitted = true;
+    }
+
+    public static void ClearOutdoorHunt()
+    {
+        outdoorHuntSubmitted = false;
+        if (!HasPendingOutdoorHunt) return;
+        PlayerPrefs.DeleteKey(OutdoorHuntActiveKey);
+        PlayerPrefs.DeleteKey(OutdoorHuntQuestionKey);
+        PlayerPrefs.DeleteKey(OutdoorHuntAnswerKey);
+        PlayerPrefs.DeleteKey(OutdoorHuntMonsterKey);
+        PlayerPrefs.DeleteKey(OutdoorHuntXKey);
+        PlayerPrefs.DeleteKey(OutdoorHuntYKey);
+        PlayerPrefs.Save();
     }
 
     public static void ExitToHome()

@@ -81,6 +81,52 @@ public sealed class homeSubjectSelector : MonoBehaviour, IJoyConBackHandler
         }
     }
 
+    public sealed class QuestionSubjectOption
+    {
+        public string key;
+        public string label;
+        public int count;
+    }
+
+    public static string AllSubjectsKey => AllSubjects;
+    public static string AllCustomBanksKey => "自訂題庫";
+    public static bool IsCustomQuestionBankKey(string key) => !string.IsNullOrEmpty(key) && key.StartsWith(BankKeyPrefix, StringComparison.Ordinal);
+
+    /// <summary>取得連機房間可用的科目與自訂題庫選項。</summary>
+    public static List<QuestionSubjectOption> GetQuestionSubjectOptions()
+    {
+        return BuildChoices().Select(choice => new QuestionSubjectOption
+        {
+            key = choice.key,
+            label = choice.name,
+            count = choice.count
+        }).ToList();
+    }
+
+    /// <summary>依指定科目取得固定排序的題目清單，不讀取玩家首頁的個人篩選。</summary>
+    public static List<string> QuestionIdsForSubjects(IEnumerable<string> subjectKeys)
+    {
+        List<string> allQuestions = LoadQuestionNames();
+        HashSet<string> selected = new HashSet<string>(subjectKeys ?? Enumerable.Empty<string>());
+        if (selected.Count == 0 || selected.Contains(AllSubjects))
+            return allQuestions.Distinct().OrderBy(id => id, StringComparer.Ordinal).ToList();
+
+        return allQuestions.Where(id =>
+        {
+            string subject = GetQuestionSubject(id);
+            if (subject == "自訂題庫")
+                return selected.Contains(subject) ||
+                    selected.Contains(BankKeyPrefix + QuestionBank.GetCustomBankIdForQuestion(id));
+            return selected.Contains(subject);
+        }).Distinct().OrderBy(id => id, StringComparer.Ordinal).ToList();
+    }
+
+    public static string QuestionSubjectLabel(string key)
+    {
+        SubjectChoice choice = BuildChoices().FirstOrDefault(item => item.key == key);
+        return string.IsNullOrEmpty(choice.key) ? key : choice.name;
+    }
+
     public static string SelectedSubject
     {
         get

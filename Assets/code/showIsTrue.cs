@@ -78,6 +78,7 @@ public class showIsTrue : MonoBehaviour, IJoyConBackHandler
 
         // 記到做題紀錄（主畫面「做題紀錄」按鈕會列出）
         questionHistory.Add(showImage.currentQuestionName, showImage.ans, showImage.correct);
+        InfinitePracticeMode.ClearOutdoorHunt();
 
         // 答對：把剛才挑戰的怪獸放進背包
         string monster = backpack.pendingMonster;
@@ -128,8 +129,15 @@ public class showIsTrue : MonoBehaviour, IJoyConBackHandler
             questionImage.gameObject.SetActive(false);
             ShowTextQuestion(textQuestion);
         }
+        else if (questionImage != null)
+        {
+            questionImage.texture = null;
+            questionImage.gameObject.SetActive(false);
+        }
         if (questionInfo != null)
-            questionInfo.text = showImage.DescribeQuestion(showImage.currentQuestionName);
+            questionInfo.text = tex == null && textQuestion == null
+                ? "題目圖片無法載入，請更新題庫後再試。"
+                : showImage.DescribeQuestion(showImage.currentQuestionName);
 
         // 點題目卡片放大，點任何地方關閉
         if (zoomImage != null) zoomImage.texture = tex != null ? tex : textFigure;
@@ -209,14 +217,21 @@ public class showIsTrue : MonoBehaviour, IJoyConBackHandler
 
         if (hasFigure)
         {
+            var areaObject = new GameObject("QuestionFigureArea", typeof(RectTransform));
+            areaObject.layer = panel.gameObject.layer;
+            RectTransform figureArea = (RectTransform)areaObject.transform;
+            figureArea.SetParent(panel, false);
+            figureArea.anchorMin = new Vector2(0.06f, 0.03f);
+            figureArea.anchorMax = new Vector2(0.94f, 0.40f);
+            figureArea.offsetMin = Vector2.zero;
+            figureArea.offsetMax = Vector2.zero;
             var figureObject = new GameObject("QuestionFigure", typeof(RectTransform), typeof(RawImage));
             figureObject.layer = panel.gameObject.layer;
             RectTransform figureRect = (RectTransform)figureObject.transform;
-            figureRect.SetParent(panel, false);
-            figureRect.anchorMin = new Vector2(0.06f, 0.03f);
-            figureRect.anchorMax = new Vector2(0.94f, 0.40f);
-            figureRect.offsetMin = Vector2.zero;
-            figureRect.offsetMax = Vector2.zero;
+            figureRect.SetParent(figureArea, false);
+            figureRect.anchorMin = Vector2.zero;
+            figureRect.anchorMax = Vector2.one;
+            figureRect.offsetMin = figureRect.offsetMax = Vector2.zero;
             RawImage raw = figureObject.GetComponent<RawImage>();
             raw.texture = figure;
             raw.raycastTarget = false;

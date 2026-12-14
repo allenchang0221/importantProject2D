@@ -37,6 +37,8 @@ public class startScreen : MonoBehaviour, IJoyConBackHandler
     GameObject nicknameRow;
     InputField nicknameInput;
     Text nicknameError;
+    Text startButtonLabel;
+    Text subtitleLabel;
     RectTransform startButtonRect;
     GameObject keyDialog;
     InputField passphraseInput;
@@ -83,10 +85,15 @@ public class startScreen : MonoBehaviour, IJoyConBackHandler
     void RefreshNicknamePrompt(string nickname)
     {
         bool needsNickname = string.IsNullOrEmpty(nickname);
+        bool resumeHunt = InfinitePracticeMode.HasPendingOutdoorHunt;
         nicknameInput.text = "";
         nicknameError.text = "";
         nicknameRow.SetActive(needsNickname);
         startButtonRect.anchoredPosition = new Vector2(0f, needsNickname ? -78f : -30f);
+        if (startButtonLabel != null)
+            startButtonLabel.text = resumeHunt ? needsNickname ? "設定並繼續狩獵" : "繼續狩獵" : "開始遊戲";
+        if (subtitleLabel != null)
+            subtitleLabel.text = resumeHunt ? "偵測到未完成狩獵，開始後會接續同一題" : "答對題目收服怪獸，打造你的學習圖鑑";
     }
 
     public static void ClearPlayerInputs()
@@ -143,6 +150,7 @@ public class startScreen : MonoBehaviour, IJoyConBackHandler
 
     void EnterHome()
     {
+        if (InfinitePracticeMode.ResumeOutdoorHunt()) return;
         playerControl.playerPos = new Vector2(0f, 0f);
         SceneManager.LoadScene(HomeScene);
     }
@@ -185,8 +193,8 @@ public class startScreen : MonoBehaviour, IJoyConBackHandler
         var title = NewText(card, Application.productName, 76, TextAnchor.MiddleCenter, TextMain);
         Place(title.rectTransform, 0.06f, 0.94f, 0.72f, 0.92f);
 
-        var sub = NewText(card, "答對題目收服怪獸，打造你的學習圖鑑", 30, TextAnchor.MiddleCenter, TextDim);
-        Place(sub.rectTransform, 0.08f, 0.92f, 0.62f, 0.73f);
+        subtitleLabel = NewText(card, "答對題目收服怪獸，打造你的學習圖鑑", 30, TextAnchor.MiddleCenter, TextDim);
+        Place(subtitleLabel.rectTransform, 0.08f, 0.92f, 0.62f, 0.73f);
 
         var nameRow = NewUI("NicknameRow", card);
         Stretch(nameRow);
@@ -205,6 +213,7 @@ public class startScreen : MonoBehaviour, IJoyConBackHandler
 
         // 開始遊戲主按鈕
         var startBtn = NewButton(card, "開始遊戲", Accent, StartGame, 42);
+        startButtonLabel = startBtn.GetComponentInChildren<Text>();
         startButtonRect = (RectTransform)startBtn.transform;
         startButtonRect.anchorMin = startButtonRect.anchorMax = startButtonRect.pivot = new Vector2(0.5f, 0.5f);
         startButtonRect.sizeDelta = new Vector2(560f, 108f);

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using System.Text;
 using UnityEngine;
 using UnityEngine.Events;
 using UnityEngine.EventSystems;
@@ -9,7 +10,7 @@ using UnityEngine.SceneManagement;
 using UnityEngine.UI;
 
 /// <summary>
-/// 做題紀錄：每答完一題（showIsTrue）就記一筆。
+/// 做題紀錄：一般答題結果與連機對戰作答都會記一筆。
 /// 在 home 場景右上角（「圖鑑」下方）顯示「做題紀錄」按鈕，點下列出做過的題目，
 /// 點任一筆可看題目圖片、正確答案和當時的作答。
 /// 這支腳本會在遊戲啟動時自動建立，不需要拖到任何場景上。
@@ -28,6 +29,8 @@ public class questionHistory : MonoBehaviour, IJoyConBackHandler
         public char answer;       // 學生的答案，'Z' = 沒作答
         public char correct;      // 正確答案
         public DateTime time;
+        public string questionText; // 連機自訂題目在離開房間後仍可查看
+        public string figureUrl;
         public bool IsCorrect => answer == correct;
         public bool Answered => answer != 'Z';
     }
@@ -47,7 +50,12 @@ public class questionHistory : MonoBehaviour, IJoyConBackHandler
                     if (f.Length < 4 || f[1].Length == 0 || f[2].Length == 0) continue;
                     long ticks;
                     long.TryParse(f[3], NumberStyles.Integer, CultureInfo.InvariantCulture, out ticks);
-                    records.Add(new Record { question = f[0], answer = f[1][0], correct = f[2][0], time = new DateTime(ticks) });
+                    records.Add(new Record
+                    {
+                        question = f[0], answer = f[1][0], correct = f[2][0], time = new DateTime(ticks),
+                        questionText = f.Length > 4 ? DecodeOptionalField(f[4]) : "",
+                        figureUrl = f.Length > 5 ? DecodeOptionalField(f[5]) : ""
+                    });
                 }
             }
             return records;
@@ -62,11 +70,15 @@ public class questionHistory : MonoBehaviour, IJoyConBackHandler
         return Records.Take(Mathf.Max(0, count)).ToList();
     }
 
-    /// <summary>記錄一次作答（showIsTrue 會呼叫）。最新的放最前面。</summary>
-    public static void Add(string question, char answer, char correct)
+    /// <summary>記錄一次作答。最新的放最前面；連機自訂題可附上離房後保留的文字與圖片網址。</summary>
+    public static void Add(string question, char answer, char correct, string questionText = null, string figureUrl = null)
     {
         if (string.IsNullOrEmpty(question)) return;
-        Records.Insert(0, new Record { question = question, answer = answer, correct = correct, time = DateTime.Now });
+        Records.Insert(0, new Record
+        {
+            question = question, answer = answer, correct = correct, time = DateTime.Now,
+            questionText = LimitSnapshot(questionText, 800), figureUrl = LimitSnapshot(figureUrl, 512)
+        });
         if (Records.Count > MaxRecords) Records.RemoveRange(MaxRecords, Records.Count - MaxRecords);
         Save();
     }
@@ -74,9 +86,25 @@ public class questionHistory : MonoBehaviour, IJoyConBackHandler
     static void Save()
     {
         var lines = records.Select(r => r.question.Replace("\t", " ").Replace("\n", " ") + "\t" + r.answer + "\t" + r.correct + "\t" +
-                                        r.time.Ticks.ToString(CultureInfo.InvariantCulture));
+                                        r.time.Ticks.ToString(CultureInfo.InvariantCulture) + "\t" + EncodeOptionalField(r.questionText) + "\t" + EncodeOptionalField(r.figureUrl));
         PlayerPrefs.SetString(SaveKey, string.Join("\n", lines));
         PlayerPrefs.Save();
+    }
+
+    static string EncodeOptionalField(string value)
+    {
+        return string.IsNullOrEmpty(value) ? "" : Convert.ToBase64String(Encoding.UTF8.GetBytes(value));
+    }
+
+    static string DecodeOptionalField(string value)
+    {
+        try { return string.IsNullOrEmpty(value) ? "" : Encoding.UTF8.GetString(Convert.FromBase64String(value)); }
+        catch { return ""; }
+    }
+
+    static string LimitSnapshot(string value, int maxLength)
+    {
+        return string.IsNullOrEmpty(value) ? "" : value.Length <= maxLength ? value : value.Substring(0, maxLength);
     }
 
     // ───────────── 自動建立 ─────────────
@@ -108,9 +136,11 @@ public class questionHistory : MonoBehaviour, IJoyConBackHandler
     RectTransform listContent;
     ScrollRect scroll;
     Text summaryText, emptyText, detailTitle, detailInfo, detailAnswer, detailMissing, accuracyEmpty, accuracyTitle, accuracyUnit;
-    RawImage detailImage;
+    Text detailFigureStatus;
+    RawImage detailImage, detailFigure;
     UIChart accuracyChart;
     RectTransform detailImageArea;
+    Record showingDetailRecord;
     readonly List<GameObject> rows = new List<GameObject>();
 
     public bool IsJoyConBackAvailable => canvasGO != null && canvasGO.activeInHierarchy &&
@@ -302,17 +332,44 @@ public class questionHistory : MonoBehaviour, IJoyConBackHandler
 
         Texture2D tex = Resources.Load<Texture2D>("electronic/" + r.question);
         QuestionBank.Question textQuestion = QuestionBank.Get(r.question);
+        string questionBody = !string.IsNullOrWhiteSpace(r.questionText)
+            ? r.questionText
+            : textQuestion != null ? QuestionBank.FormatForDisplay(textQuestion) : "";
+        string figureUrl = !string.IsNullOrWhiteSpace(r.figureUrl)
+            ? r.figureUrl
+            : textQuestion != null ? textQuestion.figureUrl : "";
+        Texture2D figure = !string.IsNullOrWhiteSpace(r.figureUrl)
+            ? QuestionBank.LoadCachedRemoteFigure(figureUrl)
+            : textQuestion != null ? QuestionBank.LoadFigure(textQuestion) ?? QuestionBank.LoadCachedRemoteFigure(figureUrl) : null;
+        bool hasFigure = tex == null && (figure != null || !string.IsNullOrEmpty(figureUrl));
+        showingDetailRecord = r;
         detailImage.texture = tex;
         detailImage.gameObject.SetActive(tex != null);
         detailMissing.gameObject.SetActive(tex == null);
-        if (tex == null && textQuestion != null)
+        detailFigure.texture = figure;
+        detailFigure.gameObject.SetActive(hasFigure && figure != null);
+        detailFigureStatus.gameObject.SetActive(hasFigure && figure == null);
+        if (hasFigure)
         {
-            detailMissing.text = QuestionBank.FormatForDisplay(textQuestion);
+            detailMissing.rectTransform.anchorMin = new Vector2(0f, 0f);
+            detailMissing.rectTransform.anchorMax = new Vector2(0.60f, 1f);
+            detailMissing.rectTransform.offsetMin = new Vector2(36f, 28f);
+            detailMissing.rectTransform.offsetMax = new Vector2(-10f, -28f);
+            detailFigureStatus.text = "圖片載入中…";
+        }
+        else
+        {
+            detailMissing.rectTransform.anchorMin = Vector2.zero;
+            detailMissing.rectTransform.anchorMax = Vector2.one;
+            detailMissing.rectTransform.offsetMin = Vector2.zero;
+            detailMissing.rectTransform.offsetMax = Vector2.zero;
+        }
+        if (tex == null && !string.IsNullOrWhiteSpace(questionBody))
+        {
+            detailMissing.text = questionBody;
             detailMissing.fontSize = 30;
             detailMissing.alignment = TextAnchor.UpperLeft;
             detailMissing.color = new Color32(67, 48, 34, 255);
-            detailMissing.rectTransform.offsetMin = new Vector2(48f, 40f);
-            detailMissing.rectTransform.offsetMax = new Vector2(-48f, -40f);
         }
         else if (tex == null)
         {
@@ -330,6 +387,30 @@ public class questionHistory : MonoBehaviour, IJoyConBackHandler
             Canvas.ForceUpdateCanvases();
             UIFit.FitRawImage(detailImage, tex, 2.2f);
         }
+        else if (figure != null)
+        {
+            Canvas.ForceUpdateCanvases();
+            UIFit.FitRawImage(detailFigure, figure, 2.2f);
+        }
+        else if (hasFigure)
+        {
+            StartCoroutine(LoadHistoryFigure(figureUrl, r));
+        }
+    }
+
+    System.Collections.IEnumerator LoadHistoryFigure(string url, Record record)
+    {
+        yield return QuestionBank.LoadRemoteFigure(url, loaded =>
+        {
+            if (loaded == null || showingDetailRecord != record || detailGO == null || !detailGO.activeSelf) return;
+            detailFigure.texture = loaded;
+            detailFigure.gameObject.SetActive(true);
+            detailFigureStatus.gameObject.SetActive(false);
+            Canvas.ForceUpdateCanvases();
+            UIFit.FitRawImage(detailFigure, loaded, 2.2f);
+        });
+        if (showingDetailRecord == record && detailFigureStatus != null && detailFigureStatus.gameObject.activeSelf)
+            detailFigureStatus.text = "圖片無法載入";
     }
 
     // ───────────── 建立 UI ─────────────
@@ -509,6 +590,18 @@ public class questionHistory : MonoBehaviour, IJoyConBackHandler
         detailImageArea.offsetMin = new Vector2(24f, 24f); detailImageArea.offsetMax = new Vector2(-24f, -24f);
         detailImage = NewUI("image", detailImageArea).gameObject.AddComponent<RawImage>();
         detailImage.raycastTarget = false;
+
+        RectTransform figureFrame = NewUI("SavedFigureArea", detailImageArea);
+        figureFrame.anchorMin = new Vector2(0.62f, 0.04f);
+        figureFrame.anchorMax = new Vector2(0.98f, 0.96f);
+        figureFrame.offsetMin = figureFrame.offsetMax = Vector2.zero;
+        RectTransform figureRect = NewUI("SavedFigure", figureFrame);
+        Stretch(figureRect);
+        detailFigure = figureRect.gameObject.AddComponent<RawImage>();
+        detailFigure.raycastTarget = false;
+        detailFigureStatus = NewText(figureFrame, "", 22, TextAnchor.MiddleCenter, TextDim);
+        Stretch(detailFigureStatus.rectTransform);
+        detailFigureStatus.gameObject.SetActive(false);
 
         detailMissing = NewText(area, "這題的圖片已經從題庫移除", 34, TextAnchor.MiddleCenter, new Color(0.4f, 0.4f, 0.45f, 1f));
         Place(detailMissing.rectTransform, 0f, 1f, 0f, 1f, 0f, 0f);
