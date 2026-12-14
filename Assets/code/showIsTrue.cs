@@ -45,7 +45,7 @@ public class showIsTrue : MonoBehaviour, IJoyConBackHandler
     [Header("繼續")]
     public Button continueButton;
     public string nextScene = "outDoor";
-    [Tooltip("背包超過這個數量時，按繼續會回到主畫面")]
+    [Tooltip("背包達到這個數量時立即回家")]
     public int MaxBackpackItems = 6;
     public string homeScene = "home";
 
@@ -80,13 +80,16 @@ public class showIsTrue : MonoBehaviour, IJoyConBackHandler
         questionHistory.Add(showImage.currentQuestionName, showImage.ans, showImage.correct);
 
         // 答對：把剛才挑戰的怪獸放進背包
-        if (isCorrect && backpack.pendingMonster != null)
-        {
-            bool isNew = !monsterBook.IsCaught(backpack.pendingMonster);
-            backpack.Add(backpack.pendingMonster);
-            capturePopup.Show(backpack.pendingMonster, isNew);   // 抓捕只檢查進入時金幣門檻，不再從答題獎勵扣款。
-        }
+        string monster = backpack.pendingMonster;
         backpack.pendingMonster = null;
+        if (monster != null && ReturnHomeIfFull()) return;
+        if (isCorrect && monster != null)
+        {
+            bool isNew = !monsterBook.IsCaught(monster);
+            backpack.Add(monster);
+            if (ReturnHomeIfFull()) return;
+            capturePopup.Show(monster, isNew);
+        }
 
         if (text != null)
         {
@@ -455,14 +458,15 @@ public class showIsTrue : MonoBehaviour, IJoyConBackHandler
             return;
         }
 
-        // 背包超過 6 隻怪獸：回到主畫面（home）
-        if (backpack.Items.Count > MaxBackpackItems)
-        {
-            playerControl.playerPos = new Vector2(0, 23);   // 和 gotoOutDoor 回家時的出生點一致
-            SceneManager.LoadScene(homeScene);
-            return;
-        }
+        if (!ReturnHomeIfFull()) SceneManager.LoadScene(nextScene);
+    }
 
-        SceneManager.LoadScene(nextScene);
+    bool ReturnHomeIfFull()
+    {
+        if (backpack.Items.Count < MaxBackpackItems) return false;
+        leaving = true;
+        playerControl.playerPos = new Vector2(0, 23);
+        SceneManager.LoadScene(homeScene);
+        return true;
     }
 }

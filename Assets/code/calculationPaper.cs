@@ -133,9 +133,7 @@ public sealed class calculationPaper : MonoBehaviour, IJoyConBackHandler
         paperTexture.filterMode = FilterMode.Bilinear;
         paperTexture.wrapMode = TextureWrapMode.Clamp;
         pixels = new Color32[TextureWidth * TextureHeight];
-        for (int i = 0; i < pixels.Length; i++) pixels[i] = ClearPixel;
-        paperTexture.SetPixels32(pixels);
-        paperTexture.Apply(false, false);
+        ClearPaper();
 
         RectTransform inkRect = NewRect("Ink", paperRect);
         Stretch(inkRect);
@@ -148,7 +146,7 @@ public sealed class calculationPaper : MonoBehaviour, IJoyConBackHandler
         dragArea.anchorMin = dragArea.anchorMax = new Vector2(0f, 1f);
         dragArea.pivot = new Vector2(0f, 1f);
         dragArea.anchoredPosition = new Vector2(18f, -8f);
-        dragArea.sizeDelta = new Vector2(560f, 72f);
+        dragArea.sizeDelta = new Vector2(440f, 72f);
         dragArea.gameObject.AddComponent<Image>().color = new Color(1f, 1f, 1f, 0.01f);
         dragArea.gameObject.AddComponent<calculationPaperDragHandle>().Initialize(panel, canvas);
 
@@ -158,9 +156,11 @@ public sealed class calculationPaper : MonoBehaviour, IJoyConBackHandler
         title.rectTransform.offsetMax = new Vector2(-12f, 0f);
 
         pencilButton = NewButton(panel, "\u925b\u7b46", ChoosePencil, font);
-        PlaceTopRight(pencilButton, -350f, 18f, new Vector2(148f, 54f));
+        PlaceTopRight(pencilButton, -410f, 18f, new Vector2(148f, 54f));
         eraserButton = NewButton(panel, "\u6a61\u76ae\u64e6", ChooseEraser, font);
-        PlaceTopRight(eraserButton, -190f, 18f, new Vector2(148f, 54f));
+        PlaceTopRight(eraserButton, -250f, 18f, new Vector2(148f, 54f));
+        Button clear = NewButton(panel, "\u6e05\u9664", ClearPaper, font);
+        PlaceTopRight(clear, -90f, 18f, new Vector2(148f, 54f));
         Button close = NewButton(panel, "X", ClosePaper, font);
         PlaceTopRight(close, -26f, 18f, new Vector2(52f, 54f));
 
@@ -304,6 +304,16 @@ public sealed class calculationPaper : MonoBehaviour, IJoyConBackHandler
                 if (ellipse <= 1f) pixels[py * TextureWidth + px] = color;
             }
         }
+    }
+
+    void ClearPaper()
+    {
+        mouseStrokeActive = false;
+        touchStrokeActive = false;
+        activeFingerId = -1;
+        System.Array.Clear(pixels, 0, pixels.Length);
+        paperTexture.SetPixels32(pixels);
+        paperTexture.Apply(false, false);
     }
 
     void TogglePaper() { panelObject.SetActive(!panelObject.activeSelf); }

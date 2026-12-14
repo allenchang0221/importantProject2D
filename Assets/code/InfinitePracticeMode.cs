@@ -195,6 +195,19 @@ public sealed class InfinitePracticeMode : MonoBehaviour, IJoyConBackHandler
         return true;
     }
 
+    public static void CreditCoins(int amount)
+    {
+        if (amount <= 0) return;
+        long total = (long)Coins + amount;
+        PlayerPrefs.SetInt(CoinSaveKey, total > int.MaxValue ? int.MaxValue : (int)total);
+        PlayerPrefs.Save();
+        if (instance != null)
+        {
+            instance.lastRewardMessage = null;
+            instance.RefreshCoinLabels();
+        }
+    }
+
     public static void AwardAnswer(bool isCorrect, bool answered)
     {
         int balance = Coins;

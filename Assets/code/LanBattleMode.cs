@@ -19,6 +19,7 @@ public sealed class LanBattleMode : MonoBehaviour, IJoyConBackHandler
     const string AdviceStatueName = "PF Props - Statue 01";
     const int MatchSeconds = 60;
     const int NetworkPort = 45831;
+    const int StakeAmount = 500;
     const float InteractionDistance = 2.6f;
 
     static LanBattleMode instance;
@@ -27,6 +28,7 @@ public sealed class LanBattleMode : MonoBehaviour, IJoyConBackHandler
     static readonly Color TextColor = new Color32(255, 238, 203, 255);
 
     Transform battleStatue;
+    Transform wagerStatue;
     Transform player;
     Camera sceneCamera;
     GameObject canvasObject;
@@ -35,9 +37,14 @@ public sealed class LanBattleMode : MonoBehaviour, IJoyConBackHandler
     RectTransform statueButtonRect;
     GameObject statueHintObject;
     RectTransform statueHintRect;
+    GameObject wagerStatueButtonObject;
+    RectTransform wagerStatueButtonRect;
+    GameObject wagerStatueHintObject;
+    RectTransform wagerStatueHintRect;
     GameObject lobbyPanel;
     GameObject battlePanel;
     Text lobbyNickname;
+    Text lobbyTitle;
     Text lobbySelection;
     InputField addressInput;
     Text hostAddressText;
@@ -65,6 +72,12 @@ public sealed class LanBattleMode : MonoBehaviour, IJoyConBackHandler
     bool localFinished;
     bool remoteFinished;
     bool resultShown;
+    bool localStakePaid;
+    bool localStakeReady;
+    bool remoteStakeReady;
+    bool matchStarted;
+    bool wagerSettled;
+    bool wageredMatch;
 
     public static bool IsBlockingPlayer => instance != null &&
         ((instance.lobbyPanel != null && instance.lobbyPanel.activeSelf) ||
@@ -115,6 +128,7 @@ public sealed class LanBattleMode : MonoBehaviour, IJoyConBackHandler
     void OnSceneLoaded(Scene scene, LoadSceneMode mode)
     {
         battleStatue = null;
+        wagerStatue = null;
         player = null;
         bool inHome = scene.name == HomeScene;
         if (canvasObject != null) canvasObject.SetActive(inHome || IsBlockingPlayer);
@@ -122,6 +136,7 @@ public sealed class LanBattleMode : MonoBehaviour, IJoyConBackHandler
 
         GameObject source = GameObject.Find(AdviceStatueName);
         GameObject playerObject = GameObject.Find("player");
+        GameObject wagerSource = GameObject.Find("Courtyard Statue");
         if (source == null || playerObject == null) return;
         // 左上石像與左下石像的底座對齊。
         Vector3 statueBase = source.transform.position;
@@ -132,9 +147,12 @@ public sealed class LanBattleMode : MonoBehaviour, IJoyConBackHandler
         SpriteRenderer statueSprite = battleStatue.GetComponent<SpriteRenderer>();
         if (statueSprite != null) statueSprite.sortingOrder++;
         player = playerObject.transform;
+        wagerStatue = wagerSource != null ? wagerSource.transform : null;
         sceneCamera = Camera.main;
         if (statueButtonObject != null) statueButtonObject.SetActive(false);
         if (statueHintObject != null) statueHintObject.SetActive(false);
+        if (wagerStatueButtonObject != null) wagerStatueButtonObject.SetActive(false);
+        if (wagerStatueHintObject != null) wagerStatueHintObject.SetActive(false);
     }
 
     void Update()
@@ -167,57 +185,85 @@ public sealed class LanBattleMode : MonoBehaviour, IJoyConBackHandler
 
     void BuildStatuePrompt()
     {
-        statueButtonRect = NewRect("LanBattleStatueButton", canvasObject.transform);
-        Place(statueButtonRect, new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(420f, 78f));
-        Image buttonImage = statueButtonRect.gameObject.AddComponent<Image>();
+        BuildStatuePrompt("LanBattleStatue", "區域網路對戰", OpenLobby,
+            out statueButtonRect, out statueButtonObject, out statueHintRect, out statueHintObject);
+        BuildStatuePrompt("WagerStatue", $"區域網路對戰｜押 {StakeAmount:N0}", OpenWagerLobby,
+            out wagerStatueButtonRect, out wagerStatueButtonObject, out wagerStatueHintRect, out wagerStatueHintObject);
+    }
+
+    void BuildStatuePrompt(string prefix, string label, UnityEngine.Events.UnityAction action,
+        out RectTransform buttonRect, out GameObject buttonObject,
+        out RectTransform hintRect, out GameObject hintObject)
+    {
+        buttonRect = NewRect(prefix + "Button", canvasObject.transform);
+        Place(buttonRect, new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(420f, 78f));
+        Image buttonImage = buttonRect.gameObject.AddComponent<Image>();
         buttonImage.color = PanelColor;
-        Button button = statueButtonRect.gameObject.AddComponent<Button>();
+        Button button = buttonRect.gameObject.AddComponent<Button>();
         button.targetGraphic = buttonImage;
-        button.onClick.AddListener(OpenLobby);
-        Outline buttonOutline = statueButtonRect.gameObject.AddComponent<Outline>();
+        button.onClick.AddListener(action);
+        Outline buttonOutline = buttonRect.gameObject.AddComponent<Outline>();
         buttonOutline.effectColor = AccentColor;
         buttonOutline.effectDistance = new Vector2(3f, -3f);
-        Text buttonText = NewText(statueButtonRect, "區域網路對戰", 28, TextAnchor.MiddleCenter, TextColor);
+        Text buttonText = NewText(buttonRect, label, 27, TextAnchor.MiddleCenter, TextColor);
         Stretch(buttonText.rectTransform);
-        statueButtonObject = statueButtonRect.gameObject;
+        buttonObject = buttonRect.gameObject;
 
-        statueHintRect = NewRect("LanBattleStatueHint", canvasObject.transform);
-        Place(statueHintRect, new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(110f, 42f));
-        Image hintImage = statueHintRect.gameObject.AddComponent<Image>();
+        hintRect = NewRect(prefix + "Hint", canvasObject.transform);
+        Place(hintRect, new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(110f, 42f));
+        Image hintImage = hintRect.gameObject.AddComponent<Image>();
         hintImage.color = PanelColor;
         hintImage.raycastTarget = false;
-        Outline hintOutline = statueHintRect.gameObject.AddComponent<Outline>();
+        Outline hintOutline = hintRect.gameObject.AddComponent<Outline>();
         hintOutline.effectColor = AccentColor;
         hintOutline.effectDistance = new Vector2(3f, -3f);
-        Text hintText = NewText(statueHintRect, "...", 24, TextAnchor.MiddleCenter, AccentColor);
+        Text hintText = NewText(hintRect, "...", 24, TextAnchor.MiddleCenter, AccentColor);
         Stretch(hintText.rectTransform);
-        statueHintObject = statueHintRect.gameObject;
+        hintObject = hintRect.gameObject;
     }
 
     void UpdateStatuePrompt()
     {
-        if (battleStatue == null || player == null || lobbyPanel.activeSelf || battlePanel.activeSelf) return;
-        if (sceneCamera == null) sceneCamera = Camera.main;
-        if (sceneCamera == null) return;
+        UpdateStatuePrompt(battleStatue, statueButtonRect, statueButtonObject, statueHintRect, statueHintObject);
+        UpdateStatuePrompt(wagerStatue, wagerStatueButtonRect, wagerStatueButtonObject, wagerStatueHintRect, wagerStatueHintObject);
+    }
 
-        bool near = Vector2.Distance(player.position, battleStatue.position) <= InteractionDistance;
-        Renderer statueRenderer = battleStatue.GetComponentInChildren<Renderer>();
+    void UpdateStatuePrompt(Transform statue, RectTransform buttonRect, GameObject buttonObject,
+        RectTransform hintRect, GameObject hintObject)
+    {
+        if (buttonObject == null || hintObject == null) return;
+        if (statue == null || player == null || lobbyPanel.activeSelf || battlePanel.activeSelf)
+        {
+            buttonObject.SetActive(false);
+            hintObject.SetActive(false);
+            return;
+        }
+        if (sceneCamera == null) sceneCamera = Camera.main;
+        if (sceneCamera == null)
+        {
+            buttonObject.SetActive(false);
+            hintObject.SetActive(false);
+            return;
+        }
+
+        bool near = Vector2.Distance(player.position, statue.position) <= InteractionDistance;
+        Renderer statueRenderer = statue.GetComponentInChildren<Renderer>();
         Vector3 worldPoint = statueRenderer != null
-            ? new Vector3(statueRenderer.bounds.center.x, statueRenderer.bounds.max.y + 0.4f, battleStatue.position.z)
-            : battleStatue.position + Vector3.up * 1.8f;
+            ? new Vector3(statueRenderer.bounds.center.x, statueRenderer.bounds.max.y + 0.4f, statue.position.z)
+            : statue.position + Vector3.up * 1.8f;
         Vector3 screenPoint = sceneCamera.WorldToScreenPoint(worldPoint);
         Vector3 viewport = sceneCamera.WorldToViewportPoint(worldPoint);
         bool onScreen = screenPoint.z > 0f && viewport.x >= 0f && viewport.x <= 1f && viewport.y >= 0f && viewport.y <= 1f;
         bool showButton = onScreen && near;
         bool showHint = onScreen && !near;
-        statueButtonObject.SetActive(showButton);
-        statueHintObject.SetActive(showHint);
+        buttonObject.SetActive(showButton);
+        hintObject.SetActive(showHint);
         if (!onScreen) return;
 
         Vector2 local;
         if (!RectTransformUtility.ScreenPointToLocalPointInRectangle(canvasRect, screenPoint, null, out local)) return;
         Rect bounds = canvasRect.rect;
-        RectTransform prompt = showButton ? statueButtonRect : statueHintRect;
+        RectTransform prompt = showButton ? buttonRect : hintRect;
         float halfWidth = prompt.rect.width * 0.5f;
         float halfHeight = prompt.rect.height * 0.5f;
         local.y += halfHeight + 14f;
@@ -229,7 +275,8 @@ public sealed class LanBattleMode : MonoBehaviour, IJoyConBackHandler
     void BuildLobbyPanel()
     {
         lobbyPanel = BuildDialogBase("LanBattleLobby", new Vector2(1080f, 740f), out RectTransform card);
-        NewText(card, "區域網路對戰", 42, TextAnchor.MiddleCenter, TextColor).rectTransform.anchoredPosition = new Vector2(0f, 300f);
+        lobbyTitle = NewText(card, "區域網路對戰", 42, TextAnchor.MiddleCenter, TextColor);
+        lobbyTitle.rectTransform.anchoredPosition = new Vector2(0f, 300f);
 
         lobbyNickname = NewText(card, "", 30, TextAnchor.MiddleCenter, AccentColor);
         lobbyNickname.supportRichText = false;
@@ -397,8 +444,15 @@ public sealed class LanBattleMode : MonoBehaviour, IJoyConBackHandler
         return text;
     }
 
-    void OpenLobby()
+    void OpenLobby() => OpenLobby(false);
+
+    void OpenWagerLobby() => OpenLobby(true);
+
+    void OpenLobby(bool useWager)
     {
+        wageredMatch = useWager;
+        ResetWager();
+        lobbyTitle.text = wageredMatch ? "區域網路下注對戰" : "區域網路對戰";
         string nickname = PlayerNickname.Current;
         lobbyNickname.text = string.IsNullOrEmpty(nickname) ? "尚未設定暱稱" : "玩家暱稱　" + nickname;
         if (LanBattleTransport.IsRunning)
@@ -409,7 +463,11 @@ public sealed class LanBattleMode : MonoBehaviour, IJoyConBackHandler
         }
         addressInput.text = "";
         hostAddressText.text = "同一個 Wi-Fi 的玩家可輸入本機 IP 加入";
-        lobbyStatusText.text = "雙方各自使用在首頁勾選的題庫。";
+        lobbyStatusText.text = wageredMatch
+            ? CoinsCanEnter()
+                ? $"雙方各押注 {StakeAmount:N0} 金幣，勝者取得全部 {StakeAmount * 2:N0} 金幣，平手退還押金。"
+                : $"金幣不足。下注對戰需先準備 {StakeAmount:N0} 金幣。"
+            : "雙方使用各自在首頁勾選的題庫，答對題數較多者獲勝。";
         // 房主與加入者只讀本機選擇。共用的亂數種子只決定抽題順序。
         questionPool = homeSubjectSelector.SelectedQuestionIds()
             .Distinct().OrderBy(id => id, StringComparer.Ordinal).ToList();
@@ -430,8 +488,14 @@ public sealed class LanBattleMode : MonoBehaviour, IJoyConBackHandler
     void StartHosting()
     {
         if (questionPool.Count == 0) return;
+        if (!CoinsCanEnter())
+        {
+            lobbyStatusText.text = $"金幣不足，下注對戰需要 {StakeAmount:N0} 金幣。";
+            return;
+        }
         string name = RequireNickname();
         if (name == null) return;
+        ResetWager();
         randomSeed = Environment.TickCount ^ Guid.NewGuid().GetHashCode();
         host = true;
         localNickname = name;
@@ -440,7 +504,7 @@ public sealed class LanBattleMode : MonoBehaviour, IJoyConBackHandler
         remoteFinished = localFinished = resultShown = false;
         try
         {
-            LanBattleTransport.StartHost(name, randomSeed, NetworkPort);
+            LanBattleTransport.StartHost(name, randomSeed, NetworkPort, wageredMatch);
             hostAddressText.text = "房主 IP：" + LanBattleTransport.LocalAddress() + "　（請告訴同 Wi-Fi 的對手）";
             lobbyStatusText.text = "房間已建立，正在等待另一位玩家加入…";
         }
@@ -453,6 +517,11 @@ public sealed class LanBattleMode : MonoBehaviour, IJoyConBackHandler
     void JoinRoom()
     {
         if (questionPool.Count == 0) return;
+        if (!CoinsCanEnter())
+        {
+            lobbyStatusText.text = $"金幣不足，下注對戰需要 {StakeAmount:N0} 金幣。";
+            return;
+        }
         string name = RequireNickname();
         if (name == null) return;
         string address = (addressInput.text ?? "").Trim();
@@ -462,13 +531,14 @@ public sealed class LanBattleMode : MonoBehaviour, IJoyConBackHandler
             lobbyStatusText.text = "請輸入有效的區網 IPv4 位址。";
             return;
         }
+        ResetWager();
         host = false;
         localNickname = name;
         localScore = remoteScore = 0;
         remoteFinished = localFinished = resultShown = false;
         try
         {
-            LanBattleTransport.StartJoin(parsed.ToString(), name, NetworkPort);
+            LanBattleTransport.StartJoin(parsed.ToString(), name, NetworkPort, wageredMatch);
             lobbyStatusText.text = "連線中，請稍候…";
         }
         catch (Exception e)
@@ -491,7 +561,13 @@ public sealed class LanBattleMode : MonoBehaviour, IJoyConBackHandler
                     {
                         opponentNickname = parts[1];
                         int seed = parts.Length >= 3 && int.TryParse(parts[2], out int parsedSeed) ? parsedSeed : randomSeed;
-                        BeginBattle(seed);
+                        randomSeed = seed;
+                        if (parts.Length < 4 || (parts[3] == "1") != wageredMatch)
+                        {
+                            AbortWager("雙方選擇的對戰模式不同，請重新連線。", true);
+                            break;
+                        }
+                        PrepareWageredBattle();
                     }
                     break;
                 case "START":
@@ -499,8 +575,14 @@ public sealed class LanBattleMode : MonoBehaviour, IJoyConBackHandler
                     {
                         int seed;
                         if (!int.TryParse(parts[1], out seed)) seed = Environment.TickCount;
+                        randomSeed = seed;
                         opponentNickname = PlayerNickname.Normalize(LanBattleTransport.Decode(parts[2]));
-                        BeginBattle(seed);
+                        if (parts.Length < 4 || (parts[3] == "1") != wageredMatch)
+                        {
+                            AbortWager("雙方選擇的對戰模式不同，請重新連線。", true);
+                            break;
+                        }
+                        PrepareWageredBattle();
                     }
                     break;
                 case "SCORE":
@@ -509,6 +591,30 @@ public sealed class LanBattleMode : MonoBehaviour, IJoyConBackHandler
                         remoteScore = Mathf.Max(0, score);
                         RefreshScoreText();
                     }
+                    break;
+                case "READY":
+                    if (parts.Length >= 2 && parts[1] == "1")
+                    {
+                        remoteStakeReady = true;
+                        if (host && localStakeReady && !matchStarted)
+                        {
+                            LanBattleTransport.SendMatch();
+                            BeginBattle(randomSeed);
+                        }
+                    }
+                    else
+                    {
+                        AbortWager(wageredMatch
+                            ? $"對戰取消，有玩家金幣不足，押注需 {StakeAmount:N0} 金幣。"
+                            : "對戰取消，請重新連線。", true);
+                    }
+                    break;
+                case "MATCH":
+                    if (!host && localStakeReady && remoteStakeReady && !matchStarted)
+                        BeginBattle(randomSeed);
+                    break;
+                case "CANCEL":
+                    AbortWager(wageredMatch ? "對戰取消，已退還已扣押金。" : "對戰取消。", false);
                     break;
                 case "REMOTE_DONE":
                     if (parts.Length >= 2 && int.TryParse(parts[1], out int finalRemote)) remoteScore = Mathf.Max(0, finalRemote);
@@ -526,11 +632,30 @@ public sealed class LanBattleMode : MonoBehaviour, IJoyConBackHandler
                     break;
                 case "ERROR":
                     string error = parts.Length > 1 ? LanBattleTransport.Decode(parts[1]) : "連線錯誤";
-                    if (lobbyPanel.activeSelf) lobbyStatusText.text = "連線失敗：" + error;
-                    if (battlePanel.activeSelf) battleStatusText.text = "連線中斷";
+                    if (lobbyPanel.activeSelf)
+                    {
+                        lobbyStatusText.text = "連線失敗：" + error;
+                        CancelUnfinishedWager("連線失敗，押金已退還。", false);
+                    }
+                    if (battlePanel.activeSelf)
+                    {
+                        if (!resultShown) battleStatusText.text = "連線中斷";
+                        CancelUnfinishedWager("連線中斷，本次押金已退還。", false);
+                    }
                     break;
                 case "DISCONNECTED":
-                    if (battleStatusText != null) battleStatusText.text = "對手已離線";
+                    if (lobbyPanel.activeSelf && localStakePaid)
+                    {
+                        CancelUnfinishedWager("對手離線，押金已退還。", false);
+                        lobbyStatusText.text = "對手離線，押金已退還。";
+                    }
+                    if (battlePanel.activeSelf)
+                    {
+                        if (localStakePaid && !wagerSettled)
+                            CancelUnfinishedWager("對手離線，本次押金已退還。", false);
+                        else if (!resultShown)
+                            battleStatusText.text = "對手已離線";
+                    }
                     break;
             }
         }
@@ -538,6 +663,7 @@ public sealed class LanBattleMode : MonoBehaviour, IJoyConBackHandler
 
     void BeginBattle(int seed)
     {
+        matchStarted = true;
         randomSeed = seed;
         localScore = remoteScore = 0;
         remoteFinished = localFinished = resultShown = false;
@@ -552,7 +678,9 @@ public sealed class LanBattleMode : MonoBehaviour, IJoyConBackHandler
         battlePlaying = true;
         endAt = Time.unscaledTime + MatchSeconds;
         resultText.text = "";
-        battleStatusText.text = "答對題數多者獲勝";
+        battleStatusText.text = wageredMatch
+            ? $"押 {StakeAmount:N0}，勝者得 {StakeAmount * 2:N0}"
+            : "答對題數多者獲勝";
         RefreshScoreText();
         LanBattleTransport.SendScore(0);
         LoadNextQuestion();
@@ -738,8 +866,27 @@ public sealed class LanBattleMode : MonoBehaviour, IJoyConBackHandler
         battlePlaying = false;
         localFinished = true;
         resultShown = true;
-        string outcome = localScore > remoteScore ? "你獲勝！"
-            : localScore < remoteScore ? "對手獲勝。" : "平手。";
+        string outcome;
+        if (!wageredMatch)
+        {
+            outcome = localScore > remoteScore ? "你獲勝！"
+                : localScore < remoteScore ? "對手獲勝。" : "平手。";
+        }
+        else if (localScore > remoteScore)
+        {
+            SettleWager(StakeAmount * 2);
+            outcome = $"你獲勝，拿回全部 {StakeAmount * 2:N0} 金幣！";
+        }
+        else if (localScore < remoteScore)
+        {
+            SettleWager(0);
+            outcome = "對手獲勝，你的押注由對手取得。";
+        }
+        else
+        {
+            SettleWager(StakeAmount);
+            outcome = $"平手，退還各自的 {StakeAmount:N0} 金幣。";
+        }
         resultText.text = outcome + "　" + localNickname + " " + localScore + " 題　／　" + opponentNickname + " " + remoteScore + " 題";
         battleStatusText.text = "對戰結束";
         timerText.text = "00:00";
@@ -754,6 +901,7 @@ public sealed class LanBattleMode : MonoBehaviour, IJoyConBackHandler
 
     void CloseDialog()
     {
+        CancelUnfinishedWager("對戰已離開，押金已退還。", false);
         if (LanBattleTransport.IsRunning) LanBattleTransport.SendQuit();
         LanBattleTransport.Stop();
         battlePlaying = false;
@@ -764,7 +912,86 @@ public sealed class LanBattleMode : MonoBehaviour, IJoyConBackHandler
         {
             if (statueButtonObject != null) statueButtonObject.SetActive(false);
             if (statueHintObject != null) statueHintObject.SetActive(false);
+            if (wagerStatueButtonObject != null) wagerStatueButtonObject.SetActive(false);
+            if (wagerStatueHintObject != null) wagerStatueHintObject.SetActive(false);
         }
+    }
+
+    bool CoinsCanEnter() => !wageredMatch || InfinitePracticeMode.Coins >= StakeAmount;
+
+    void ResetWager()
+    {
+        localStakePaid = false;
+        localStakeReady = false;
+        remoteStakeReady = false;
+        matchStarted = false;
+        wagerSettled = false;
+    }
+
+    void PrepareWageredBattle()
+    {
+        if (localStakeReady || wagerSettled) return;
+        if (!wageredMatch)
+        {
+            localStakeReady = true;
+            lobbyStatusText.text = "連線完成，準備開始對戰…";
+            LanBattleTransport.SendReady(true);
+            return;
+        }
+        localStakeReady = InfinitePracticeMode.TrySpendCoins(StakeAmount);
+        if (localStakeReady)
+        {
+            localStakePaid = true;
+            lobbyStatusText.text = $"已扣除 {StakeAmount:N0} 金幣，等待對手確認押注…";
+            LanBattleTransport.SendReady(true);
+        }
+        else
+        {
+            lobbyStatusText.text = $"金幣不足，無法支付 {StakeAmount:N0} 金幣押注。";
+            LanBattleTransport.SendReady(false);
+        }
+    }
+
+    void AbortWager(string message, bool notifyPeer)
+    {
+        CancelUnfinishedWager(message, notifyPeer);
+        if (LanBattleTransport.IsRunning) LanBattleTransport.Stop();
+        battlePlaying = false;
+        ClearQuestion();
+        if (battlePanel != null) battlePanel.SetActive(false);
+        if (lobbyPanel != null)
+        {
+            lobbyPanel.SetActive(true);
+            if (lobbyStatusText != null) lobbyStatusText.text = message;
+        }
+    }
+
+    void CancelUnfinishedWager(string message, bool notifyPeer)
+    {
+        if (notifyPeer && LanBattleTransport.IsRunning) LanBattleTransport.SendCancel();
+        bool refunded = false;
+        if (localStakePaid && !wagerSettled)
+        {
+            InfinitePracticeMode.CreditCoins(StakeAmount);
+            localStakePaid = false;
+            refunded = true;
+        }
+        if (refunded)
+        {
+            if (resultText != null && battlePanel != null && battlePanel.activeSelf)
+                resultText.text = message;
+            if (battleStatusText != null && battlePanel != null && battlePanel.activeSelf)
+                battleStatusText.text = message;
+        }
+        battlePlaying = false;
+    }
+
+    void SettleWager(int payout)
+    {
+        if (wagerSettled || !localStakePaid) return;
+        wagerSettled = true;
+        localStakePaid = false;
+        if (payout > 0) InfinitePracticeMode.CreditCoins(payout);
     }
 
     static RectTransform NewRect(string name, Transform parent)
@@ -804,10 +1031,11 @@ public sealed class LanBattleMode : MonoBehaviour, IJoyConBackHandler
         static string hostName;
         static int seed;
         static int port;
+        static bool hostWagered;
 
         public static bool IsRunning { get { lock (sync) return running; } }
 
-        public static void StartHost(string nickname, int matchSeed, int listenPort)
+        public static void StartHost(string nickname, int matchSeed, int listenPort, bool useWager)
         {
             Stop();
             TcpListener newListener = new TcpListener(IPAddress.Any, listenPort);
@@ -822,6 +1050,7 @@ public sealed class LanBattleMode : MonoBehaviour, IJoyConBackHandler
                 hostName = nickname;
                 seed = matchSeed;
                 port = listenPort;
+                hostWagered = useWager;
                 running = true;
                 worker = new Thread(() => HostLoop(newListener, token));
                 worker.IsBackground = true;
@@ -829,7 +1058,7 @@ public sealed class LanBattleMode : MonoBehaviour, IJoyConBackHandler
             }
         }
 
-        public static void StartJoin(string address, string nickname, int listenPort)
+        public static void StartJoin(string address, string nickname, int listenPort, bool useWager)
         {
             Stop();
             TcpClient newClient = new TcpClient();
@@ -842,7 +1071,7 @@ public sealed class LanBattleMode : MonoBehaviour, IJoyConBackHandler
                 hosting = false;
                 port = listenPort;
                 running = true;
-                worker = new Thread(() => JoinLoop(newClient, token, address, nickname));
+                worker = new Thread(() => JoinLoop(newClient, token, address, nickname, useWager));
                 worker.IsBackground = true;
                 worker.Start();
             }
@@ -874,8 +1103,9 @@ public sealed class LanBattleMode : MonoBehaviour, IJoyConBackHandler
                 string[] join = (joinLine ?? "").Split('|');
                 if (join.Length < 2 || join[0] != "JOIN") throw new IOException("對手暱稱無法讀取");
                 string opponent = Decode(join[1]);
-                SendLine("START|" + seed + "|" + Encode(hostName));
-                Enqueue("CONNECTED|" + PlayerNickname.Normalize(opponent) + "|" + seed);
+                bool opponentWagered = join.Length >= 3 && join[2] == "1";
+                SendLine("START|" + seed + "|" + Encode(hostName) + "|" + (hostWagered ? "1" : "0"));
+                Enqueue("CONNECTED|" + PlayerNickname.Normalize(opponent) + "|" + seed + "|" + (opponentWagered ? "1" : "0"));
                 ReadLoop(token);
             }
             catch (Exception e)
@@ -889,18 +1119,18 @@ public sealed class LanBattleMode : MonoBehaviour, IJoyConBackHandler
             }
         }
 
-        static void JoinLoop(TcpClient newClient, int token, string address, string nickname)
+        static void JoinLoop(TcpClient newClient, int token, string address, string nickname, bool useWager)
         {
             try
             {
                 newClient.Connect(address, port);
                 if (!IsCurrent(token)) { newClient.Close(); return; }
                 SetupStreams(newClient);
-                SendLine("JOIN|" + Encode(nickname));
+                SendLine("JOIN|" + Encode(nickname) + "|" + (useWager ? "1" : "0"));
                 string startLine = reader.ReadLine();
                 string[] start = (startLine ?? "").Split('|');
                 if (start.Length < 3 || start[0] != "START") throw new IOException("房主沒有回覆對戰資料");
-                Enqueue("START|" + start[1] + "|" + start[2]);
+                Enqueue("START|" + start[1] + "|" + start[2] + "|" + (start.Length >= 4 ? start[3] : "0"));
                 ReadLoop(token);
             }
             catch (Exception e)
@@ -940,6 +1170,9 @@ public sealed class LanBattleMode : MonoBehaviour, IJoyConBackHandler
                 if (parts[0] == "SCORE" && parts.Length >= 2) Enqueue(line);
                 else if (parts[0] == "DONE" && parts.Length >= 2) Enqueue("REMOTE_DONE|" + parts[1]);
                 else if (parts[0] == "RESULT" && parts.Length >= 3) Enqueue(line);
+                else if (parts[0] == "READY" && parts.Length >= 2) Enqueue(line);
+                else if (parts[0] == "MATCH") Enqueue(line);
+                else if (parts[0] == "CANCEL") Enqueue(line);
                 else if (parts[0] == "QUIT") break;
             }
         }
@@ -947,6 +1180,9 @@ public sealed class LanBattleMode : MonoBehaviour, IJoyConBackHandler
         public static void SendScore(int value) => SendLine("SCORE|" + Mathf.Max(0, value));
         public static void SendDone(int value) => SendLine("DONE|" + Mathf.Max(0, value));
         public static void SendResult(int hostScore, int guestScore) => SendLine("RESULT|" + hostScore + "|" + guestScore);
+        public static void SendReady(bool ready) => SendLine("READY|" + (ready ? "1" : "0"));
+        public static void SendMatch() => SendLine("MATCH");
+        public static void SendCancel() => SendLine("CANCEL");
         public static void SendQuit() => SendLine("QUIT");
 
         static void SendLine(string line)
