@@ -125,6 +125,8 @@ public class saveCode : MonoBehaviour, IJoyConBackHandler
     /// <summary>清除所有本機玩家資料與純文字金鑰；保留 gemini_key.enc 加密檔。</summary>
     public static bool ClearRecords()
     {
+        // 題庫存在獨立檔案，需在清除玩家設定檔識別碼之前處理。
+        CustomQuestionBankStore.ClearForPlayerReset();
         PlayerPrefs.DeleteAll();
         PlayerPrefs.Save();
         homeSubjectSelector.ResetForPlayerDataClear();
@@ -134,7 +136,11 @@ public class saveCode : MonoBehaviour, IJoyConBackHandler
         createMonster.monstersPos.Clear();
         studyGuard.ClearForPlayerReset();
         startScreen.ClearPlayerInputs();
+        return ClearPlaintextKey();
+    }
 
+    static bool ClearPlaintextKey()
+    {
         bool plaintextKeyCleared = true;
         try
         {
@@ -212,6 +218,7 @@ public class saveCode : MonoBehaviour, IJoyConBackHandler
     InputField codeField;
     Text summaryText, copyLabel;
     string currentCode = "";
+    string customQuestionsAtPreview;
     float copiedUntil;
     bool clearedThisOpen;
 
@@ -276,6 +283,7 @@ public class saveCode : MonoBehaviour, IJoyConBackHandler
         {
             var d = Collect();
             currentCode = Encode(d);
+            customQuestionsAtPreview = d.customQuestions;
             codeField.text = currentCode;
             summaryText.text = DataSummary(d) +
                 $"\n代碼長度 {currentCode.Length} 字\n<color=#{ColorUtility.ToHtmlStringRGB(TextDim)}>產生時間 {d.created}</color>";
@@ -296,6 +304,7 @@ public class saveCode : MonoBehaviour, IJoyConBackHandler
 
     void ClosePanel()
     {
+        customQuestionsAtPreview = null;
         uiLayoutFix.BringToFront(canvasGO, false);   // 開著的視窗蓋在其他按鈕上面
         if (panelGO != null) panelGO.SetActive(false);
     }
@@ -394,11 +403,33 @@ public class saveCode : MonoBehaviour, IJoyConBackHandler
 
     void CopyCode()
     {
-        GUIUtility.systemCopyBuffer = currentCode;
-        if (!clearedThisOpen)
+        if (string.IsNullOrEmpty(currentCode)) return;
+        try
         {
-            bool cleared = ClearRecords();
-            clearedThisOpen = cleared;
+            // 編輯器可在預覽開啟時匯入題庫，複製前同步更新代碼。
+            if (customQuestionsAtPreview != null &&
+                customQuestionsAtPreview != CustomQuestionBankStore.ReadPersistentDataJson())
+            {
+                OpenPanel();
+                if (string.IsNullOrEmpty(currentCode)) return;
+            }
+            GUIUtility.systemCopyBuffer = currentCode;
+            if (GUIUtility.systemCopyBuffer != currentCode)
+            {
+                summaryText.text = "無法完整複製存檔代碼，請重新複製。";
+                return;
+            }
+            if (!clearedThisOpen)
+            {
+                clearedThisOpen = customQuestionsAtPreview != null ? ClearRecords() : ClearPlaintextKey();
+                customQuestionsAtPreview = null;
+            }
+        }
+        catch (Exception e)
+        {
+            Debug.LogException(e);
+            summaryText.text = "未能完成複製與清除。請先保存下方的存檔代碼，再重試。";
+            return;
         }
         summaryText.text = ClearRecordsSucceededMessage();
         copyLabel.text = clearedThisOpen ? "✓ 已複製並清除紀錄！" : "✓ 已複製；純文字金鑰檔未能清除";
@@ -472,7 +503,7 @@ public class saveCode : MonoBehaviour, IJoyConBackHandler
         crt.anchoredPosition = new Vector2(-24f, -24f);
         crt.sizeDelta = new Vector2(64f, 64f);
 
-        var desc = NewText(win, "這串代碼包含你的怪物圖鑑、做題紀錄和背包內容。按「複製代碼並清除紀錄」後，會複製代碼並清除目前的本機玩家紀錄。", 24, TextAnchor.UpperLeft, TextDim);
+        var desc = NewText(win, "代碼包含圖鑑、做題紀錄、背包、金幣、科目和自訂題庫。複製後會清除本機玩家資料，請妥善保存代碼。", 24, TextAnchor.UpperLeft, TextDim);
         Place(desc.rectTransform, 0f, 1f, 1f, 1f, 50f, -50f, -140f, -95f);
 
         summaryText = NewText(win, "", 26, TextAnchor.UpperLeft, TextMain);

@@ -63,10 +63,17 @@ public sealed class LanBattleMode : MonoBehaviour, IJoyConBackHandler
     Text scoreText;
     Text battleStatusText;
     Text resultText;
+    Button submitAnswerButton;
+    Image[] answerButtonBackgrounds;
     RawImage questionImage;
     TMPro.TextMeshProUGUI questionBody;
-    RectTransform questionFigures;
+    RawImage questionFigure;
+    Text questionFigureStatus;
+    Text[] answerOptionLetters;
+    Text[] answerOptionLabels;
+    RawImage[] answerOptionImages;
     char currentAnswer;
+    char selectedAnswer;
     Button[] answerButtons;
 
     string localNickname;
@@ -548,35 +555,54 @@ public sealed class LanBattleMode : MonoBehaviour, IJoyConBackHandler
         battleStatusText.rectTransform.sizeDelta = new Vector2(360f, 70f);
 
         RectTransform imageArea = NewRect("QuestionArea", card);
-        imageArea.anchorMin = new Vector2(0.06f, 0.24f);
-        imageArea.anchorMax = new Vector2(0.94f, 0.85f);
+        imageArea.anchorMin = new Vector2(0.04f, 0.20f);
+        imageArea.anchorMax = new Vector2(0.50f, 0.85f);
         imageArea.offsetMin = Vector2.zero;
         imageArea.offsetMax = Vector2.zero;
         Image imageBackground = imageArea.gameObject.AddComponent<Image>();
         imageBackground.color = new Color32(248, 246, 239, 255);
         imageBackground.raycastTarget = false;
         RectTransform rawRect = NewRect("QuestionImage", imageArea);
-        rawRect.anchorMin = rawRect.anchorMax = rawRect.pivot = new Vector2(0.5f, 0.5f);
+        rawRect.anchorMin = Vector2.zero;
+        rawRect.anchorMax = Vector2.one;
+        rawRect.offsetMin = new Vector2(24f, 24f);
+        rawRect.offsetMax = new Vector2(-24f, -24f);
         questionImage = rawRect.gameObject.AddComponent<RawImage>();
         questionImage.raycastTarget = false;
         questionBody = NewRect("QuestionText", imageArea).gameObject.AddComponent<TMPro.TextMeshProUGUI>();
         questionBody.color = new Color32(48, 32, 23, 255);
-        questionBody.alignment = TMPro.TextAlignmentOptions.MidlineLeft;
+        questionBody.alignment = TMPro.TextAlignmentOptions.TopLeft;
         questionBody.enableAutoSizing = true;
-        questionBody.fontSizeMin = 15f;
-        questionBody.fontSizeMax = 35f;
+        questionBody.fontSizeMin = 22f;
+        questionBody.fontSizeMax = 34f;
         questionBody.enableWordWrapping = true;
         questionBody.raycastTarget = false;
 
+        RectTransform figureRect = NewRect("QuestionFigure", imageArea);
+        figureRect.anchorMin = new Vector2(0.05f, 0.04f);
+        figureRect.anchorMax = new Vector2(0.95f, 0.47f);
+        figureRect.offsetMin = figureRect.offsetMax = Vector2.zero;
+        questionFigure = figureRect.gameObject.AddComponent<RawImage>();
+        questionFigure.raycastTarget = false;
+        questionFigure.gameObject.SetActive(false);
+        questionFigureStatus = NewText(figureRect, "", 20, TextAnchor.MiddleCenter, new Color32(48, 32, 23, 255));
+        Stretch(questionFigureStatus.rectTransform);
+        questionFigureStatus.gameObject.SetActive(false);
+
         answerButtons = new Button[4];
-        string[] answers = { "A", "B", "C", "D" };
-        float[] xPositions = { -660f, -220f, 220f, 660f };
-        for (int i = 0; i < answers.Length; i++)
+        answerButtonBackgrounds = new Image[4];
+        answerOptionLetters = new Text[4];
+        answerOptionLabels = new Text[4];
+        answerOptionImages = new RawImage[4];
+        float[] yPositions = { 255f, 100f, -55f, -210f };
+        for (int i = 0; i < 4; i++)
         {
-            char answer = answers[i][0];
-            answerButtons[i] = MakeButton(card, "選擇 " + answer, new Vector2(xPositions[i], -390f), new Vector2(360f, 78f),
-                () => SubmitAnswer(answer));
+            char answer = (char)('A' + i);
+            answerButtons[i] = MakeAnswerButton(card, answer, i, new Vector2(440f, yPositions[i]), new Vector2(770f, 132f),
+                () => SelectAnswer(answer));
         }
+        submitAnswerButton = MakeButton(card, "送出答案", new Vector2(440f, -365f), new Vector2(770f, 64f), SubmitSelectedAnswer);
+        submitAnswerButton.interactable = false;
         resultText = NewText(card, "", 25, TextAnchor.MiddleCenter, AccentColor);
         resultText.supportRichText = false;
         resultText.rectTransform.anchorMin = new Vector2(0.04f, 0.13f);
@@ -643,6 +669,47 @@ public sealed class LanBattleMode : MonoBehaviour, IJoyConBackHandler
         Text text = NewText(rect, label, 24, TextAnchor.MiddleCenter, TextColor);
         Stretch(text.rectTransform);
         text.horizontalOverflow = HorizontalWrapMode.Wrap;
+        return button;
+    }
+
+    Button MakeAnswerButton(Transform parent, char answer, int index, Vector2 position, Vector2 size,
+        UnityEngine.Events.UnityAction action)
+    {
+        RectTransform rect = NewRect("Answer" + answer, parent);
+        Place(rect, new Vector2(0.5f, 0.5f), position, size);
+        Image background = rect.gameObject.AddComponent<Image>();
+        background.color = new Color32(77, 51, 31, 255);
+        answerButtonBackgrounds[index] = background;
+        Button button = rect.gameObject.AddComponent<Button>();
+        button.targetGraphic = background;
+        button.onClick.AddListener(action);
+        Outline outline = rect.gameObject.AddComponent<Outline>();
+        outline.effectColor = AccentColor;
+        outline.effectDistance = new Vector2(3f, -3f);
+
+        answerOptionLetters[index] = NewText(rect, answer.ToString(), 34, TextAnchor.MiddleCenter, TextColor);
+        Place(answerOptionLetters[index].rectTransform, new Vector2(0f, 0.5f), new Vector2(54f, 0f), new Vector2(72f, 92f));
+
+        answerOptionLabels[index] = NewText(rect, "", 26, TextAnchor.MiddleLeft, TextColor);
+        answerOptionLabels[index].supportRichText = true;
+        answerOptionLabels[index].horizontalOverflow = HorizontalWrapMode.Wrap;
+        answerOptionLabels[index].verticalOverflow = VerticalWrapMode.Truncate;
+        answerOptionLabels[index].resizeTextForBestFit = true;
+        answerOptionLabels[index].resizeTextMinSize = 17;
+        answerOptionLabels[index].resizeTextMaxSize = 26;
+        answerOptionLabels[index].rectTransform.anchorMin = Vector2.zero;
+        answerOptionLabels[index].rectTransform.anchorMax = Vector2.one;
+        answerOptionLabels[index].rectTransform.offsetMin = new Vector2(132f, 8f);
+        answerOptionLabels[index].rectTransform.offsetMax = new Vector2(-22f, -8f);
+
+        RectTransform imageRect = NewRect("OptionImage", rect);
+        imageRect.anchorMin = Vector2.zero;
+        imageRect.anchorMax = Vector2.one;
+        imageRect.offsetMin = new Vector2(132f, 10f);
+        imageRect.offsetMax = new Vector2(-22f, -10f);
+        answerOptionImages[index] = imageRect.gameObject.AddComponent<RawImage>();
+        answerOptionImages[index].raycastTarget = false;
+        answerOptionImages[index].gameObject.SetActive(false);
         return button;
     }
 
@@ -999,17 +1066,29 @@ public sealed class LanBattleMode : MonoBehaviour, IJoyConBackHandler
     void ClearQuestion()
     {
         currentAnswer = '\0';
+        selectedAnswer = '\0';
         currentQuestionName = null;
         currentQuestionRecorded = false;
         questionImage.texture = null;
         questionImage.gameObject.SetActive(false);
+        questionBody.text = "";
         questionBody.gameObject.SetActive(false);
-        if (questionFigures == null) return;
+        questionFigure.texture = null;
+        questionFigure.gameObject.SetActive(false);
+        questionFigureStatus.text = "";
+        questionFigureStatus.gameObject.SetActive(false);
         // 切題時停止上一題的圖片下載，避免舊圖出現在下一題。
         StopAllCoroutines();
-        questionFigures.gameObject.SetActive(false);
-        Destroy(questionFigures.gameObject);
-        questionFigures = null;
+        for (int i = 0; i < answerOptionLabels.Length; i++)
+        {
+            answerButtons[i].interactable = true;
+            answerButtonBackgrounds[i].color = new Color32(77, 51, 31, 255);
+            answerOptionLabels[i].text = "";
+            answerOptionLabels[i].gameObject.SetActive(true);
+            answerOptionImages[i].texture = null;
+            answerOptionImages[i].gameObject.SetActive(false);
+        }
+        submitAnswerButton.interactable = false;
     }
 
     static string OptionAt(string[] values, int index)
@@ -1020,68 +1099,98 @@ public sealed class LanBattleMode : MonoBehaviour, IJoyConBackHandler
     void ShowTextQuestion(QuestionBank.Question data)
     {
         Texture2D figure = QuestionBank.LoadFigure(data);
-        bool hasMain = figure != null || !string.IsNullOrEmpty(data.figureUrl);
-        bool hasOptions = (data.optionFigures?.Any(s => !string.IsNullOrEmpty(s)) ?? false) ||
-            (data.optionFigureUrls?.Any(s => !string.IsNullOrEmpty(s)) ?? false);
-        bool hasFigures = hasMain || hasOptions;
-        questionBody.text = QuestionBank.FormatForDisplay(data);
+        bool hasMainFigure = figure != null || !string.IsNullOrEmpty(data.figureUrl);
+        questionBody.text = data.stem ?? "";
         questionBody.gameObject.SetActive(true);
         RectTransform body = questionBody.rectTransform;
-        body.anchorMin = Vector2.zero;
-        body.anchorMax = new Vector2(hasFigures ? 0.54f : 1f, 1f);
-        body.offsetMin = new Vector2(30f, 18f);
-        body.offsetMax = new Vector2(-22f, -18f);
-        if (!hasFigures) return;
+        body.anchorMin = hasMainFigure ? new Vector2(0.06f, 0.49f) : new Vector2(0.06f, 0.05f);
+        body.anchorMax = new Vector2(0.94f, 0.95f);
+        body.offsetMin = body.offsetMax = Vector2.zero;
+        if (hasMainFigure) ShowQuestionFigure(figure, data.figureUrl);
 
-        questionFigures = NewRect("Figures", body.parent);
-        questionFigures.anchorMin = new Vector2(0.54f, 0f);
-        questionFigures.anchorMax = Vector2.one;
-        questionFigures.offsetMin = new Vector2(0f, 12f);
-        questionFigures.offsetMax = new Vector2(-14f, -12f);
-        Canvas.ForceUpdateCanvases();
-        if (hasMain)
-            AddFigure(figure, data.figureUrl, "", new Vector2(0f, hasOptions ? 0.5f : 0f), Vector2.one);
-        if (!hasOptions) return;
-
-        float height = hasMain ? 0.25f : 0.5f;
-        for (int i = 0; i < 4; i++)
+        for (int i = 0; i < answerOptionLabels.Length; i++)
         {
-            Texture2D option = QuestionBank.LoadFigure(OptionAt(data.optionFigures, i));
-            string url = OptionAt(data.optionFigureUrls, i);
-            if (option == null && string.IsNullOrEmpty(url)) continue;
-            Vector2 min = new Vector2((i % 2) * 0.5f, (1 - i / 2) * height);
-            AddFigure(option, url, ((char)('A' + i)).ToString(), min, min + new Vector2(0.5f, height));
+            string option = OptionAt(data.options, i) ?? "";
+            string optionFigure = OptionAt(data.optionFigures, i);
+            string optionFigureUrl = OptionAt(data.optionFigureUrls, i);
+            Texture2D optionTexture = QuestionBank.LoadFigure(optionFigure);
+            answerOptionLabels[i].text = option;
+            bool hasOptionFigure = optionTexture != null || !string.IsNullOrEmpty(optionFigureUrl);
+            answerOptionLabels[i].gameObject.SetActive(!hasOptionFigure);
+            if (hasOptionFigure) ShowAnswerFigure(i, optionTexture, optionFigureUrl);
         }
     }
 
-    void AddFigure(Texture2D texture, string url, string letter, Vector2 min, Vector2 max)
+    void ShowQuestionFigure(Texture2D texture, string url)
     {
-        RectTransform cell = NewRect("Figure" + letter, questionFigures);
-        cell.anchorMin = min;
-        cell.anchorMax = max;
-        cell.offsetMin = new Vector2(letter.Length == 0 ? 0f : 36f, 6f);
-        cell.offsetMax = new Vector2(-8f, -6f);
-        if (letter.Length > 0)
+        questionFigure.gameObject.SetActive(true);
+        if (texture != null)
         {
-            var caption = NewText(cell, letter, 25, TextAnchor.MiddleCenter, PanelColor);
-            Place(caption.rectTransform, new Vector2(0f, 0.5f), new Vector2(-36f, 0f), new Vector2(36f, 40f));
+            questionFigure.texture = texture;
+            StartCoroutine(FitImageAfterLayout(questionFigure, texture, 1.5f));
+            return;
         }
-        RawImage image = NewRect("Image", cell).gameObject.AddComponent<RawImage>();
-        image.raycastTarget = false;
-        image.enabled = false;
-        Text status = NewText(cell, "圖片載入中…", 20, TextAnchor.MiddleCenter, PanelColor);
-        Stretch(status.rectTransform);
-        void Display(Texture2D loaded)
+
+        questionFigureStatus.text = "圖片載入中…";
+        questionFigureStatus.gameObject.SetActive(true);
+        StartCoroutine(QuestionBank.LoadRemoteFigure(url, loaded =>
         {
-            if (image == null) return;
-            status.text = loaded == null ? "圖片無法載入" : "";
-            if (loaded == null) return;
-            image.enabled = true;
+            if (loaded == null)
+            {
+                questionFigureStatus.text = "圖片載入失敗";
+                return;
+            }
+            questionFigureStatus.gameObject.SetActive(false);
+            questionFigure.texture = loaded;
+            StartCoroutine(FitImageAfterLayout(questionFigure, loaded, 1.5f));
+        }));
+    }
+
+    void ShowAnswerFigure(int index, Texture2D texture, string url)
+    {
+        RawImage image = answerOptionImages[index];
+        answerOptionLabels[index].gameObject.SetActive(false);
+        if (texture != null)
+        {
+            image.texture = texture;
+            image.gameObject.SetActive(true);
+            StartCoroutine(FitImageAfterLayout(image, texture, 1.5f));
+            return;
+        }
+
+        image.gameObject.SetActive(false);
+        StartCoroutine(QuestionBank.LoadRemoteFigure(url, loaded =>
+        {
+            if (loaded == null || currentQuestionName == null) return;
             image.texture = loaded;
-            UIFit.FitRawImage(image, loaded, 2f);
-        }
-        if (texture != null) Display(texture);
-        else StartCoroutine(QuestionBank.LoadRemoteFigure(url, Display));
+            image.gameObject.SetActive(true);
+            StartCoroutine(FitImageAfterLayout(image, loaded, 1.5f));
+        }));
+    }
+
+    System.Collections.IEnumerator FitImageAfterLayout(RawImage image, Texture2D texture, float maxUpscale)
+    {
+        yield return null;
+        if (image == null || texture == null || !image.gameObject.activeInHierarchy) yield break;
+        Canvas.ForceUpdateCanvases();
+        UIFit.FitRawImage(image, texture, maxUpscale);
+    }
+
+    void SelectAnswer(char answer)
+    {
+        if (!battlePlaying || localFinished || answer < 'A' || answer > 'D') return;
+        selectedAnswer = answer;
+        for (int i = 0; i < answerButtons.Length; i++)
+            answerButtonBackgrounds[i].color = answer == (char)('A' + i)
+                ? new Color32(168, 82, 46, 255)
+                : new Color32(77, 51, 31, 255);
+        submitAnswerButton.interactable = true;
+    }
+
+    void SubmitSelectedAnswer()
+    {
+        if (selectedAnswer < 'A' || selectedAnswer > 'D') return;
+        SubmitAnswer(selectedAnswer);
     }
 
     void SubmitAnswer(char answer)
@@ -1115,6 +1224,8 @@ public sealed class LanBattleMode : MonoBehaviour, IJoyConBackHandler
         RecordCurrentQuestion('Z');
         battlePlaying = false;
         localFinished = true;
+        submitAnswerButton.interactable = false;
+        foreach (Button button in answerButtons) button.interactable = false;
         LanBattleTransport.SendDone(localScore);
         if (host)
         {

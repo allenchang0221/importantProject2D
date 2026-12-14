@@ -18,7 +18,8 @@ MonoBehaviour:
   m_enableTintAllSprites: 0
   m_enableParseEscapeCharacters: 1
   m_EnableRaycastTarget: 1
-  m_GetFontFeaturesAtRuntime: 1
+  # Skip runtime glyph pair extraction; it crashes in Unity 2022's FontEngine for this CJK font.
+  m_GetFontFeaturesAtRuntime: 0
   m_missingGlyphCharacter: 0
   m_warningsDisabled: 0
   m_defaultFontAsset: {fileID: 11400000, guid: 8f586378b4e144a9851e7b34d9b748ee, type: 2}

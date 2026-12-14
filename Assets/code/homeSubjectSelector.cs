@@ -144,7 +144,9 @@ public sealed class homeSubjectSelector : MonoBehaviour, IJoyConBackHandler
     static List<string> SelectableKeys()
     {
         var keys = new List<string>(SubjectNames);
-        keys.AddRange(QuestionBank.CustomBanks.Select(bank => BankKeyPrefix + bank.id));
+        var banks = QuestionBank.CustomBanks;
+        if (banks.Count == 0) keys.Remove(AllCustomBanksKey);
+        keys.AddRange(banks.Select(bank => BankKeyPrefix + bank.id));
         return keys;
     }
 
@@ -156,8 +158,11 @@ public sealed class homeSubjectSelector : MonoBehaviour, IJoyConBackHandler
             string saved = PlayerPrefs.GetString(SaveKey, "");
             if (saved == AllSubjects) selected.Add(AllSubjects);
             else
+            {
+                var available = SelectableKeys();
                 foreach (string item in saved.Split(new[] { '|' }, StringSplitOptions.RemoveEmptyEntries))
-                    if (item == AllSubjects || SelectableKeys().Contains(item)) selected.Add(item);
+                    if (item == AllSubjects || available.Contains(item)) selected.Add(item);
+            }
             if (selected.Count == 0) selected.Add(AllSubjects);
         }
         else
@@ -247,7 +252,7 @@ public sealed class homeSubjectSelector : MonoBehaviour, IJoyConBackHandler
         foreach (string subject in SubjectNames)
         {
             int count = questions.Count(q => GetQuestionSubject(q) == subject);
-            if (count > 0 || subject == "自訂題庫") choices.Add(new SubjectChoice(subject, subject == "自訂題庫" ? "全部自訂題庫" : subject, count));
+            if (count > 0) choices.Add(new SubjectChoice(subject, subject == AllCustomBanksKey ? "全部自訂題庫" : subject, count));
         }
 
         foreach (QuestionBank.CustomBankInfo bank in QuestionBank.CustomBanks)
@@ -296,7 +301,11 @@ public sealed class homeSubjectSelector : MonoBehaviour, IJoyConBackHandler
         CloseDropdown();
         bool visible = scene.name == "home";
         canvasGO.SetActive(visible);
-        if (visible) ShowNickname(PlayerNickname.Current);
+        if (visible)
+        {
+            ShowNickname(PlayerNickname.Current);
+            UpdateButtonLabel();
+        }
         if (visible && FindObjectOfType<EventSystem>() == null)
             new GameObject("EventSystem", typeof(EventSystem), typeof(StandaloneInputModule));
     }
@@ -840,9 +849,10 @@ public sealed class homeSubjectSelector : MonoBehaviour, IJoyConBackHandler
     {
         if (instance == null) return;
         SaveSelectedSubjects(new HashSet<string> { AllSubjects });
+        instance.CloseNameDialog();
         instance.CloseDropdown();
         instance.UpdateButtonLabel();
-        instance.RefreshOptionStates();
+        instance.RebuildChoiceMenu();
     }
 
     public static string SelectionLabel()

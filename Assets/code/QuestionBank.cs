@@ -8,7 +8,7 @@ using UnityEngine;
 using UnityEngine.Networking;
 
 /// <summary>
-/// 題目文字資料：Resources/questionText.json、自訂題庫資源與裝置匯入檔。
+/// 內建科目讀取 Resources/questionText.json，自訂題庫只讀取目前玩家的存檔。
 /// 沒有文字資料的題目會照舊顯示整張題目圖。
 /// </summary>
 public static class QuestionBank
@@ -52,27 +52,20 @@ public static class QuestionBank
             if (map == null)
             {
                 map = new Dictionary<string, Question>();
-                AddResource("questionText");
-                AddResource("customQuestionText");
-                string persistentPath = Path.Combine(Application.persistentDataPath, "customQuestionText.json");
+                TextAsset builtIn = Resources.Load<TextAsset>("questionText");
+                if (builtIn != null) AddJson(builtIn.text, "questionText");
                 try
                 {
-                    if (File.Exists(persistentPath)) AddJson(File.ReadAllText(persistentPath, Encoding.UTF8), "裝置自訂題庫");
+                    string custom = CustomQuestionBankStore.ReadPersistentDataJson();
+                    if (!string.IsNullOrWhiteSpace(custom)) AddJson(custom, "玩家自訂題庫");
                 }
                 catch (System.Exception e)
                 {
-                    Debug.LogWarning("讀取裝置自訂題庫失敗：" + e.Message);
+                    Debug.LogWarning("讀取玩家自訂題庫失敗：" + e.Message);
                 }
             }
             return map;
         }
-    }
-
-    static void AddResource(string resourceName)
-    {
-        TextAsset ta = Resources.Load<TextAsset>(resourceName);
-        if (ta == null) return;
-        AddJson(ta.text, resourceName);
     }
 
     static void AddJson(string json, string sourceName)

@@ -5,23 +5,49 @@ using System.Linq;
 using System.Text;
 using UnityEngine;
 
-/// <summary>將裝置匯入的自訂題庫保存到 persistentDataPath，重開遊戲仍可使用。</summary>
+/// <summary>自訂題庫隨本機玩家設定檔保存，改暱稱時沿用原題庫。</summary>
 public static class CustomQuestionBankStore
 {
     [Serializable]
     sealed class Wrapper { public QuestionBank.Question[] questions; }
 
-    static string PersistentPath => Path.Combine(Application.persistentDataPath, "customQuestionText.json");
+    const string ProfileKey = "custom_question_bank_profile";
+    const string LegacyProfile = "legacy";
+
+    static string PersistentPath
+    {
+        get
+        {
+            string legacyPath = Path.Combine(Application.persistentDataPath, "customQuestionText.json");
+            string profile = PlayerPrefs.GetString(ProfileKey, "");
+            if (profile == LegacyProfile) return legacyPath;
+            if (!Guid.TryParseExact(profile, "N", out _))
+            {
+                // 舊版只有一個共用檔。已有玩家才沿用，避免剛清除紀錄的新玩家接手舊題庫。
+                bool useLegacy = !string.IsNullOrEmpty(PlayerNickname.Current) && File.Exists(legacyPath);
+                profile = useLegacy ? LegacyProfile : Guid.NewGuid().ToString("N");
+                PlayerPrefs.SetString(ProfileKey, profile);
+                PlayerPrefs.Save();
+                if (useLegacy) return legacyPath;
+            }
+            return Path.Combine(Application.persistentDataPath, "customQuestionText-" + profile + ".json");
+        }
+    }
 
     /// <summary>取得裝置匯入的題庫原始資料，供存檔代碼搬移。</summary>
     public static string ReadPersistentDataJson()
     {
-        try { return File.Exists(PersistentPath) ? File.ReadAllText(PersistentPath, Encoding.UTF8) : ""; }
-        catch (Exception e)
-        {
-            Debug.LogWarning("讀取裝置自訂題庫供存檔失敗：" + e.Message);
-            throw;
-        }
+        string path = PersistentPath;
+        return File.Exists(path) ? File.ReadAllText(path, Encoding.UTF8) : "";
+    }
+
+    /// <summary>玩家已複製包含題庫的存檔代碼後，清除這個設定檔的題庫。</summary>
+    public static void ClearForPlayerReset()
+    {
+        string path = PersistentPath;
+        if (File.Exists(path)) File.Delete(path);
+        QuestionBank.ClearLanQuestions();
+        QuestionBank.Reload();
     }
 
     public static bool IsValidPersistentDataJson(string json)
@@ -66,31 +92,36 @@ public static class CustomQuestionBankStore
         if (!IsValidPersistentDataJson(json))
             throw new InvalidDataException("存檔代碼中的自訂題庫資料格式不正確。");
 
-        string path = PersistentPath;
-        var questionsById = new Dictionary<string, QuestionBank.Question>();
-        if (File.Exists(path))
-        {
-            string currentJson = File.ReadAllText(path, Encoding.UTF8);
-            if (!IsValidPersistentDataJson(currentJson))
-                throw new InvalidDataException("本機自訂題庫資料格式不正確，為避免覆蓋，沒有匯入存檔代碼。");
-            Wrapper current = string.IsNullOrWhiteSpace(currentJson) ? null : JsonUtility.FromJson<Wrapper>(currentJson);
-            if (current != null && current.questions != null)
-                foreach (QuestionBank.Question question in current.questions)
-                    if (question != null && !string.IsNullOrEmpty(question.id)) questionsById[question.id] = question;
-        }
+        if (string.IsNullOrWhiteSpace(json)) return;
+        MergeQuestions(JsonUtility.FromJson<Wrapper>(json).questions, out _, out _);
+    }
 
+    // 只合併目前玩家實際保存的題目，避免把暫時載入的其他題庫寫入存檔。
+    static void MergeQuestions(IEnumerable<QuestionBank.Question> incoming, out int added, out int updated)
+    {
+        added = updated = 0;
+        var byId = new Dictionary<string, QuestionBank.Question>();
+        string json = ReadPersistentDataJson();
         if (!string.IsNullOrWhiteSpace(json))
         {
-            Wrapper incoming = JsonUtility.FromJson<Wrapper>(json);
-            foreach (QuestionBank.Question question in incoming.questions)
-                if (question != null && !string.IsNullOrEmpty(question.id)) questionsById[question.id] = question;
+            Wrapper current = JsonUtility.FromJson<Wrapper>(json);
+            if (current?.questions == null)
+                throw new InvalidDataException("本機自訂題庫資料格式不正確，已停止匯入以免覆蓋原檔。");
+            foreach (QuestionBank.Question question in current.questions)
+                if (question != null && !string.IsNullOrEmpty(question.id)) byId[question.id] = question;
         }
 
-        if (questionsById.Count > 0)
+        foreach (QuestionBank.Question question in incoming)
         {
-            Directory.CreateDirectory(Path.GetDirectoryName(path));
-            File.WriteAllText(path, JsonUtility.ToJson(new Wrapper { questions = questionsById.Values.ToArray() }, true), new UTF8Encoding(false));
+            if (question == null || string.IsNullOrEmpty(question.id)) continue;
+            if (byId.ContainsKey(question.id)) updated++;
+            else added++;
+            byId[question.id] = question;
         }
+        if (added == 0 && updated == 0) return;
+        string path = PersistentPath;
+        Directory.CreateDirectory(Path.GetDirectoryName(path));
+        File.WriteAllText(path, JsonUtility.ToJson(new Wrapper { questions = byId.Values.ToArray() }, true), new UTF8Encoding(false));
         QuestionBank.Reload();
     }
 
@@ -120,24 +151,7 @@ public static class CustomQuestionBankStore
                 return false;
             }
 
-            var byId = new Dictionary<string, QuestionBank.Question>();
-            foreach (string id in QuestionBank.CustomIds)
-            {
-                QuestionBank.Question existing = QuestionBank.Get(id);
-                if (existing != null) byId[id] = existing;
-            }
-
-            foreach (QuestionBank.Question question in imported)
-            {
-                if (byId.ContainsKey(question.id)) updated++;
-                else added++;
-                byId[question.id] = question;
-            }
-
-            string path = PersistentPath;
-            Directory.CreateDirectory(Path.GetDirectoryName(path));
-            File.WriteAllText(path, JsonUtility.ToJson(new Wrapper { questions = byId.Values.ToArray() }, true), new UTF8Encoding(false));
-            QuestionBank.Reload();
+            MergeQuestions(imported, out added, out updated);
             return true;
         }
         catch (Exception e)
