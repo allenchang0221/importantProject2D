@@ -169,7 +169,11 @@ public class aiFeedBack : MonoBehaviour
         string key = string.IsNullOrEmpty(proxy) ? ResolveApiKey() : null;
         if (string.IsNullOrEmpty(proxy) && key == null)
         {
-            onFail?.Invoke("未輸入產品金鑰，輸入後享有完整功能");
+#if UNITY_EDITOR
+            onFail?.Invoke("找不到 Gemini API 金鑰。\n請把金鑰貼進專案根目錄的 " + LocalKeyFileName + "。");
+#else
+            onFail?.Invoke("AI 解析服務目前無法使用，請稍後再試。");
+#endif
             yield break;
         }
 

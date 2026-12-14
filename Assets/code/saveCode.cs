@@ -1,8 +1,6 @@
 using System;
 using System.IO;
-using System.IO.Compression;
 using System.Linq;
-using System.Text;
 using UnityEngine;
 using UnityEngine.Events;
 using UnityEngine.EventSystems;
@@ -10,14 +8,11 @@ using UnityEngine.SceneManagement;
 using UnityEngine.UI;
 
 /// <summary>
-/// 存檔代碼：在 home 場景右上角（「做題紀錄」下方）放「上傳」圖示按鈕（顯示/複製代碼）和「下載」圖示按鈕（貼上代碼還原），
-/// 點下後跳出視窗，顯示一串代表玩家遊戲資料（圖鑑、做題紀錄、背包、金幣、自訂題庫與科目選擇）的代碼，可以一鍵複製。
-/// 代碼格式：EQ1- + Base64( GZip( JSON ) )。之後要做「輸入代碼還原」時，用 Decode() 解回 JSON 即可。
+/// 起始畫面的上傳及下載視窗，使用 SaveCodeCodec 產生壓縮還原碼，並相容舊版代碼。
 /// 這支腳本會在遊戲啟動時自動建立，不需要拖到任何場景上。
 /// </summary>
 public class saveCode : MonoBehaviour, IJoyConBackHandler
 {
-    const string Prefix = "EQ1-";
     static readonly string[] visibleScenes = { "start" };
 
     // 要打包的 PlayerPrefs 鍵（和 monsterBook / questionHistory / backpack 用的一樣）
@@ -66,35 +61,18 @@ public class saveCode : MonoBehaviour, IJoyConBackHandler
         };
     }
 
-    public static string Encode(SaveData d)
-    {
-        byte[] raw = Encoding.UTF8.GetBytes(JsonUtility.ToJson(d));
-        using (var ms = new MemoryStream())
-        {
-            using (var gz = new GZipStream(ms, CompressionMode.Compress))
-                gz.Write(raw, 0, raw.Length);
-            return Prefix + Convert.ToBase64String(ms.ToArray());
-        }
-    }
+    public static string Encode(SaveData d) => SaveCodeCodec.Encode(d);
 
     /// <summary>把代碼解回資料；代碼格式不對時回傳 null。</summary>
     public static SaveData Decode(string code)
     {
         try
         {
-            code = (code ?? "").Trim();
-            if (!code.StartsWith(Prefix)) return null;
-            byte[] zipped = Convert.FromBase64String(new string(code.Substring(Prefix.Length).Where(c => !char.IsWhiteSpace(c)).ToArray()));
-            using (var gz = new GZipStream(new MemoryStream(zipped), CompressionMode.Decompress))
-            using (var outMs = new MemoryStream())
-            {
-                gz.CopyTo(outMs);
-                SaveData data = JsonUtility.FromJson<SaveData>(Encoding.UTF8.GetString(outMs.ToArray()));
-                if (data == null) return null;
-                if (data.version >= 2 &&
-                    (data.customQuestions == null || !CustomQuestionBankStore.IsValidPersistentDataJson(data.customQuestions))) return null;
-                return data;
-            }
+            SaveData data = SaveCodeCodec.Decode(code);
+            if (data == null) return null;
+            if (data.version >= 2 &&
+                (data.customQuestions == null || !CustomQuestionBankStore.IsValidPersistentDataJson(data.customQuestions))) return null;
+            return data;
         }
         catch { return null; }
     }
@@ -178,11 +156,11 @@ public class saveCode : MonoBehaviour, IJoyConBackHandler
         return "已選 " + CountItems(value, '|') + " 個題庫";
     }
 
-    static string DataSummary(SaveData data)
+    static string DataSummary(SaveData data, string indent = "")
     {
         string summary = $"圖鑑 {CountItems(data.dex, '|')} 隻　·　做題紀錄 {CountItems(data.history, '\n')} 筆　·　背包 {CountItems(data.backpack, '|')} 隻";
         if (data.version >= 2)
-            summary += $"　·　金幣 {Mathf.Max(0, data.coins)}　·　自訂題庫 {CustomQuestionBankStore.CountPersistentBanks(data.customQuestions)} 庫／{CustomQuestionBankStore.CountPersistentQuestions(data.customQuestions)} 題　·　篩選 {SubjectSelectionSummary(data.subjectSelection)}";
+            summary += $"\n{indent}金幣 {Mathf.Max(0, data.coins)}　·　自訂題庫 {CustomQuestionBankStore.CountPersistentBanks(data.customQuestions)} 庫／{CustomQuestionBankStore.CountPersistentQuestions(data.customQuestions)} 題　·　篩選 {SubjectSelectionSummary(data.subjectSelection)}";
         return summary;
     }
 
@@ -199,6 +177,7 @@ public class saveCode : MonoBehaviour, IJoyConBackHandler
     }
 
     // ───────────── 外觀（和做題紀錄一致） ─────────────
+    static readonly Vector2 WindowSize = new Vector2(1360f, 880f);
     static readonly Color PanelBg = new Color(0.18f, 0.11f, 0.065f, 0.98f);
     static readonly Color Accent = new Color(0.66f, 0.32f, 0.18f, 1f);
     static readonly Color TextMain = new Color(0.98f, 0.92f, 0.79f, 1f);
@@ -211,7 +190,7 @@ public class saveCode : MonoBehaviour, IJoyConBackHandler
     GameObject canvasGO, openButtonGO, panelGO;
     GameObject restoreButtonGO, restorePanelGO;
     InputField pasteField;
-    Text restoreStatus, restoreLabel;
+    Text restoreStatus, restoreWarning, restoreLabel;
     SaveData pending;          // 目前貼上、解析成功的資料
     bool confirming;           // 已按過一次「還原」，等待確認
     float reloadAt;
@@ -275,6 +254,7 @@ public class saveCode : MonoBehaviour, IJoyConBackHandler
 
     public void OpenPanel()
     {
+        if (restorePanelGO.activeSelf) CloseRestore();
         uiLayoutFix.BringToFront(canvasGO, true);   // 開著的視窗蓋在其他按鈕上面
         canvasGO.SetActive(true);
         clearedThisOpen = false;
@@ -285,8 +265,8 @@ public class saveCode : MonoBehaviour, IJoyConBackHandler
             currentCode = Encode(d);
             customQuestionsAtPreview = d.customQuestions;
             codeField.text = currentCode;
-            summaryText.text = DataSummary(d) +
-                $"\n代碼長度 {currentCode.Length} 字\n<color=#{ColorUtility.ToHtmlStringRGB(TextDim)}>產生時間 {d.created}</color>";
+            SetMessage(summaryText, DataSummary(d) +
+                $"\n<color=#{ColorUtility.ToHtmlStringRGB(TextDim)}>代碼長度 {currentCode.Length} 字　·　產生時間 {d.created}</color>");
             copyLabel.text = "複製代碼並清除紀錄";
             copyLabel.transform.parent.GetComponent<Button>().interactable = true;
         }
@@ -295,7 +275,7 @@ public class saveCode : MonoBehaviour, IJoyConBackHandler
             Debug.LogException(e);
             currentCode = "";
             codeField.text = "";
-            summaryText.text = $"<color=#{ColorUtility.ToHtmlStringRGB(Bad)}>無法讀取完整玩家資料，因此沒有產生可搬移代碼。\n{e.Message}</color>";
+            SetMessage(summaryText, $"<color=#{ColorUtility.ToHtmlStringRGB(Bad)}>無法讀取完整玩家資料，因此沒有產生可搬移代碼。\n{e.Message}</color>");
             copyLabel.text = "無法複製";
             copyLabel.transform.parent.GetComponent<Button>().interactable = false;
         }
@@ -312,6 +292,7 @@ public class saveCode : MonoBehaviour, IJoyConBackHandler
     // ───────────── 還原 ─────────────
     public void OpenRestore()
     {
+        if (panelGO.activeSelf) ClosePanel();
         uiLayoutFix.BringToFront(canvasGO, true);   // 開著的視窗蓋在其他按鈕上面
         canvasGO.SetActive(true);
         pasteField.text = "";
@@ -341,33 +322,40 @@ public class saveCode : MonoBehaviour, IJoyConBackHandler
         UpdateRestoreState();
     }
 
-    void UpdateRestoreState()
+    void UpdateRestoreState(string error = null)
     {
         string t = pasteField.text.Trim();
         string dim = ColorUtility.ToHtmlStringRGB(TextDim);
+        string status;
         if (t.Length == 0)
-            restoreStatus.text = $"<color=#{dim}>貼上代碼後，這裡會顯示代碼裡的內容。</color>";
+            status = $"<color=#{dim}>貼上後可比對存檔與目前的玩家資料。</color>";
         else if (pending == null)
-            restoreStatus.text = $"<color=#{ColorUtility.ToHtmlStringRGB(Bad)}>✗ 代碼不正確，請確認有完整複製（以 {Prefix} 開頭）。</color>";
+            status = $"<color=#{ColorUtility.ToHtmlStringRGB(Bad)}>代碼不完整或有誤，請重新複製整段代碼，保留原字和開頭。</color>";
         else
         {
+            const string indent = "　　　　　";
             string currentSummary;
-            try { currentSummary = DataSummary(Collect()); }
+            try { currentSummary = DataSummary(Collect(), indent); }
             catch { currentSummary = "自訂題庫目前無法讀取，不能建立完整備份"; }
-            restoreStatus.text =
+            status =
                 $"<color=#{ColorUtility.ToHtmlStringRGB(Good)}>✓ 代碼正確</color>　產生時間 {pending.created}\n" +
-                $"代碼內容：{DataSummary(pending)}\n" +
-                (pending.version < 2 ? $"<color=#{dim}>舊版代碼不含金幣、自訂題庫與科目篩選；還原時會保留此裝置上的資料。</color>\n" : "") +
+                $"代碼內容：{DataSummary(pending, indent)}\n" +
+                (pending.version < 2 ? $"<color=#{dim}>舊版代碼會保留本機的金幣、自訂題庫與科目篩選。</color>\n" : "") +
                 $"<color=#{dim}>目前資料：{currentSummary}</color>";
         }
+        if (!string.IsNullOrEmpty(error))
+            status = $"<color=#{ColorUtility.ToHtmlStringRGB(Bad)}>還原失敗：{error}</color>\n" + status;
+        SetMessage(restoreStatus, status);
         restoreLabel.text = confirming ? "確定覆蓋並還原" : "還原紀錄";
         restoreLabel.transform.parent.GetComponent<Image>().color = confirming ? Bad : (pending != null ? Accent : new Color(0.38f, 0.25f, 0.15f, 1f));
         restoreLabel.transform.parent.GetComponent<Button>().interactable = pending != null;
-        if (confirming)
+        restoreWarning.text = "";
+        if (confirming && pending != null)
         {
-            string replacedData = "圖鑑、做題紀錄與背包" + (pending != null && pending.version >= 2 ? "、金幣與科目篩選" : "");
-            if (pending != null && !string.IsNullOrWhiteSpace(pending.nickname)) replacedData = "暱稱、" + replacedData;
-            restoreStatus.text += $"\n<color=#{ColorUtility.ToHtmlStringRGB(Warn)}>！ {replacedData}將套用代碼內容；自訂題庫會合併，既有題目不刪除。確定請再按一次。</color>";
+            string replacedData = pending.version >= 2 ? "圖鑑、做題紀錄、背包、金幣與科目篩選" : "圖鑑、做題紀錄與背包";
+            if (!string.IsNullOrWhiteSpace(pending.nickname)) replacedData = "暱稱、" + replacedData;
+            restoreWarning.text = $"將覆蓋本機的{replacedData}。\n" +
+                (pending.version >= 2 ? "自訂題庫會合併，保留既有題目。" : "") + "請再按一次「確定覆蓋並還原」。";
         }
     }
 
@@ -379,7 +367,8 @@ public class saveCode : MonoBehaviour, IJoyConBackHandler
         {
             Apply(pending);
             confirming = false;
-            restoreStatus.text = $"<color=#{ColorUtility.ToHtmlStringRGB(Good)}>✓ 已還原！畫面即將重新載入…</color>";
+            restoreWarning.text = "";
+            SetMessage(restoreStatus, $"<color=#{ColorUtility.ToHtmlStringRGB(Good)}>✓ 已還原！畫面即將重新載入…</color>");
             restoreLabel.transform.parent.GetComponent<Button>().interactable = false;
             reloadAt = Time.unscaledTime + 1.2f;
         }
@@ -387,8 +376,7 @@ public class saveCode : MonoBehaviour, IJoyConBackHandler
         {
             Debug.LogException(e);
             confirming = false;
-            UpdateRestoreState();
-            restoreStatus.text = $"<color=#{ColorUtility.ToHtmlStringRGB(Bad)}>還原失敗：{e.Message}</color>\n" + restoreStatus.text;
+            UpdateRestoreState(e.Message);
         }
     }
 
@@ -396,9 +384,9 @@ public class saveCode : MonoBehaviour, IJoyConBackHandler
     {
         if (!clearedThisOpen)
             return $"<color=#{ColorUtility.ToHtmlStringRGB(Warn)}>已複製代碼，但純文字金鑰檔未能清除；請檢查檔案權限後再按一次。</color>\n" +
-                   $"<color=#{ColorUtility.ToHtmlStringRGB(TextDim)}>玩家資料與輸入狀態已重置；加密金鑰檔 gemini_key.enc 保留。</color>";
-        return $"<color=#{ColorUtility.ToHtmlStringRGB(Good)}>✓ 已複製代碼，並清除所有本機玩家資料與金鑰輸入狀態！</color>\n" +
-               $"<color=#{ColorUtility.ToHtmlStringRGB(TextDim)}>加密金鑰檔 gemini_key.enc 已保留。請妥善保存代碼，下次可在起始畫面點「下載遊戲資料」還原。</color>";
+                   $"<color=#{ColorUtility.ToHtmlStringRGB(TextDim)}>本機玩家資料已清除，加密金鑰檔 gemini_key.enc 已保留。</color>";
+        return $"<color=#{ColorUtility.ToHtmlStringRGB(Good)}>✓ 已複製代碼並清除本機玩家資料。</color>\n" +
+               $"<color=#{ColorUtility.ToHtmlStringRGB(TextDim)}>請妥善保存代碼，下次可在起始畫面點「下載遊戲資料」還原。</color>";
     }
 
     void CopyCode()
@@ -416,7 +404,7 @@ public class saveCode : MonoBehaviour, IJoyConBackHandler
             GUIUtility.systemCopyBuffer = currentCode;
             if (GUIUtility.systemCopyBuffer != currentCode)
             {
-                summaryText.text = "無法完整複製存檔代碼，請重新複製。";
+                SetMessage(summaryText, "無法完整複製存檔代碼，請重新複製。");
                 return;
             }
             if (!clearedThisOpen)
@@ -428,11 +416,11 @@ public class saveCode : MonoBehaviour, IJoyConBackHandler
         catch (Exception e)
         {
             Debug.LogException(e);
-            summaryText.text = "未能完成複製與清除。請先保存下方的存檔代碼，再重試。";
+            SetMessage(summaryText, "未能完成複製與清除。請先保存下方的存檔代碼，再重試。");
             return;
         }
-        summaryText.text = ClearRecordsSucceededMessage();
-        copyLabel.text = clearedThisOpen ? "✓ 已複製並清除紀錄！" : "✓ 已複製；純文字金鑰檔未能清除";
+        SetMessage(summaryText, ClearRecordsSucceededMessage());
+        copyLabel.text = clearedThisOpen ? "✓ 已複製並清除紀錄！" : "已複製，重試清除金鑰";
         copiedUntil = Time.unscaledTime + 2.5f;
         codeField.ActivateInputField();
         codeField.selectionAnchorPosition = 0;
@@ -488,7 +476,7 @@ public class saveCode : MonoBehaviour, IJoyConBackHandler
         // 視窗
         var win = NewUI("window", dim);
         win.anchorMin = win.anchorMax = win.pivot = new Vector2(0.5f, 0.5f);
-        win.sizeDelta = new Vector2(1300f, 760f);
+        win.sizeDelta = WindowSize;
         win.gameObject.AddComponent<Image>().color = PanelBg;
         var winEdge = win.gameObject.AddComponent<Outline>();
         winEdge.effectColor = Accent;
@@ -503,21 +491,22 @@ public class saveCode : MonoBehaviour, IJoyConBackHandler
         crt.anchoredPosition = new Vector2(-24f, -24f);
         crt.sizeDelta = new Vector2(64f, 64f);
 
-        var desc = NewText(win, "代碼包含圖鑑、做題紀錄、背包、金幣、科目和自訂題庫。複製後會清除本機玩家資料，請妥善保存代碼。", 24, TextAnchor.UpperLeft, TextDim);
-        Place(desc.rectTransform, 0f, 1f, 1f, 1f, 50f, -50f, -140f, -95f);
+        var desc = NewText(win, "複製後會清除本機玩家資料，包含自訂題庫。請完整保存代碼，勿轉換繁簡體。", 25, TextAnchor.MiddleLeft, Warn);
+        Place(desc.rectTransform, 0f, 1f, 1f, 1f, 50f, -50f, -144f, -96f);
 
-        summaryText = NewText(win, "", 26, TextAnchor.UpperLeft, TextMain);
-        Place(summaryText.rectTransform, 0f, 1f, 1f, 1f, 50f, -50f, -225f, -145f);
+        var summaryArea = NewUI("SaveSummary", win);
+        Place(summaryArea, 0f, 1f, 1f, 1f, 50f, -50f, -304f, -160f);
+        summaryText = NewMessageArea(summaryArea);
 
         // 代碼框：唯讀的 InputField，可以框選、Ctrl+C
         var box = NewUI("CodeBox", win);
-        Place(box, 0f, 1f, 0f, 1f, 50f, -50f, 150f, -235f);
+        Place(box, 0f, 1f, 0f, 1f, 50f, -50f, 150f, -322f);
+        box.gameObject.AddComponent<RectMask2D>();
         var boxImg = box.gameObject.AddComponent<Image>();
         boxImg.color = new Color(0.08f, 0.05f, 0.03f, 0.35f);
         var text = NewText(box, "", 22, TextAnchor.UpperLeft, new Color(0.95f, 0.88f, 0.74f, 1f));
         text.supportRichText = false;
         text.raycastTarget = true;
-        text.verticalOverflow = VerticalWrapMode.Truncate;
         Stretch(text.rectTransform);
         text.rectTransform.offsetMin = new Vector2(20f, 16f); text.rectTransform.offsetMax = new Vector2(-20f, -16f);
         codeField = box.gameObject.AddComponent<InputField>();
@@ -533,7 +522,7 @@ public class saveCode : MonoBehaviour, IJoyConBackHandler
         var cpr = (RectTransform)copy.transform;
         cpr.anchorMin = cpr.anchorMax = cpr.pivot = new Vector2(0.5f, 0f);
         cpr.anchoredPosition = new Vector2(0f, 45f);
-        cpr.sizeDelta = new Vector2(360f, 84f);
+        cpr.sizeDelta = new Vector2(560f, 84f);
         copyLabel = copy.GetComponentInChildren<Text>();
 
         panelGO.SetActive(false);
@@ -573,7 +562,7 @@ public class saveCode : MonoBehaviour, IJoyConBackHandler
 
         var win = NewUI("window", dim);
         win.anchorMin = win.anchorMax = win.pivot = new Vector2(0.5f, 0.5f);
-        win.sizeDelta = new Vector2(1300f, 800f);
+        win.sizeDelta = WindowSize;
         win.gameObject.AddComponent<Image>().color = PanelBg;
         var winEdge = win.gameObject.AddComponent<Outline>();
         winEdge.effectColor = Accent;
@@ -588,24 +577,24 @@ public class saveCode : MonoBehaviour, IJoyConBackHandler
         crt.anchoredPosition = new Vector2(-24f, -24f);
         crt.sizeDelta = new Vector2(64f, 64f);
 
-        var desc = NewText(win, "把之前複製的存檔代碼貼到下面（Ctrl+V 或按「從剪貼簿貼上」），確認內容後按「還原紀錄」。", 26, TextAnchor.UpperLeft, TextDim);
-        Place(desc.rectTransform, 0f, 1f, 1f, 1f, 50f, -50f, -140f, -95f);
+        var desc = NewText(win, "貼上存檔代碼（Ctrl+V 或「從剪貼簿貼上」），核對下方資料後按「還原紀錄」。", 25, TextAnchor.MiddleLeft, TextDim);
+        Place(desc.rectTransform, 0f, 1f, 1f, 1f, 50f, -50f, -144f, -96f);
 
         // 可輸入的代碼框
         var box = NewUI("PasteBox", win);
-        Place(box, 0f, 1f, 0.5f, 1f, 50f, -50f, 20f, -150f);
+        Place(box, 0f, 1f, 1f, 1f, 50f, -50f, -378f, -160f);
+        box.gameObject.AddComponent<RectMask2D>();
         var boxImg = box.gameObject.AddComponent<Image>();
         boxImg.color = new Color(0.08f, 0.05f, 0.03f, 0.35f);
         var text = NewText(box, "", 22, TextAnchor.UpperLeft, new Color(0.95f, 0.88f, 0.74f, 1f));
         text.supportRichText = false;
-        text.verticalOverflow = VerticalWrapMode.Truncate;
         Stretch(text.rectTransform);
         text.rectTransform.offsetMin = new Vector2(20f, 16f); text.rectTransform.offsetMax = new Vector2(-20f, -16f);
-        var ph = NewText(box, "在這裡貼上 " + Prefix + " 開頭的代碼…", 26, TextAnchor.UpperLeft, new Color(0.76f, 0.65f, 0.48f, 1f));
+        var ph = NewText(box, $"貼上 {SaveCodeCodec.Prefix} 或舊版 {SaveCodeCodec.LegacyPrefix} 開頭的代碼…", 26, TextAnchor.UpperLeft, new Color(0.76f, 0.65f, 0.48f, 1f));
         ph.fontStyle = FontStyle.Italic;
         Stretch(ph.rectTransform);
         ph.rectTransform.offsetMin = new Vector2(20f, 16f); ph.rectTransform.offsetMax = new Vector2(-20f, -16f);
-        pasteField = box.gameObject.AddComponent<InputField>();
+        pasteField = box.gameObject.AddComponent<RestoreCodeInputField>();
         pasteField.textComponent = text;
         pasteField.placeholder = ph;
         pasteField.targetGraphic = boxImg;
@@ -615,8 +604,16 @@ public class saveCode : MonoBehaviour, IJoyConBackHandler
         pasteField.selectionColor = new Color(0.78f, 0.48f, 0.23f, 0.45f);
         pasteField.onValueChanged.AddListener(OnPasteChanged);
 
-        restoreStatus = NewText(win, "", 26, TextAnchor.UpperLeft, TextMain);
-        Place(restoreStatus.rectTransform, 0f, 1f, 0f, 0.5f, 50f, -50f, 150f, 0f);
+        var statusArea = NewUI("RestoreSummary", win);
+        Place(statusArea, 0f, 1f, 0f, 1f, 50f, -50f, 244f, -398f);
+        restoreStatus = NewMessageArea(statusArea);
+
+        // 即使存檔摘要需要捲動，確認覆蓋的警告仍固定在按鈕上方。
+        restoreWarning = NewText(win, "", 24, TextAnchor.MiddleLeft, Warn);
+        Place(restoreWarning.rectTransform, 0f, 1f, 0f, 0f, 50f, -50f, 146f, 228f);
+        restoreWarning.resizeTextForBestFit = true;
+        restoreWarning.resizeTextMinSize = 20;
+        restoreWarning.resizeTextMaxSize = 24;
 
         var paste = NewButton(win, "從剪貼簿貼上", new Color(0.40f, 0.26f, 0.15f, 1f), PasteFromClipboard, 32);
         var prt = (RectTransform)paste.transform;
@@ -703,8 +700,38 @@ public class saveCode : MonoBehaviour, IJoyConBackHandler
         t.supportRichText = true;
         t.raycastTarget = false;
         t.horizontalOverflow = HorizontalWrapMode.Wrap;
-        t.verticalOverflow = VerticalWrapMode.Overflow;
+        t.verticalOverflow = VerticalWrapMode.Truncate;
         return t;
+    }
+
+    Text NewMessageArea(RectTransform area)
+    {
+        area.gameObject.AddComponent<Image>().color = Color.clear;
+        area.gameObject.AddComponent<RectMask2D>();
+        var scroll = area.gameObject.AddComponent<ScrollRect>();
+        scroll.viewport = area;
+        scroll.horizontal = false;
+        scroll.movementType = ScrollRect.MovementType.Clamped;
+        scroll.scrollSensitivity = 36f;
+        scroll.inertia = false;
+
+        var label = NewText(area, "", 25, TextAnchor.UpperLeft, TextMain);
+        label.lineSpacing = 1.08f;
+        label.verticalOverflow = VerticalWrapMode.Overflow;
+        var rect = label.rectTransform;
+        rect.anchorMin = new Vector2(0f, 1f);
+        rect.anchorMax = Vector2.one;
+        rect.pivot = new Vector2(0.5f, 1f);
+        rect.sizeDelta = rect.anchoredPosition = Vector2.zero;
+        label.gameObject.AddComponent<ContentSizeFitter>().verticalFit = ContentSizeFitter.FitMode.PreferredSize;
+        scroll.content = rect;
+        return label;
+    }
+
+    static void SetMessage(Text label, string message)
+    {
+        label.text = message;
+        label.rectTransform.anchoredPosition = Vector2.zero;
     }
 
     Button NewButton(Transform parent, string label, Color bg, UnityAction onClick, int fontSize)
@@ -717,6 +744,24 @@ public class saveCode : MonoBehaviour, IJoyConBackHandler
         b.onClick.AddListener(onClick);
         var t = NewText(r, label, fontSize, TextAnchor.MiddleCenter, TextMain);
         Stretch(t.rectTransform);
+        t.rectTransform.offsetMin = new Vector2(10f, 4f);
+        t.rectTransform.offsetMax = new Vector2(-10f, -4f);
+        t.resizeTextForBestFit = true;
+        t.resizeTextMinSize = 24;
+        t.resizeTextMaxSize = fontSize;
         return b;
+    }
+
+    /// <summary>整段貼入還原碼，避免逐字貼上觸發重複解碼或字元上限。</summary>
+    sealed class RestoreCodeInputField : InputField
+    {
+        protected override void Append(string input)
+        {
+            if (readOnly || string.IsNullOrEmpty(input)) return;
+            int start = Mathf.Min(selectionAnchorPosition, selectionFocusPosition);
+            int end = Mathf.Max(selectionAnchorPosition, selectionFocusPosition);
+            text = text.Remove(start, end - start).Insert(start, input);
+            caretPosition = Mathf.Min(start + input.Length, text.Length);
+        }
     }
 }

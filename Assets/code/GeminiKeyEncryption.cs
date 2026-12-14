@@ -12,14 +12,6 @@ public static class GeminiKeyEncryption
     const string Prefix = "GEMINIKEY1:";
     public const string ProductPassphrase = "bladeofquiz";
     const string PassphraseVariable = "GEMINI_KEY_PASSPHRASE";
-    static string runtimePassphrase;
-
-    public static void SetPassphrase(string passphrase) { runtimePassphrase = passphrase; }
-    public static bool HasEncryptedKeyFile()
-    {
-        string path = System.IO.Path.GetFullPath(System.IO.Path.Combine(UnityEngine.Application.dataPath, "..", "gemini_key.enc"));
-        return System.IO.File.Exists(path);
-    }
 
     public static string Encrypt(string plainText, string passphrase)
     {
@@ -45,8 +37,7 @@ public static class GeminiKeyEncryption
         if (string.IsNullOrWhiteSpace(encoded)) return null;
         encoded = encoded.Trim();
         if (!encoded.StartsWith(Prefix, StringComparison.Ordinal)) return null;
-        string passphrase = runtimePassphrase;
-        if (string.IsNullOrEmpty(passphrase)) passphrase = Environment.GetEnvironmentVariable(PassphraseVariable);
+        string passphrase = Environment.GetEnvironmentVariable(PassphraseVariable);
         if (string.IsNullOrEmpty(passphrase)) passphrase = ProductPassphrase;
         if (string.IsNullOrEmpty(passphrase)) return null;
         byte[] all = Convert.FromBase64String(encoded.Substring(Prefix.Length));
