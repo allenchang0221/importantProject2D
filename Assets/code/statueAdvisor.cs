@@ -14,6 +14,9 @@ public sealed class statueAdvisor : MonoBehaviour
     const string StatueName = "PF Props - Statue 01";
     const float AdviceDistance = 3.5f;
     const int HistoryLimit = 16;
+    const string NoHistoryMessage = "先完成幾題挑戰，石像就能依照你的作答給你學習建議。";
+    const string LoadingMessage = "石像正在翻閱你的做題紀錄...";
+    const float ButtonHeight = 64f;
     const float MinAdviceWidth = 360f;
     const float MaxAdviceWidth = 700f;
     const float MinAdviceHeight = 112f;
@@ -31,6 +34,7 @@ public sealed class statueAdvisor : MonoBehaviour
     RectTransform canvasRect;
     RectTransform panelRect;
     Text message;
+    Button explanationButton;
     aiFeedBack ai;
     Camera sceneCamera;
     bool nearStatue;
@@ -71,8 +75,10 @@ public sealed class statueAdvisor : MonoBehaviour
             message.color = nearStatue ? TextColor : MutedColor;
             message.alignment = nearStatue ? TextAnchor.UpperLeft : TextAnchor.MiddleCenter;
 
-            if (nearStatue) ShowAdvice();
-            else SetMessage("...");
+            if (!nearStatue) SetMessage("...");
+            else if (requestRunning) SetMessage(LoadingMessage);
+            else if (questionHistory.GetRecentRecords(1).Count == 0) SetMessage(NoHistoryMessage);
+            else SetMessage("依最近的作答紀錄提供學習建議", showButton: true);
         }
 
         bool shouldShow = IsStatueOnScreen();
@@ -94,19 +100,15 @@ public sealed class statueAdvisor : MonoBehaviour
 
     void ShowAdvice()
     {
+        if (!nearStatue || requestRunning) return;
         List<questionHistory.Record> records = questionHistory.GetRecentRecords(HistoryLimit);
         if (records.Count == 0)
         {
-            SetMessage("先完成幾題挑戰，石像就能依照你的作答給你學習建議。");
+            SetMessage(NoHistoryMessage);
             return;
         }
 
         string historyKey = BuildHistoryKey(records);
-        if (requestRunning)
-        {
-            SetMessage("石像正在翻閱你的做題紀錄...");
-            return;
-        }
 
         if (historyKey == lastHistoryKey && !string.IsNullOrWhiteSpace(cachedAdvice))
         {
@@ -117,7 +119,7 @@ public sealed class statueAdvisor : MonoBehaviour
         lastHistoryKey = historyKey;
         requestRunning = true;
         cachedAdvice = null;
-        SetMessage("石像正在翻閱你的做題紀錄...");
+        SetMessage(LoadingMessage);
 
         StartCoroutine(ai.Explain(BuildPrompt(records), null,
             status => { },
@@ -131,8 +133,8 @@ public sealed class statueAdvisor : MonoBehaviour
             {
                 requestRunning = false;
                 lastHistoryKey = null;
-                cachedAdvice = "暫時無法取得建議，請確認 AI API 設定後再靠近石像。";
-                if (nearStatue && message != null) SetMessage(cachedAdvice);
+                if (nearStatue && message != null)
+                    SetMessage("暫時無法取得建議，請稍後再試。", showButton: true);
                 Debug.LogWarning("Statue advisor request failed: " + error);
             }));
     }
@@ -229,14 +231,22 @@ public sealed class statueAdvisor : MonoBehaviour
         message.horizontalOverflow = HorizontalWrapMode.Wrap;
         message.verticalOverflow = VerticalWrapMode.Truncate;
         message.raycastTarget = false;
+
+        explanationButton = ExplanationButton.Create(panelRect, new Vector2(224f, ButtonHeight), 29, ShowAdvice);
+        var buttonRect = (RectTransform)explanationButton.transform;
+        buttonRect.anchorMin = buttonRect.anchorMax = buttonRect.pivot = new Vector2(0.5f, 0f);
+        buttonRect.anchoredPosition = new Vector2(0f, TextPaddingY);
         SetMessage("...");
         PositionDialogueBox();
         canvas.gameObject.SetActive(false);
     }
 
-    void SetMessage(string value)
+    void SetMessage(string value, bool showButton = false)
     {
         if (message == null || panelRect == null) return;
+        explanationButton.gameObject.SetActive(showButton && nearStatue);
+        float actionHeight = explanationButton.gameObject.activeSelf ? ButtonHeight + 12f : 0f;
+        message.rectTransform.anchoredPosition = new Vector2(0f, actionHeight * 0.5f);
         message.text = value ?? "";
 
         if (!nearStatue)
@@ -250,7 +260,7 @@ public sealed class statueAdvisor : MonoBehaviour
         float textWidth = Mathf.Clamp(message.preferredWidth, MinAdviceWidth - TextPaddingX * 2f,
             maxWidth - TextPaddingX * 2f);
         float width = textWidth + TextPaddingX * 2f;
-        float maxHeight = Mathf.Min(MaxAdviceHeight, canvasRect.rect.height - 36f);
+        float maxHeight = Mathf.Min(MaxAdviceHeight, canvasRect.rect.height - 36f) - actionHeight;
         message.rectTransform.sizeDelta = new Vector2(textWidth, maxHeight - TextPaddingY * 2f);
 
         // Keep unusually long responses within the visible dialog area.
@@ -271,11 +281,8 @@ public sealed class statueAdvisor : MonoBehaviour
 
         float height = Mathf.Clamp(message.preferredHeight + TextPaddingY * 2f,
             MinAdviceHeight, maxHeight);
-        panelRect.sizeDelta = new Vector2(width, height);
-        // The panel grows around its bottom pivot; keep the text area centered
-        // inside the final panel instead of leaving it at the temporary max height.
+        panelRect.sizeDelta = new Vector2(width, height + actionHeight);
         message.rectTransform.sizeDelta = new Vector2(textWidth, height - TextPaddingY * 2f);
-        message.rectTransform.anchoredPosition = Vector2.zero;
     }
 
     void PositionDialogueBox()

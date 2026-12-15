@@ -23,7 +23,7 @@ public class touchJoystick : MonoBehaviour, IPointerDownHandler, IDragHandler, I
 
     static touchJoystick instance;
     GameObject canvasGO;
-    RectTransform baseRT, knobRT;
+    RectTransform touchArea, baseRT, knobRT;
     Image baseImg, knobImg;
     int pointerId = int.MinValue;
 
@@ -57,13 +57,22 @@ public class touchJoystick : MonoBehaviour, IPointerDownHandler, IDragHandler, I
     }
 
     void OnApplicationFocus(bool focus) { if (!focus) Release(); }
+    void OnApplicationPause(bool paused) { if (paused) Release(); }
 
     // ───────────── 觸控 ─────────────
     public void OnPointerDown(PointerEventData e)
     {
         if (pointerId != int.MinValue) return;   // 已經有一根手指在控制
+        // 只在按下時決定中心。觸控區保持不動，拖曳時以底座的局部原點計算方向。
+        if (!RectTransformUtility.ScreenPointToLocalPointInRectangle(
+            touchArea, e.position, e.pressEventCamera, out Vector2 origin)) return;
+
         pointerId = e.pointerId;
-        UpdateKnob(e);
+        baseRT.anchoredPosition = origin;
+        knobRT.anchoredPosition = Vector2.zero;
+        Direction = Vector2.zero;
+        knobImg.color = new Color(0.94f, 0.80f, 0.57f, 0.95f);
+        baseImg.color = new Color(0.90f, 0.74f, 0.49f, 0.55f);
     }
 
     public void OnDrag(PointerEventData e)
@@ -96,15 +105,13 @@ public class touchJoystick : MonoBehaviour, IPointerDownHandler, IDragHandler, I
             float scaled = Mathf.Clamp01((mag - DeadZone) / (FullSpeedRatio - DeadZone));
             Direction = clamped.normalized * scaled;
         }
-
-        knobImg.color = new Color(0.94f, 0.80f, 0.57f, 0.95f);
-        baseImg.color = new Color(0.90f, 0.74f, 0.49f, 0.55f);
     }
 
     void Release()
     {
         pointerId = int.MinValue;
         Direction = Vector2.zero;
+        if (baseRT != null) baseRT.anchoredPosition = Vector2.zero;
         if (knobRT != null) knobRT.anchoredPosition = Vector2.zero;
         if (knobImg != null) knobImg.color = new Color(0.94f, 0.80f, 0.57f, 0.7f);
         if (baseImg != null) baseImg.color = new Color(0.90f, 0.74f, 0.49f, 0.35f);
@@ -124,8 +131,8 @@ public class touchJoystick : MonoBehaviour, IPointerDownHandler, IDragHandler, I
         scaler.screenMatchMode = CanvasScaler.ScreenMatchMode.Expand;
         canvasGO.AddComponent<GraphicRaycaster>();
 
-        // 底座：錨在左下角。觸控範圍比底座大一圈，手指稍微偏出去也接得到
-        var touchArea = new GameObject("JoystickArea", typeof(RectTransform)).GetComponent<RectTransform>();
+        // 只有從左下角觸控區開始的手勢會控制搖桿。
+        touchArea = new GameObject("JoystickArea", typeof(RectTransform)).GetComponent<RectTransform>();
         touchArea.SetParent(canvasGO.transform, false);
         touchArea.anchorMin = touchArea.anchorMax = Vector2.zero;
         touchArea.pivot = new Vector2(0.5f, 0.5f);
@@ -140,6 +147,7 @@ public class touchJoystick : MonoBehaviour, IPointerDownHandler, IDragHandler, I
 
         baseRT = new GameObject("Base", typeof(RectTransform)).GetComponent<RectTransform>();
         baseRT.SetParent(touchArea, false);
+        baseRT.anchorMin = baseRT.anchorMax = baseRT.pivot = touchArea.pivot;
         baseRT.sizeDelta = new Vector2(BaseSize, BaseSize);
         baseImg = baseRT.gameObject.AddComponent<Image>();
         baseImg.sprite = MakeCircleSprite(128, true);

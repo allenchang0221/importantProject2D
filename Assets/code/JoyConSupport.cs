@@ -19,9 +19,7 @@ public static class JoyConSupport
 
     static readonly HashSet<int> selectedDeviceIds = new HashSet<int>();
     static readonly HashSet<int> deselectedDeviceIds = new HashSet<int>();
-    static bool aButtonHeld, yButtonHeld, bButtonHeld, xButtonHeld;
-    static bool navigationKeyHeld, navigationShiftHeld;
-    static Keyboard virtualKeyboard;
+    static bool leftDirectionHeld, rightDirectionHeld, upDirectionHeld, downDirectionHeld;
     static GameObject focusFrame;
     static Selectable framedSelectable;
     static readonly Color FocusGold = new Color32(255, 198, 55, 255);
@@ -32,18 +30,22 @@ public static class JoyConSupport
         public int productId;
     }
 
-    /// <summary>右 Joy-Con 的 A 鍵目前是否在本幀新按下，可供遊戲輸入使用。</summary>
-    public static bool TabPressedThisFrame { get; private set; }
-    public static bool PreviousTabPressedThisFrame { get; private set; }
-    public static bool ConfirmPressedThisFrame { get; private set; }
-    public static bool BackPressedThisFrame { get; private set; }
+    /// <summary>Edge-triggered Joy-Con direction actions used by UI navigation.</summary>
+    public static bool LeftPressedThisFrame { get; private set; }
+    public static bool RightPressedThisFrame { get; private set; }
+    public static bool UpPressedThisFrame { get; private set; }
+    public static bool DownPressedThisFrame { get; private set; }
 
+    // Keep the former action names as read-only aliases for any existing scripts.
+    public static bool TabPressedThisFrame => RightPressedThisFrame;
+    public static bool PreviousTabPressedThisFrame => LeftPressedThisFrame;
+    public static bool ConfirmPressedThisFrame => UpPressedThisFrame;
+    public static bool BackPressedThisFrame => DownPressedThisFrame;
     static JoyConSupport()
     {
         InputSystem.onDeviceChange += OnDeviceChange;
         SelectConnectedJoyCons();
     }
-
     static void OnDeviceChange(InputDevice device, InputDeviceChange change)
     {
         if (change == InputDeviceChange.Added || change == InputDeviceChange.Reconnected)
@@ -124,69 +126,58 @@ public static class JoyConSupport
         }
     }
 
-    /// <summary>讀取右 Joy-Con 的選單控制：A 下一項、Y 上一項、B 返回、X 確認。</summary>
+    /// <summary>Use the Joy-Con direction controls to navigate the focused UI.</summary>
     public static void UpdateButtonMappings()
     {
         SelectConnectedJoyCons();
-        bool aPressed = false, yPressed = false, bPressed = false, xPressed = false;
+        Vector2 direction = ReadMoveDirection();
+        InputDevice singleDevice = null;
+        int selectedCount = 0;
         foreach (InputDevice device in InputSystem.devices)
         {
-            if (!selectedDeviceIds.Contains(device.deviceId) || GetSide(device) != Side.Right) continue;
-            foreach (InputControl control in device.allControls)
-            {
-                if (!(control is ButtonControl button) || !button.isPressed) continue;
-                string name = control.name ?? "";
-                string displayName = control.displayName ?? "";
-                if (MatchesButton(name, displayName, "buttonEast", "A")) aPressed = true;
-                else if (MatchesButton(name, displayName, "buttonWest", "Y")) yPressed = true;
-                else if (MatchesButton(name, displayName, "buttonSouth", "B")) bPressed = true;
-                else if (MatchesButton(name, displayName, "buttonNorth", "X")) xPressed = true;
-            }
+            if (!selectedDeviceIds.Contains(device.deviceId) || !IsJoyConDevice(device)) continue;
+            selectedCount++;
+            singleDevice = device;
         }
 
-        TabPressedThisFrame = aPressed && !aButtonHeld;
-        PreviousTabPressedThisFrame = yPressed && !yButtonHeld;
-        ConfirmPressedThisFrame = xPressed && !xButtonHeld;
-        BackPressedThisFrame = bPressed && !bButtonHeld;
+        // A single horizontal Joy-Con is held with its console rail facing up.
+        // The left and right halves have rails on opposite sides, so rotate each axis accordingly.
+        if (selectedCount == 1)
+        {
+            if (GetSide(singleDevice) == Side.Left)
+                direction = new Vector2(-direction.y, direction.x);
+            else if (GetSide(singleDevice) == Side.Right)
+                direction = new Vector2(direction.y, -direction.x);
+        }
 
-        bool navigationHeld = aPressed || yPressed;
-        bool navigationShift = yPressed && !aPressed;
-        if (navigationHeld != navigationKeyHeld || navigationShift != navigationShiftHeld)
-            QueueNavigationKeys(navigationHeld, navigationShift);
-        if (PreviousTabPressedThisFrame) MoveUISelection(-1);
-        else if (TabPressedThisFrame) MoveUISelection(1);
-        if (ConfirmPressedThisFrame) SubmitUISelection();
-        if (BackPressedThisFrame) CloseTopPopup();
+        bool leftPressed = false, rightPressed = false, upPressed = false, downPressed = false;
+        if (Mathf.Abs(direction.x) > Mathf.Abs(direction.y))
+        {
+            leftPressed = direction.x < -0.55f;
+            rightPressed = direction.x > 0.55f;
+        }
+        else
+        {
+            upPressed = direction.y > 0.55f;
+            downPressed = direction.y < -0.55f;
+        }
 
-        aButtonHeld = aPressed;
-        yButtonHeld = yPressed;
-        bButtonHeld = bPressed;
-        xButtonHeld = xPressed;
-        navigationKeyHeld = navigationHeld;
-        navigationShiftHeld = navigationShift;
+        LeftPressedThisFrame = leftPressed && !leftDirectionHeld;
+        RightPressedThisFrame = rightPressed && !rightDirectionHeld;
+        UpPressedThisFrame = upPressed && !upDirectionHeld;
+        DownPressedThisFrame = downPressed && !downDirectionHeld;
+
+        if (LeftPressedThisFrame) MoveUISelection(-1);
+        else if (RightPressedThisFrame) MoveUISelection(1);
+        if (UpPressedThisFrame) SubmitUISelection();
+        if (DownPressedThisFrame) CloseTopPopup();
+
+        leftDirectionHeld = leftPressed;
+        rightDirectionHeld = rightPressed;
+        upDirectionHeld = upPressed;
+        downDirectionHeld = downPressed;
         RefreshFocusFrame();
     }
-
-    static bool MatchesButton(string controlName, string displayName, string expectedControlName, string expectedLabel)
-    {
-        return controlName.Equals(expectedControlName, StringComparison.OrdinalIgnoreCase) ||
-            displayName.Equals(expectedLabel, StringComparison.OrdinalIgnoreCase);
-    }
-
-    static void QueueNavigationKeys(bool tabHeld, bool shiftHeld)
-    {
-        Keyboard keyboard = Keyboard.current;
-        if (keyboard == null)
-        {
-            if (virtualKeyboard == null || !virtualKeyboard.added)
-                virtualKeyboard = InputSystem.AddDevice<Keyboard>();
-            keyboard = virtualKeyboard;
-        }
-        if (keyboard == null) return;
-        InputSystem.QueueDeltaStateEvent(keyboard.tabKey, tabHeld ? 1f : 0f);
-        InputSystem.QueueDeltaStateEvent(keyboard.leftShiftKey, shiftHeld ? 1f : 0f);
-    }
-
     static List<Selectable> GetTopCanvasSelectables()
     {
         var candidates = new List<Selectable>();

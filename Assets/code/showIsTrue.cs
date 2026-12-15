@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Text.RegularExpressions;
 using TMPro;
 using UnityEngine;
+using UnityEngine.EventSystems;
 using UnityEngine.SceneManagement;
 using UnityEngine.UI;
 
@@ -50,6 +51,9 @@ public class showIsTrue : MonoBehaviour, IJoyConBackHandler
     public string homeScene = "home";
 
     bool leaving;
+    Button explanationButton;
+    LayoutElement explanationAction;
+    int explanationRequestFrame = -1;
     readonly List<GameObject> dynamicBlocks = new List<GameObject>();
 
     public bool IsJoyConBackAvailable => zoomOverlay != null && zoomOverlay.activeInHierarchy;
@@ -159,7 +163,7 @@ public class showIsTrue : MonoBehaviour, IJoyConBackHandler
         if (gemini == null)
             gemini = GetComponent<aiFeedBack>();
 
-        StartCoroutine(RunExplanation(tex != null ? tex : textFigure, isCorrect, answered));
+        BuildExplanationButton(tex != null ? tex : textFigure, isCorrect, answered);
         if (!InfinitePracticeMode.IsActive && InfinitePracticeMode.Coins < InfinitePracticeMode.MinimumCoinsToCaptureMonster)
             StartCoroutine(ReturnHomeForInsufficientFunds());
     }
@@ -167,7 +171,8 @@ public class showIsTrue : MonoBehaviour, IJoyConBackHandler
     IEnumerator ReturnHomeForInsufficientFunds()
     {
         yield return new WaitForSecondsRealtime(3f);
-        if (!leaving && SceneManager.GetActiveScene().name == "showIsTrue" &&
+        // 已選擇看解析時，讓玩家讀完再按「繼續」回家。
+        if (!leaving && explanationRequestFrame < 0 && SceneManager.GetActiveScene().name == "showIsTrue" &&
             !InfinitePracticeMode.IsActive && InfinitePracticeMode.Coins < InfinitePracticeMode.MinimumCoinsToCaptureMonster)
             InfinitePracticeMode.ReturnToClassroomForInsufficientFunds();
     }
@@ -259,6 +264,11 @@ public class showIsTrue : MonoBehaviour, IJoyConBackHandler
                 SetZoom(false);
             return;
         }
+        // 送出「顯示解析」時，同一次按鍵不能同時觸發「繼續」。
+        if (explanationRequestFrame == Time.frameCount) return;
+        if (explanationButton != null && explanationButton.isActiveAndEnabled && EventSystem.current != null &&
+            EventSystem.current.currentSelectedGameObject == explanationButton.gameObject) return;
+
         // 鍵盤快捷鍵：Enter / 空白鍵 = 繼續
         if (Input.GetKeyDown(KeyCode.Return) || Input.GetKeyDown(KeyCode.KeypadEnter) || Input.GetKeyDown(KeyCode.Space))
             Continue();
@@ -278,11 +288,42 @@ public class showIsTrue : MonoBehaviour, IJoyConBackHandler
         }
     }
 
+    void BuildExplanationButton(Texture2D tex, bool isCorrect, bool answered)
+    {
+        if (explanationText == null) return;
+        explanationText.gameObject.SetActive(false);
+
+        // 在捲動內容中保留一列，重試時縮短這一列，讓錯誤訊息排在按鈕下方。
+        Transform parent = explanationContent != null ? explanationContent : explanationText.transform.parent;
+        var row = new GameObject("ExplanationAction", typeof(RectTransform), typeof(LayoutElement));
+        row.transform.SetParent(parent, false);
+        row.transform.SetAsFirstSibling();
+        row.layer = parent.gameObject.layer;
+        explanationAction = row.GetComponent<LayoutElement>();
+        RectTransform viewport = explanationScroll != null ? explanationScroll.viewport : null;
+        explanationAction.preferredHeight = viewport != null ? Mathf.Max(104f, viewport.rect.height - 40f) : 104f;
+        explanationButton = ExplanationButton.Create(row.transform, new Vector2(320f, 88f), 38, () =>
+        {
+            if (leaving || IsJoyConBackAvailable || explanationRequestFrame == Time.frameCount) return;
+            explanationRequestFrame = Time.frameCount;
+            row.SetActive(false);
+            StartCoroutine(RunExplanation(tex, isCorrect, answered));
+        });
+        ScrollToTop();
+    }
+
+    void ShowExplanationError(string error)
+    {
+        explanationAction.preferredHeight = 104f;
+        explanationAction.gameObject.SetActive(true);
+        ShowStatus("<color=#F87171>無法取得解析</color>\n" + aiFeedBack.EscapeRich(error));
+    }
+
     IEnumerator RunExplanation(Texture2D tex, bool isCorrect, bool answered)
     {
         if (gemini == null)
         {
-            ShowStatus("<color=#F87171>場景裡沒有 aiFeedBack 元件，無法產生解析。</color>");
+            ShowExplanationError("場景裡沒有 aiFeedBack 元件，無法產生解析。");
             yield break;
         }
 
@@ -298,7 +339,7 @@ public class showIsTrue : MonoBehaviour, IJoyConBackHandler
         byte[] jpg = promptFigure != null ? aiFeedBack.EncodeToJpg(promptFigure, gemini.maxImageSide) : null;
         if (jpg == null && textQuestion == null)
         {
-            ShowStatus("<color=#F87171>找不到題目圖片，無法產生解析。</color>");
+            ShowExplanationError("找不到題目圖片，無法產生解析。");
             yield break;
         }
 
@@ -306,8 +347,8 @@ public class showIsTrue : MonoBehaviour, IJoyConBackHandler
             BuildPrompt(isCorrect, answered),
             jpg,
             status => ShowStatus("<color=#94A3B8>" + aiFeedBack.EscapeRich(status) + "</color>"),
-            result => ShowExplanation(result),
-            error => ShowStatus("<color=#F87171>無法取得解析</color>\n" + aiFeedBack.EscapeRich(error)));
+            ShowExplanation,
+            ShowExplanationError);
     }
 
     string BuildPrompt(bool isCorrect, bool answered)

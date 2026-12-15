@@ -2,6 +2,10 @@ using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.SceneManagement;
 using UnityEngine.UI;
+#if ENABLE_INPUT_SYSTEM
+using Mouse = UnityEngine.InputSystem.Mouse;
+using Touchscreen = UnityEngine.InputSystem.Touchscreen;
+#endif
 
 /// <summary>A shared calculation sheet for the question and explanation scenes.</summary>
 public sealed class calculationPaper : MonoBehaviour, IJoyConBackHandler
@@ -179,6 +183,55 @@ public sealed class calculationPaper : MonoBehaviour, IJoyConBackHandler
             return;
         }
 
+#if ENABLE_INPUT_SYSTEM
+        Touchscreen touchscreen = Touchscreen.current;
+        if (touchscreen != null)
+        {
+            var touch = touchscreen.primaryTouch;
+            if (touch.press.wasPressedThisFrame)
+            {
+                Vector2 point;
+                if (TryGetPaperPoint(touch.position.ReadValue(), true, out point))
+                {
+                    touchStrokeActive = true;
+                    BeginStroke(point);
+                }
+            }
+            else if (touch.press.isPressed && touchStrokeActive)
+            {
+                Vector2 point;
+                if (TryGetPaperPoint(touch.position.ReadValue(), false, out point)) ExtendStroke(point);
+            }
+            else if (touch.press.wasReleasedThisFrame)
+            {
+                touchStrokeActive = false;
+            }
+            if (touch.press.isPressed || touch.press.wasPressedThisFrame || touch.press.wasReleasedThisFrame)
+                return;
+        }
+
+        Mouse mouse = Mouse.current;
+        if (mouse != null)
+        {
+            Vector2 position = mouse.position.ReadValue();
+            if (mouse.leftButton.wasPressedThisFrame)
+            {
+                mouseStrokeActive = TryGetPaperPoint(position, true, out Vector2 point);
+                if (mouseStrokeActive) BeginStroke(point);
+            }
+            else if (mouse.leftButton.isPressed && mouseStrokeActive)
+            {
+                if (TryGetPaperPoint(position, false, out Vector2 point)) ExtendStroke(point);
+            }
+            else if (mouse.leftButton.wasReleasedThisFrame)
+            {
+                mouseStrokeActive = false;
+            }
+            return;
+        }
+#endif
+
+#if ENABLE_LEGACY_INPUT_MANAGER
         if (Input.touchCount > 0)
         {
             HandleTouches();
@@ -202,8 +255,8 @@ public sealed class calculationPaper : MonoBehaviour, IJoyConBackHandler
         {
             mouseStrokeActive = false;
         }
+#endif
     }
-
     void HandleTouches()
     {
         for (int i = 0; i < Input.touchCount; i++)

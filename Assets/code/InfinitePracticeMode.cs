@@ -75,7 +75,7 @@ public sealed class InfinitePracticeMode : MonoBehaviour, IJoyConBackHandler
     public static Vector2 ClassroomStatuePosition => classroomStatuePosition;
     public bool IsJoyConBackAvailable => active &&
         (SceneManager.GetActiveScene().name == QuestionScene || SceneManager.GetActiveScene().name == ResultScene);
-    public int JoyConBackPriority => -1; // 無彈窗時，B 退回 home；實際彈窗優先關閉
+    public int JoyConBackPriority => -1; // Down returns home when no popup is open.
     public bool HandleJoyConBack()
     {
         if (!IsJoyConBackAvailable) return false;
