@@ -18,6 +18,7 @@ public class touchJoystick : MonoBehaviour, IPointerDownHandler, IDragHandler, I
 
     const float BaseSize = 280f;     // 搖桿底座直徑（以 1920×1080 為基準）
     const float KnobSize = 120f;
+    const float IdleOpacity = 0.5f;  // 待機時，底座與搖桿頭都降到操作時的一半不透明度
     const float DeadZone = 0.08f;    // 較小的死區，輕推就有反應
     const float FullSpeedRatio = 0.70f; // 拖到 70% 半徑即達滿速，手機操作更靈敏
 
@@ -71,8 +72,8 @@ public class touchJoystick : MonoBehaviour, IPointerDownHandler, IDragHandler, I
         baseRT.anchoredPosition = origin;
         knobRT.anchoredPosition = Vector2.zero;
         Direction = Vector2.zero;
-        knobImg.color = new Color(0.94f, 0.80f, 0.57f, 0.95f);
-        baseImg.color = new Color(0.90f, 0.74f, 0.49f, 0.55f);
+        knobImg.CrossFadeAlpha(1f, 0f, true);
+        baseImg.CrossFadeAlpha(1f, 0f, true);
     }
 
     public void OnDrag(PointerEventData e)
@@ -109,12 +110,13 @@ public class touchJoystick : MonoBehaviour, IPointerDownHandler, IDragHandler, I
 
     void Release()
     {
+        float fadeDuration = pointerId == int.MinValue ? 0f : 0.15f;
         pointerId = int.MinValue;
         Direction = Vector2.zero;
         if (baseRT != null) baseRT.anchoredPosition = Vector2.zero;
         if (knobRT != null) knobRT.anchoredPosition = Vector2.zero;
-        if (knobImg != null) knobImg.color = new Color(0.94f, 0.80f, 0.57f, 0.7f);
-        if (baseImg != null) baseImg.color = new Color(0.90f, 0.74f, 0.49f, 0.35f);
+        if (knobImg != null) knobImg.CrossFadeAlpha(IdleOpacity, fadeDuration, true);
+        if (baseImg != null) baseImg.CrossFadeAlpha(IdleOpacity, fadeDuration, true);
     }
 
     // ───────────── 建立 UI ─────────────
@@ -151,6 +153,7 @@ public class touchJoystick : MonoBehaviour, IPointerDownHandler, IDragHandler, I
         baseRT.sizeDelta = new Vector2(BaseSize, BaseSize);
         baseImg = baseRT.gameObject.AddComponent<Image>();
         baseImg.sprite = MakeCircleSprite(128, true);
+        baseImg.color = new Color(0.90f, 0.74f, 0.49f, 0.55f);
         baseImg.raycastTarget = false;
 
         knobRT = new GameObject("Knob", typeof(RectTransform)).GetComponent<RectTransform>();
@@ -158,6 +161,7 @@ public class touchJoystick : MonoBehaviour, IPointerDownHandler, IDragHandler, I
         knobRT.sizeDelta = new Vector2(KnobSize, KnobSize);
         knobImg = knobRT.gameObject.AddComponent<Image>();
         knobImg.sprite = MakeCircleSprite(96, false);
+        knobImg.color = new Color(0.94f, 0.80f, 0.57f, 0.95f);
         knobImg.raycastTarget = false;
 
         Release();

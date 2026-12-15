@@ -14,7 +14,8 @@ public sealed class homeSubjectSelector : MonoBehaviour, IJoyConBackHandler
 {
     const string SaveKey = "question_subjects";
     const string LegacySaveKey = "question_subject";
-    const string AllSubjects = "全部科目";
+    const string AllSubjects = "全部科目";  // 沿用既有存檔代碼
+    const string AllSubjectsLabel = "全選";
     const string BankKeyPrefix = "custombank:";
     const string DefaultSubject = "電子學";
     const float CornerMargin = 30f;
@@ -152,25 +153,48 @@ public sealed class homeSubjectSelector : MonoBehaviour, IJoyConBackHandler
 
     static HashSet<string> ReadSelectedSubjects()
     {
-        var selected = new HashSet<string>();
-        if (PlayerPrefs.HasKey(SaveKey))
+        string saved = PlayerPrefs.GetString(SaveKey, PlayerPrefs.GetString(LegacySaveKey, AllSubjects));
+        if (string.IsNullOrEmpty(saved) || saved == AllSubjects)
+            return new HashSet<string> { AllSubjects };
+
+        var selected = new HashSet<string>(saved.Split(new[] { '|' }, StringSplitOptions.RemoveEmptyEntries));
+        NormalizeSubjectSelection(selected, SelectableKeys());
+        return selected;
+    }
+
+    // 空選或涵蓋所有科目時，都只留下「全選」一項。
+    static void NormalizeSubjectSelection(HashSet<string> selected, List<string> options)
+    {
+        selected.RemoveWhere(key => key != AllSubjects && !options.Contains(key));
+        if (selected.Contains(AllCustomBanksKey))
+            selected.RemoveWhere(IsCustomQuestionBankKey);
+
+        // 「全部自訂題庫」是群組，不需要再勾選每個題庫才算全選。
+        bool coversAll = options.All(key => key == AllSubjects || key == AllCustomBanksKey ||
+            selected.Contains(key) || (IsCustomQuestionBankKey(key) && selected.Contains(AllCustomBanksKey)));
+        if (selected.Count == 0 || selected.Contains(AllSubjects) || coversAll)
         {
-            string saved = PlayerPrefs.GetString(SaveKey, "");
-            if (saved == AllSubjects) selected.Add(AllSubjects);
-            else
-            {
-                var available = SelectableKeys();
-                foreach (string item in saved.Split(new[] { '|' }, StringSplitOptions.RemoveEmptyEntries))
-                    if (item == AllSubjects || available.Contains(item)) selected.Add(item);
-            }
-            if (selected.Count == 0) selected.Add(AllSubjects);
+            selected.Clear();
+            selected.Add(AllSubjects);
+        }
+    }
+
+    static void ToggleSubject(HashSet<string> selected, List<string> options, string key, bool isOn)
+    {
+        if (key == AllSubjects)
+        {
+            selected.Clear();
         }
         else
         {
-            string legacy = PlayerPrefs.GetString(LegacySaveKey, AllSubjects);
-            selected.Add(legacy == AllSubjects || SelectableKeys().Contains(legacy) ? legacy : AllSubjects);
+            // 從「全選」點單科時，直接改選該科。
+            selected.Remove(AllSubjects);
+            if (key == AllCustomBanksKey) selected.RemoveWhere(IsCustomQuestionBankKey);
+            else if (IsCustomQuestionBankKey(key)) selected.Remove(AllCustomBanksKey);
+            if (isOn) selected.Add(key);
+            else selected.Remove(key);
         }
-        return selected;
+        NormalizeSubjectSelection(selected, options);
     }
 
     static void SaveSelectedSubjects(HashSet<string> selected)
@@ -475,13 +499,14 @@ public sealed class homeSubjectSelector : MonoBehaviour, IJoyConBackHandler
             Toggle toggle = row.gameObject.AddComponent<Toggle>();
             toggle.targetGraphic = rowImage;
             toggle.graphic = markImage;
-            bool isOn = IsSelected(selected, key);
-            toggle.isOn = isOn;
+            toggle.toggleTransition = Toggle.ToggleTransition.None;
+            toggle.SetIsOnWithoutNotify(selected.Contains(key));
             toggle.onValueChanged.AddListener(value => OnSubjectToggled(key, value));
             subjectToggles.Add(toggle);
             optionSubjects.Add(key);
 
-            Text choiceLabel = NewText(row, choice.name + "　(" + choice.count + ")", 26, TextAnchor.MiddleLeft, TextMain);
+            string label = key == AllSubjects ? AllSubjectsLabel : choice.name + "　(" + choice.count + ")";
+            Text choiceLabel = NewText(row, label, 26, TextAnchor.MiddleLeft, TextMain);
             choiceLabel.rectTransform.anchorMin = Vector2.zero;
             choiceLabel.rectTransform.anchorMax = Vector2.one;
             choiceLabel.rectTransform.offsetMin = new Vector2(58f, 2f);
@@ -500,7 +525,6 @@ public sealed class homeSubjectSelector : MonoBehaviour, IJoyConBackHandler
         menuGO = menu.gameObject;
         menuGO.SetActive(false);
         dismissGO.SetActive(false);
-        RefreshOptionStates();
     }
 
     void RebuildChoiceMenu()
@@ -619,61 +643,11 @@ public sealed class homeSubjectSelector : MonoBehaviour, IJoyConBackHandler
     void OnSubjectToggled(string subject, bool isOn)
     {
         HashSet<string> selected = ReadSelectedSubjects();
-        if (subject == AllSubjects)
-        {
-            selected.Clear();
-            selected.Add(AllSubjects);
-        }
-        else
-        {
-            if (selected.Contains(AllSubjects))
-            {
-                selected.Clear();
-                foreach (string item in SelectableKeys()) selected.Add(item);
-            }
-            // 展開「全部自訂題庫」後，取消單一題庫才能確實把它排除。
-            if (subject == "自訂題庫" || (subject.StartsWith(BankKeyPrefix, StringComparison.Ordinal) &&
-                selected.Remove("自訂題庫")))
-            {
-                foreach (var bank in QuestionBank.CustomBanks)
-                {
-                    string key = BankKeyPrefix + bank.id;
-                    if (subject == "自訂題庫" && !isOn) selected.Remove(key);
-                    else selected.Add(key);
-                }
-            }
-            if (isOn) selected.Add(subject);
-            else selected.Remove(subject);
-
-            if (selected.Count == SelectableKeys().Count)
-            {
-                selected.Clear();
-                selected.Add(AllSubjects);
-            }
-            else if (selected.Count == 0) selected.Add(AllSubjects);
-        }
-
+        ToggleSubject(selected, optionSubjects, subject, isOn);
         SaveSelectedSubjects(selected);
         UpdateButtonLabel();
-        RefreshOptionStates();
-    }
-
-    static bool IsSelected(HashSet<string> selected, string key)
-    {
-        return selected.Contains(AllSubjects) || selected.Contains(key) ||
-            (key.StartsWith(BankKeyPrefix, StringComparison.Ordinal) && selected.Contains("自訂題庫"));
-    }
-
-    void RefreshOptionStates()
-    {
-        HashSet<string> selected = ReadSelectedSubjects();
         for (int i = 0; i < subjectToggles.Count; i++)
-        {
-            Toggle toggle = subjectToggles[i];
-            if (toggle == null) continue;
-            string subject = optionSubjects[i];
-            toggle.SetIsOnWithoutNotify(IsSelected(selected, subject));
-        }
+            subjectToggles[i].SetIsOnWithoutNotify(selected.Contains(optionSubjects[i]));
     }
 
     void RefreshChoiceCounts()
@@ -858,12 +832,11 @@ public sealed class homeSubjectSelector : MonoBehaviour, IJoyConBackHandler
     public static string SelectionLabel()
     {
         HashSet<string> selected = ReadSelectedSubjects();
-        if (selected.Contains(AllSubjects)) return AllSubjects;
+        if (selected.Contains(AllSubjects)) return AllSubjectsLabel;
         string[] names = BuildChoices()
             .Where(choice => choice.key != AllSubjects && selected.Contains(choice.key))
-            .Where(choice => !selected.Contains("自訂題庫") || !choice.key.StartsWith(BankKeyPrefix, StringComparison.Ordinal))
             .Select(choice => choice.name).ToArray();
-        return names.Length == 0 ? "未選科目" : names.Length <= 2 ? string.Join("、", names) : names.Length + " 個科目";
+        return names.Length == 0 ? AllSubjectsLabel : names.Length <= 2 ? string.Join("、", names) : names.Length + " 個科目";
     }
 
     void UpdateButtonLabel()

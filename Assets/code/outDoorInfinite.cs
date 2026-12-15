@@ -4,10 +4,10 @@ using UnityEngine.SceneManagement;
 using UnityEngine.UI;
 
 /// <summary>
-/// outDoor 無邊界模式 + 螢幕邊緣中心傳送門指引箭頭：
+/// outDoor 無邊界模式 + 右上角傳送門指北針：
 /// - 將原本 64×36 的草地地磚分組為 8×6 區塊，隨攝影機位置無縫循環平移，實現往任意方向無限延伸。
 /// - 隱藏原本南側邊界牆磚，讓四面八方都能自由探索。
-/// - 當中心傳送門不在畫面內時，在螢幕邊緣顯示指向傳送門的箭頭與距離（m）。
+/// - 戶外固定顯示傳送門方向與距離（m），只有指針會隨玩家位置轉動。
 /// 遊戲啟動時自動建立，不需手動掛到場景物件上。
 /// </summary>
 public class outDoorInfinite : MonoBehaviour
@@ -38,21 +38,19 @@ public class outDoorInfinite : MonoBehaviour
     float gridHeight = 36f;
     bool worldReady;
 
-    Transform portalTf;
-    Vector3 portalCenter;
+    gotoOutDoor portal;
+    playerControl player;
     Camera mainCam;
 
-    GameObject canvasGO;
-    RectTransform arrowRoot;
-    RectTransform arrowIconRT;
-    RectTransform labelRT;
+    Canvas compassCanvas;
+    RectTransform dial, needle;
+    Texture2D dialTexture, needleTexture;
     Text distanceText;
-    Font font;
+    int lastMeters = -1;
 
     void Awake()
     {
-        font = retroPixelTypography.LoadFont();
-        BuildArrowUI();
+        BuildCompassUI();
         SceneManager.sceneLoaded += OnSceneLoaded;
         OnSceneLoaded(SceneManager.GetActiveScene(), LoadSceneMode.Single);
     }
@@ -60,22 +58,25 @@ public class outDoorInfinite : MonoBehaviour
     void OnDestroy()
     {
         SceneManager.sceneLoaded -= OnSceneLoaded;
+        if (dialTexture != null) Destroy(dialTexture);
+        if (needleTexture != null) Destroy(needleTexture);
     }
 
     void OnSceneLoaded(Scene scene, LoadSceneMode mode)
     {
         chunks.Clear();
         worldReady = false;
-        portalTf = null;
+        portal = null;
+        player = null;
         mainCam = null;
+        lastMeters = -1;
 
         bool active = scene.name == TargetScene;
-        if (canvasGO != null) canvasGO.SetActive(active);
-        if (arrowRoot != null) arrowRoot.gameObject.SetActive(false);
+        compassCanvas.gameObject.SetActive(active);
+        dial.gameObject.SetActive(false);
         if (!active) return;
 
         SetupInfiniteTiles(scene);
-        FindPortal();
         mainCam = Camera.main;
     }
 
@@ -137,18 +138,9 @@ public class outDoorInfinite : MonoBehaviour
         worldReady = chunks.Count > 0;
     }
 
-    void FindPortal()
-    {
-        var portal = FindObjectOfType<gotoOutDoor>();
-        if (portal == null) return;
-        portalTf = portal.transform;
-        var sr = portal.GetComponent<SpriteRenderer>();
-        portalCenter = sr != null ? sr.bounds.center : portalTf.position;
-    }
-
     void LateUpdate()
     {
-        if (canvasGO == null || !canvasGO.activeSelf) return;
+        if (compassCanvas == null || !compassCanvas.gameObject.activeSelf) return;
 
         if (mainCam == null) mainCam = Camera.main;
         if (mainCam == null) return;
@@ -156,7 +148,7 @@ public class outDoorInfinite : MonoBehaviour
         if (worldReady)
             WrapGroundChunks(mainCam.transform.position);
 
-        UpdatePortalArrow();
+        UpdatePortalCompass();
     }
 
     void WrapGroundChunks(Vector3 camPos)
@@ -200,180 +192,156 @@ public class outDoorInfinite : MonoBehaviour
         }
     }
 
-    // ───────────── 螢幕邊緣傳送門指引箭頭 ─────────────
+    // ───────────── 戶外傳送門指北針 ─────────────
 
-    void UpdatePortalArrow()
+    void UpdatePortalCompass()
     {
-        if (arrowRoot == null) return;
-        if (portalTf == null)
+        if (portal == null) portal = FindObjectOfType<gotoOutDoor>();
+        if (player == null) player = FindObjectOfType<playerControl>();
+        bool visible = portal != null && player != null;
+        if (dial.gameObject.activeSelf != visible) dial.gameObject.SetActive(visible);
+        if (!visible) return;
+
+        // 對齊右上角金幣欄的中心，橫向手機另留瀏海與圓角的安全範圍。
+        Rect safe = Screen.safeArea;
+        float rightInset = (Screen.width - safe.xMax) / compassCanvas.scaleFactor;
+        float topInset = (Screen.height - safe.yMax) / compassCanvas.scaleFactor;
+        dial.anchoredPosition = new Vector2(-Mathf.Max(152f, rightInset + 118f), -Mathf.Max(96f, topInset + 16f));
+
+        // 與傳送按鈕使用相同的目標位置。地圖上方是北，紅色針尖原本朝上。
+        Vector2 delta = portal.transform.position - player.transform.position;
+        int meters = Mathf.RoundToInt(delta.magnitude);
+        if (meters != lastMeters)
         {
-            FindPortal();
-            if (portalTf == null)
-            {
-                arrowRoot.gameObject.SetActive(false);
-                return;
-            }
+            lastMeters = meters;
+            distanceText.text = meters == 0 ? "已抵達" : $"{meters} m";
+            needle.gameObject.SetActive(meters != 0);
         }
-
-        Vector3 vp = mainCam.WorldToViewportPoint(portalCenter);
-        bool onScreen = vp.z > 0f && vp.x >= 0.04f && vp.x <= 0.96f && vp.y >= 0.04f && vp.y <= 0.96f;
-        if (onScreen)
-        {
-            if (arrowRoot.gameObject.activeSelf) arrowRoot.gameObject.SetActive(false);
-            return;
-        }
-
-        if (!arrowRoot.gameObject.activeSelf) arrowRoot.gameObject.SetActive(true);
-
-        Vector3 screenPt = mainCam.WorldToScreenPoint(portalCenter);
-        if (screenPt.z < 0f) screenPt *= -1f;
-
-        Vector2 screenCenter = new Vector2(Screen.width * 0.5f, Screen.height * 0.5f);
-        Vector2 dir = new Vector2(screenPt.x - screenCenter.x, screenPt.y - screenCenter.y);
-        if (dir.sqrMagnitude < 0.001f) dir = Vector2.up;
-        Vector2 dirNorm = dir.normalized;
-
-        float margin = Mathf.Clamp(Mathf.Min(Screen.width, Screen.height) * 0.08f, 48f, 110f);
-        float halfW = Mathf.Max(10f, screenCenter.x - margin);
-        float halfH = Mathf.Max(10f, screenCenter.y - margin);
-        float t = 1f / Mathf.Max(Mathf.Abs(dir.x) / halfW, Mathf.Abs(dir.y) / halfH);
-
-        arrowRoot.position = new Vector3(screenCenter.x + dir.x * t, screenCenter.y + dir.y * t, 0f);
-
-        float angle = Mathf.Atan2(dirNorm.y, dirNorm.x) * Mathf.Rad2Deg;
-        arrowIconRT.localRotation = Quaternion.Euler(0f, 0f, angle);
-
-        float pulse = 1f + 0.08f * Mathf.Sin(Time.unscaledTime * 4f);
-        arrowIconRT.localScale = Vector3.one * pulse;
-
-        // 距離文字放在箭頭往螢幕內側一點的位置，永遠保持正立、不遮擋箭頭且不被邊緣裁切
-        if (labelRT != null)
-            labelRT.anchoredPosition = new Vector2(-dirNorm.x * 125f, -dirNorm.y * 68f);
-
-        if (distanceText != null)
-        {
-            Vector2 cam2D = mainCam.transform.position;
-            int meters = Mathf.Max(1, Mathf.RoundToInt(Vector2.Distance(cam2D, portalCenter)));
-            distanceText.text = $"傳送門 {meters}m";
-        }
+        if (meters != 0)
+            needle.localRotation = Quaternion.Euler(0f, 0f, Mathf.Atan2(delta.y, delta.x) * Mathf.Rad2Deg - 90f);
     }
 
-    void BuildArrowUI()
+    void BuildCompassUI()
     {
-        canvasGO = new GameObject("PortalArrowCanvas", typeof(RectTransform));
-        canvasGO.transform.SetParent(transform, false);
-        var canvas = canvasGO.AddComponent<Canvas>();
-        canvas.renderMode = RenderMode.ScreenSpaceOverlay;
-        canvas.pixelPerfect = false;
-        canvas.sortingOrder = 55;
-        var scaler = canvasGO.AddComponent<CanvasScaler>();
-        scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
-        scaler.referenceResolution = new Vector2(1920f, 1080f);
-        scaler.screenMatchMode = CanvasScaler.ScreenMatchMode.Expand;
+        var root = new GameObject("PortalCompassCanvas", typeof(RectTransform), typeof(Canvas));
+        root.transform.SetParent(transform, false);
+        compassCanvas = root.GetComponent<Canvas>();
+        compassCanvas.renderMode = RenderMode.ScreenSpaceOverlay;
+        compassCanvas.sortingOrder = 55;
+        uiLayoutFix.SetupScaler(compassCanvas);
 
-        arrowRoot = NewUI("PortalArrow", canvasGO.transform);
-        arrowRoot.anchorMin = arrowRoot.anchorMax = new Vector2(0.5f, 0.5f);
-        arrowRoot.pivot = new Vector2(0.5f, 0.5f);
-        arrowRoot.sizeDelta = new Vector2(96f, 96f);
+        dial = NewUI("PortalCompass", root.transform, new Vector2(192f, 192f));
+        dial.anchorMin = dial.anchorMax = Vector2.one;
+        dial.pivot = new Vector2(0.5f, 1f);
+        dialTexture = DrawCompassPart(dial, 256, DialPixel);
 
-        // 箭頭圖示（預設朝右 +X，方便依 angle 旋轉）
-        arrowIconRT = NewUI("Icon", arrowRoot);
-        arrowIconRT.anchorMin = arrowIconRT.anchorMax = arrowIconRT.pivot = new Vector2(0.5f, 0.5f);
-        arrowIconRT.sizeDelta = new Vector2(84f, 84f);
-        var img = arrowIconRT.gameObject.AddComponent<RawImage>();
-        img.texture = MakeArrowTexture(128, new Color(0.86f, 0.65f, 0.34f, 1f), new Color(0.63f, 0.34f, 0.19f, 1f));
-        img.raycastTarget = false;
+        Color32 ivory = new Color32(255, 237, 194, 255);
+        Color32 gold = new Color32(255, 202, 104, 255);
+        AddLabel(dial, "N", Vector2.up * 66f, 25, gold);
+        AddLabel(dial, "E", Vector2.right * 66f, 25, ivory);
+        AddLabel(dial, "S", Vector2.down * 66f, 25, ivory);
+        AddLabel(dial, "W", Vector2.left * 66f, 25, ivory);
 
-        // 距離標籤（小膠囊底）
-        labelRT = NewUI("DistanceBadge", arrowRoot);
-        labelRT.anchorMin = labelRT.anchorMax = labelRT.pivot = new Vector2(0.5f, 0.5f);
-        labelRT.sizeDelta = new Vector2(150f, 36f);
-        var bg = labelRT.gameObject.AddComponent<Image>();
-        bg.color = new Color(0.20f, 0.13f, 0.075f, 0.92f);
+        needle = NewUI("PortalNeedle", dial, new Vector2(108f, 108f));
+        needle.anchoredPosition = Vector2.zero;
+        needleTexture = DrawCompassPart(needle, 128, NeedlePixel);
+
+        var badge = NewUI("PortalCaption", dial, new Vector2(204f, 76f));
+        badge.anchorMin = badge.anchorMax = new Vector2(0.5f, 0f);
+        badge.pivot = new Vector2(0.5f, 1f);
+        badge.anchoredPosition = new Vector2(0f, -8f);
+        var bg = badge.gameObject.AddComponent<Image>();
+        bg.color = new Color32(53, 33, 20, 242);
         bg.raycastTarget = false;
-        var ol = labelRT.gameObject.AddComponent<Outline>();
-        ol.effectColor = new Color(0.86f, 0.65f, 0.34f, 0.85f);
-        ol.effectDistance = new Vector2(2f, -2f);
-
-        var tgo = NewUI("Text", labelRT);
-        tgo.anchorMin = Vector2.zero; tgo.anchorMax = Vector2.one;
-        tgo.offsetMin = tgo.offsetMax = Vector2.zero;
-        distanceText = tgo.gameObject.AddComponent<Text>();
-        distanceText.font = font;
-        distanceText.fontSize = 20;
-        distanceText.alignment = TextAnchor.MiddleCenter;
-        distanceText.color = new Color(0.98f, 0.91f, 0.76f, 1f);
-        distanceText.raycastTarget = false;
-
-        arrowRoot.gameObject.SetActive(false);
-        canvasGO.SetActive(false);
+        var outline = badge.gameObject.AddComponent<Outline>();
+        outline.effectColor = new Color32(211, 152, 77, 255);
+        outline.effectDistance = new Vector2(2f, -2f);
+        AddLabel(badge, "傳送門方向", Vector2.up * 16f, 28, ivory);
+        distanceText = AddLabel(badge, "", Vector2.down * 17f, 26, gold);
+        distanceText.resizeTextForBestFit = true;
+        distanceText.resizeTextMinSize = 16;
+        distanceText.resizeTextMaxSize = 26;
     }
 
-    static RectTransform NewUI(string name, Transform parent)
+    static RectTransform NewUI(string name, Transform parent, Vector2 size)
     {
         var go = new GameObject(name, typeof(RectTransform));
-        go.transform.SetParent(parent, false);
-        return (RectTransform)go.transform;
+        var rect = (RectTransform)go.transform;
+        rect.SetParent(parent, false);
+        rect.sizeDelta = size;
+        return rect;
     }
 
-    // 程式產生高對比箭頭貼圖（朝右 +X）：深色描邊 + 亮青紫漸層箭頭
-    static Texture2D MakeArrowTexture(int n, Color tipColor, Color tailColor)
+    static Text AddLabel(RectTransform parent, string value, Vector2 position, int size, Color color)
     {
-        var tex = new Texture2D(n, n, TextureFormat.RGBA32, false);
-        tex.filterMode = FilterMode.Bilinear;
-        tex.wrapMode = TextureWrapMode.Clamp;
-        var px = new Color32[n * n];
-
-        Color borderCol = new Color(0.15f, 0.095f, 0.055f, 0.95f);
-        float inv = 2f / n;
-
-        for (int y = 0; y < n; y++)
-            for (int x = 0; x < n; x++)
-            {
-                // 正規化座標 -1..1，箭頭朝右 (+X)
-                float fx = x * inv - 1f;
-                float fy = y * inv - 1f;
-                float d = ArrowSDF(fx, fy);
-
-                Color c = Color.clear;
-                if (d <= 0.08f)
-                {
-                    if (d <= 0f)
-                    {
-                        float t = Mathf.Clamp01((fx + 0.7f) / 1.5f);
-                        c = Color.Lerp(tailColor, tipColor, t);
-                    }
-                    else
-                    {
-                        float aa = Mathf.Clamp01(1f - (d - 0.04f) / 0.04f);
-                        c = new Color(borderCol.r, borderCol.g, borderCol.b, borderCol.a * aa);
-                    }
-                }
-                px[y * n + x] = c;
-            }
-
-        tex.SetPixels32(px);
-        tex.Apply();
-        return tex;
+        var rect = NewUI("Label", parent, new Vector2(parent.rect.width, size + 8f));
+        rect.anchoredPosition = position;
+        var label = rect.gameObject.AddComponent<Text>();
+        label.font = retroPixelTypography.LoadFont();
+        label.fontSize = size;
+        label.alignment = TextAnchor.MiddleCenter;
+        label.color = color;
+        label.raycastTarget = false;
+        label.text = value;
+        return label;
     }
 
-    // 簡易右指箭頭有向距離場（負值 = 箭頭內部）
-    static float ArrowSDF(float x, float y)
+    // 只在建立 UI 時繪製兩張貼圖，移動時直接旋轉指針。
+    static Texture2D DrawCompassPart(RectTransform parent, int size, System.Func<float, float, Color32> pixel)
     {
-        float ay = Mathf.Abs(y);
-        // 箭身矩形：x in [-0.72, 0.08], |y| <= 0.22
-        float bodyX = Mathf.Max(-0.72f - x, x - 0.08f);
-        float bodyY = ay - 0.22f;
-        float dBody = Mathf.Max(bodyX, bodyY);
+        var texture = new Texture2D(size, size, TextureFormat.RGBA32, true);
+        texture.wrapMode = TextureWrapMode.Clamp;
+        var pixels = new Color32[size * size];
+        for (int y = 0; y < size; y++)
+            for (int x = 0; x < size; x++)
+                pixels[y * size + x] = pixel((x + 0.5f) * 2f / size - 1f, (y + 0.5f) * 2f / size - 1f);
+        texture.SetPixels32(pixels);
+        texture.Apply(true, true);
+        var image = parent.gameObject.AddComponent<RawImage>();
+        image.texture = texture;
+        image.raycastTarget = false;
+        return texture;
+    }
 
-        // 箭頭三角形：頂點 (0.80, 0)、底邊 x = -0.02, |y| <= 0.62
-        float dLeft = -0.02f - x;
-        // 邊線法向量：從 (-0.02, 0.62) 到 (0.80, 0) -> (0.62, 0.82)
-        float nx = 0.62f, ny = 0.82f;
-        float len = Mathf.Sqrt(nx * nx + ny * ny);
-        float dEdge = ((x - 0.80f) * nx + ay * ny) / len;
-        float dHead = Mathf.Max(dLeft, dEdge);
+    static Color32 DialPixel(float x, float y)
+    {
+        float r = Mathf.Sqrt(x * x + y * y);
+        if (r > 1f) return Color.clear;
+        Color32 rim = new Color32(55, 31, 17, 255);
+        Color32 brass = new Color32(226, 167, 85, 255);
+        if (r > 0.974f) return rim;
+        if (r > 0.92f)
+            return Color32.Lerp(new Color32(166, 94, 41, 255), new Color32(255, 223, 149, 255),
+                0.5f + (y - x) * 0.35f);
+        if (r > 0.90f) return rim;
+        if (r > 0.78f)
+        {
+            // 每圈 32 格，四個正向的粗刻度縮短，留空間給方位字母。
+            float tick = Mathf.Atan2(y, x) * 16f / Mathf.PI;
+            int index = Mathf.RoundToInt(tick);
+            bool major = index % 4 == 0;
+            float innerRadius = major && index % 8 != 0 ? 0.78f : 0.84f;
+            if (r > innerRadius && Mathf.Abs(tick - index) < (major ? 0.13f : 0.065f))
+                return brass;
+        }
+        if (r < 0.075f) return brass;
+        if (r > 0.52f && r < 0.54f) return new Color32(116, 79, 49, 255);
+        return Color32.Lerp(new Color32(79, 53, 36, 255), new Color32(37, 23, 16, 245), r);
+    }
 
-        return Mathf.Min(dBody, dHead);
+    static Color32 NeedlePixel(float x, float y)
+    {
+        float r = Mathf.Sqrt(x * x + y * y);
+        if (r < 0.09f) return new Color32(255, 232, 153, 255);
+        if (r < 0.16f) return new Color32(188, 123, 54, 255);
+        if (r < 0.19f) return new Color32(56, 30, 17, 255);
+
+        // 長紅針尖指向傳送門，較短的灰色尾針指向反方向。
+        float length = y > 0f ? 0.98f : 0.62f;
+        float width = 0.235f * (1f - Mathf.Abs(y) / length);
+        if (Mathf.Abs(x) > width) return Color.clear;
+        if (y < 0f) return x < 0f ? new Color32(185, 179, 165, 255) : new Color32(120, 115, 107, 255);
+        if (Mathf.Abs(x) > width - 0.025f) return new Color32(255, 203, 132, 255);
+        return x < 0f ? new Color32(255, 109, 74, 255) : new Color32(210, 52, 38, 255);
     }
 }
