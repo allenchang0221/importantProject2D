@@ -15,7 +15,7 @@ public sealed class homeSubjectSelector : MonoBehaviour, IJoyConBackHandler
     const string SaveKey = "question_subjects";
     const string LegacySaveKey = "question_subject";
     const string AllSubjects = "全部科目";  // 沿用既有存檔代碼
-    const string AllSubjectsLabel = "全選";
+    internal const string AllSubjectsLabel = "全選";
     const string BankKeyPrefix = "custombank:";
     const string DefaultSubject = "電子學";
     const float CornerMargin = 30f;
@@ -163,7 +163,7 @@ public sealed class homeSubjectSelector : MonoBehaviour, IJoyConBackHandler
     }
 
     // 空選或涵蓋所有科目時，都只留下「全選」一項。
-    static void NormalizeSubjectSelection(HashSet<string> selected, List<string> options)
+    internal static void NormalizeSubjectSelection(HashSet<string> selected, List<string> options)
     {
         selected.RemoveWhere(key => key != AllSubjects && !options.Contains(key));
         if (selected.Contains(AllCustomBanksKey))
@@ -179,7 +179,7 @@ public sealed class homeSubjectSelector : MonoBehaviour, IJoyConBackHandler
         }
     }
 
-    static void ToggleSubject(HashSet<string> selected, List<string> options, string key, bool isOn)
+    internal static void ToggleSubject(HashSet<string> selected, List<string> options, string key, bool isOn)
     {
         if (key == AllSubjects)
         {
