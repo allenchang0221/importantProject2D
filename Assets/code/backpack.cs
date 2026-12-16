@@ -57,6 +57,7 @@ public class backpack : MonoBehaviour, IJoyConBackHandler
     {
         PlayerPrefs.SetString(SaveKey, string.Join("|", items));
         PlayerPrefs.Save();
+        GoogleAccountManager.NotifyLocalDataChanged();
     }
 
     static Dictionary<string, Sprite> spriteCache;
@@ -172,7 +173,7 @@ public class backpack : MonoBehaviour, IJoyConBackHandler
 
     void Update()
     {
-        if (studyGuard.IsBlocked || !canvasGO.activeSelf || homeSubjectSelector.IsNameDialogOpen || monsterBook.IsStamping) return;
+        if (studyGuard.IsBlocked || !canvasGO.activeSelf || homeSubjectSelector.IsNameDialogOpen || monsterBook.IsStamping || petSystem.IsPanelOpen) return;
         if (Input.GetKeyDown(KeyCode.B)) TogglePanel();
         if (Input.GetKeyDown(KeyCode.Escape))
         {

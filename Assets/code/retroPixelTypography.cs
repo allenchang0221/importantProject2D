@@ -66,19 +66,27 @@ public sealed class retroPixelTypography : MonoBehaviour
         ApplyToLoadedUI();
     }
 
-    void BuildTMPFont()
+    /// <summary>Returns the bundled CJK pixel font asset for TextMeshPro UI text.</summary>
+    public static TMP_FontAsset LoadTMPFont()
     {
-        Font source = LoadFont();
-        if (source == null) return;
-
         if (pixelTMPFont == null)
         {
-            pixelTMPFont = TMP_FontAsset.CreateFontAsset(
-                source, 48, 4, GlyphRenderMode.SDFAA, 1024, 1024,
-                AtlasPopulationMode.Dynamic, true);
-            if (pixelTMPFont != null)
-                pixelTMPFont.name = "Fusion Pixel 12px Proportional zh-TW (Runtime)";
+            Font source = LoadFont();
+            if (source != null)
+            {
+                pixelTMPFont = TMP_FontAsset.CreateFontAsset(
+                    source, 48, 4, GlyphRenderMode.SDFAA, 1024, 1024,
+                    AtlasPopulationMode.Dynamic, true);
+                if (pixelTMPFont != null)
+                    pixelTMPFont.name = "Fusion Pixel 12px Proportional zh-TW (Runtime)";
+            }
         }
+        return pixelTMPFont;
+    }
+
+    void BuildTMPFont()
+    {
+        LoadTMPFont();
     }
 
     IEnumerator RefreshRuntimeUI()

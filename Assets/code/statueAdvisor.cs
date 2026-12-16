@@ -7,13 +7,14 @@ using UnityEngine;
 using UnityEngine.UI;
 
 /// <summary>
-/// Shows an ellipsis from afar and a study-history-based AI suggestion near the home statue.
+/// Shows "複習建議" from afar and a study-history-based AI suggestion near the home statue.
 /// </summary>
 public sealed class statueAdvisor : MonoBehaviour
 {
     const string StatueName = "PF Props - Statue 01";
     const float AdviceDistance = 3.5f;
     const int HistoryLimit = 16;
+    const string FarLabel = "複習建議";
     const string NoHistoryMessage = "先完成幾題挑戰，石像就能依照你的作答給你學習建議。";
     const string LoadingMessage = "石像正在翻閱你的做題紀錄...";
     const float ButtonHeight = 64f;
@@ -71,11 +72,11 @@ public sealed class statueAdvisor : MonoBehaviour
         if (nowNear != nearStatue)
         {
             nearStatue = nowNear;
-            message.fontSize = nearStatue ? 27 : 22;
+            message.fontSize = nearStatue ? 27 : 24;
             message.color = nearStatue ? TextColor : MutedColor;
             message.alignment = nearStatue ? TextAnchor.UpperLeft : TextAnchor.MiddleCenter;
 
-            if (!nearStatue) SetMessage("...");
+            if (!nearStatue) SetMessage(FarLabel);
             else if (requestRunning) SetMessage(LoadingMessage);
             else if (questionHistory.GetRecentRecords(1).Count == 0) SetMessage(NoHistoryMessage);
             else SetMessage("依最近的作答紀錄提供學習建議", showButton: true);
@@ -225,18 +226,18 @@ public sealed class statueAdvisor : MonoBehaviour
         rect.anchorMin = rect.anchorMax = new Vector2(0.5f, 0.5f);
         message = textObject.GetComponent<Text>();
         message.font = retroPixelTypography.LoadFont();
-        message.fontSize = 22;
+        message.fontSize = 24;
         message.color = MutedColor;
         message.alignment = TextAnchor.MiddleCenter;
         message.horizontalOverflow = HorizontalWrapMode.Wrap;
         message.verticalOverflow = VerticalWrapMode.Truncate;
         message.raycastTarget = false;
 
-        explanationButton = ExplanationButton.Create(panelRect, new Vector2(224f, ButtonHeight), 29, ShowAdvice);
+        explanationButton = ExplanationButton.Create(panelRect, new Vector2(224f, ButtonHeight), 29, ShowAdvice, "顯示建議");
         var buttonRect = (RectTransform)explanationButton.transform;
         buttonRect.anchorMin = buttonRect.anchorMax = buttonRect.pivot = new Vector2(0.5f, 0f);
         buttonRect.anchoredPosition = new Vector2(0f, TextPaddingY);
-        SetMessage("...");
+        SetMessage(FarLabel);
         PositionDialogueBox();
         canvas.gameObject.SetActive(false);
     }
@@ -251,8 +252,8 @@ public sealed class statueAdvisor : MonoBehaviour
 
         if (!nearStatue)
         {
-            panelRect.sizeDelta = new Vector2(110f, 44f);
-            message.rectTransform.sizeDelta = new Vector2(94f, 32f);
+            panelRect.sizeDelta = new Vector2(156f, 48f);
+            message.rectTransform.sizeDelta = new Vector2(140f, 36f);
             return;
         }
 

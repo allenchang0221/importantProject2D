@@ -26,6 +26,15 @@
       },
       "hash": "c4d29d00f6c36e937448b6b446dac90b3a314257"
     },
+    "com.unity.mobile.notifications": {
+      "version": "2.4.3",
+      "depth": 0,
+      "source": "registry",
+      "dependencies": {
+        "com.unity.modules.androidjni": "1.0.0"
+      },
+      "url": "https://packages.unity.com"
+    },
     "com.unity.2d.animation": {
       "version": "9.2.0",
       "depth": 1,

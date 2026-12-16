@@ -71,7 +71,7 @@ public class playerControl : MonoBehaviour
     void Update()
     {
         movementVelocity = Vector2.zero;
-        if (studyGuard.IsBlocked || LanBattleMode.IsBlockingPlayer || homeSubjectSelector.IsNameDialogOpen || monsterBook.IsStamping) return;
+        if (studyGuard.IsBlocked || LanBattleMode.IsBlockingPlayer || homeSubjectSelector.IsNameDialogOpen || monsterBook.IsStamping || petSystem.IsPanelOpen) return;
         clock++;
         if (isTalking && controlNPC == null)
         {

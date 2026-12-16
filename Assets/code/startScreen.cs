@@ -6,8 +6,8 @@ using UnityEngine.UI;
 
 /// <summary>
 /// 起始畫面（start 場景，非 home）：
-/// - 首次遊玩時要求設定暱稱，已有暱稱時直接顯示開始遊戲按鈕。
-/// - 提供「上傳遊戲資料（複製代碼）」與「下載遊戲資料（還原代碼）」按鈕（已從 home 移到此畫面）。
+/// - 使用 Google 帳號登入並透過 Google Drive AppData 自動雲端同步遊戲進度。
+/// - 登入後允許玩家自訂遊戲暱稱，不強制套用 Google 帳號名稱。
 /// </summary>
 public class startScreen : MonoBehaviour
 {
@@ -16,10 +16,16 @@ public class startScreen : MonoBehaviour
 
     static readonly Color BgTop = new Color(0.14f, 0.085f, 0.05f, 1f);
     static readonly Color CardBg = new Color(0.30f, 0.19f, 0.11f, 0.96f);
+    static readonly Color AccountBg = new Color(0.22f, 0.14f, 0.085f, 0.96f);
     static readonly Color Accent = new Color(0.66f, 0.32f, 0.18f, 1f);
     static readonly Color AccentSub = new Color(0.43f, 0.28f, 0.16f, 1f);
+    static readonly Color GoogleBtnBg = new Color(0.97f, 0.95f, 0.91f, 1f);
+    static readonly Color GoogleBtnText = new Color(0.18f, 0.14f, 0.11f, 1f);
     static readonly Color TextMain = new Color(0.98f, 0.92f, 0.79f, 1f);
     static readonly Color TextDim = new Color(0.78f, 0.68f, 0.52f, 1f);
+    static readonly Color StatusGood = new Color(0.56f, 0.78f, 0.45f, 1f);
+    static readonly Color StatusWarn = new Color(0.96f, 0.76f, 0.40f, 1f);
+    static readonly Color StatusErr = new Color(1.0f, 0.66f, 0.55f, 1f);
 
     static startScreen instance;
 
@@ -34,25 +40,47 @@ public class startScreen : MonoBehaviour
 
     Font font;
     GameObject canvasGO;
+
+    // 未登入區塊
+    GameObject signInSection;
+    Button googleSignInButton;
+    Text googleSignInLabel;
+    GameObject cancelSignInButtonGO;
+
+    // 已登入區塊
+    GameObject signedInSection;
+    Text accountEmailLabel;
+    Text syncBadgeLabel;
+    Button syncNowButton;
+    Button switchAccountButton;
+    Button signOutButton;
     GameObject nicknameRow;
     InputField nicknameInput;
     Text nicknameError;
+    Text currentNicknameLabel;
+    Button startButton;
     Text startButtonLabel;
-    Text subtitleLabel;
     RectTransform startButtonRect;
+
+    // 共用文字
+    Text subtitleLabel;
+    Text authFeedbackLabel;
 
     void Awake()
     {
+        GoogleAccountManager.EnsureInstance();
         font = retroPixelTypography.LoadFont();
         BuildUI();
-        PlayerNickname.Changed += RefreshNicknamePrompt;
+        PlayerNickname.Changed += OnNicknameChanged;
+        GoogleAccountManager.StateChanged += RefreshUI;
         SceneManager.sceneLoaded += OnSceneLoaded;
         OnSceneLoaded(SceneManager.GetActiveScene(), LoadSceneMode.Single);
     }
 
     void OnDestroy()
     {
-        PlayerNickname.Changed -= RefreshNicknamePrompt;
+        PlayerNickname.Changed -= OnNicknameChanged;
+        GoogleAccountManager.StateChanged -= RefreshUI;
         SceneManager.sceneLoaded -= OnSceneLoaded;
     }
 
@@ -66,35 +94,138 @@ public class startScreen : MonoBehaviour
             new GameObject("EventSystem", typeof(EventSystem), typeof(StandaloneInputModule));
 
         Input.imeCompositionMode = IMECompositionMode.Auto;
-        RefreshNicknamePrompt(PlayerNickname.Current);
+        if (nicknameInput != null) nicknameInput.text = "";
+        if (nicknameError != null) nicknameError.text = "";
+        RefreshUI();
     }
 
-    void RefreshNicknamePrompt(string nickname)
+    void OnNicknameChanged(string _)
     {
-        bool needsNickname = string.IsNullOrEmpty(nickname);
+        if (nicknameInput != null && !string.IsNullOrEmpty(PlayerNickname.Current))
+            nicknameInput.text = "";
+        RefreshUI();
+    }
+
+    void RefreshUI()
+    {
+        if (canvasGO == null) return;
+
+        bool signedIn = GoogleAccountManager.IsSignedIn;
+        bool signingIn = GoogleAccountManager.IsSigningIn;
+        bool busy = GoogleAccountManager.IsBusy;
         bool resumeHunt = InfinitePracticeMode.HasPendingOutdoorHunt;
-        nicknameInput.text = "";
-        nicknameError.text = "";
-        nicknameRow.SetActive(needsNickname);
-        startButtonRect.anchoredPosition = new Vector2(0f, needsNickname ? -78f : -30f);
-        if (startButtonLabel != null)
-            startButtonLabel.text = resumeHunt ? needsNickname ? "設定並繼續狩獵" : "繼續狩獵" : "開始遊戲";
+
         if (subtitleLabel != null)
-            subtitleLabel.text = resumeHunt ? "偵測到未完成狩獵，開始後會接續同一題" : "答對題目收服怪獸，打造你的學習圖鑑";
+        {
+            if (!signedIn)
+                subtitleLabel.text = "請使用 Google 帳號登入，跨裝置自動同步你的學習圖鑑與進度";
+            else if (resumeHunt)
+                subtitleLabel.text = "偵測到未完成狩獵，開始後會接續同一題";
+            else
+                subtitleLabel.text = "答對題目收服怪獸，打造你的學習圖鑑";
+        }
+
+        if (signInSection != null) signInSection.SetActive(!signedIn);
+        if (signedInSection != null) signedInSection.SetActive(signedIn);
+
+        if (!signedIn)
+        {
+            if (googleSignInButton != null) googleSignInButton.interactable = !busy;
+            if (googleSignInLabel != null)
+                googleSignInLabel.text = signingIn ? "等待瀏覽器完成 Google 登入…" : "使用 Google 帳號登入";
+            if (cancelSignInButtonGO != null) cancelSignInButtonGO.SetActive(signingIn);
+        }
+        else
+        {
+            string email = GoogleAccountManager.CurrentEmail;
+            if (accountEmailLabel != null)
+                accountEmailLabel.text = string.IsNullOrEmpty(email) ? "Google 帳號已登入" : email;
+
+            if (syncBadgeLabel != null)
+            {
+                syncBadgeLabel.text = GoogleAccountManager.GetSyncBadgeText();
+                switch (GoogleAccountManager.CurrentSyncState)
+                {
+                    case GoogleAccountManager.SyncState.Synced:
+                        syncBadgeLabel.color = StatusGood;
+                        break;
+                    case GoogleAccountManager.SyncState.Error:
+                        syncBadgeLabel.color = StatusErr;
+                        break;
+                    default:
+                        syncBadgeLabel.color = StatusWarn;
+                        break;
+                }
+            }
+
+            if (syncNowButton != null)
+                syncNowButton.interactable = !busy && GoogleAccountManager.CurrentSyncState != GoogleAccountManager.SyncState.Syncing;
+            if (switchAccountButton != null)
+                switchAccountButton.interactable = !busy;
+            if (signOutButton != null)
+                signOutButton.interactable = !busy;
+
+            string nickname = PlayerNickname.Current;
+            bool needsNickname = string.IsNullOrEmpty(nickname);
+
+            if (nicknameRow != null) nicknameRow.SetActive(needsNickname);
+            if (currentNicknameLabel != null)
+            {
+                currentNicknameLabel.gameObject.SetActive(!needsNickname);
+                currentNicknameLabel.text = $"目前玩家暱稱：{nickname}";
+            }
+
+            if (startButtonRect != null)
+                startButtonRect.anchoredPosition = new Vector2(0f, needsNickname ? -112f : -62f);
+            if (startButton != null)
+                startButton.interactable = !busy;
+            if (startButtonLabel != null)
+                startButtonLabel.text = resumeHunt
+                    ? (needsNickname ? "設定暱稱並繼續狩獵" : "繼續狩獵")
+                    : (needsNickname ? "設定暱稱並開始遊戲" : "開始遊戲");
+        }
+
+        if (authFeedbackLabel != null)
+        {
+            string err = GoogleAccountManager.LastErrorMessage;
+            string status = GoogleAccountManager.LastStatusMessage;
+            if (!string.IsNullOrWhiteSpace(err))
+            {
+                authFeedbackLabel.color = StatusErr;
+                authFeedbackLabel.text = err;
+            }
+            else if (!string.IsNullOrWhiteSpace(status))
+            {
+                authFeedbackLabel.color = TextDim;
+                authFeedbackLabel.text = status;
+            }
+            else
+            {
+                authFeedbackLabel.text = "";
+            }
+        }
     }
 
     public static void ClearPlayerInputs()
     {
         if (instance == null) return;
-        instance.RefreshNicknamePrompt(PlayerNickname.Current);
+        if (instance.nicknameInput != null) instance.nicknameInput.text = "";
+        if (instance.nicknameError != null) instance.nicknameError.text = "";
+        instance.RefreshUI();
     }
 
     void StartGame()
     {
-        if (studyGuard.IsBlocked) return;
+        if (studyGuard.IsBlocked || GoogleAccountManager.IsBusy) return;
+        if (!GoogleAccountManager.IsSignedIn)
+        {
+            GoogleAccountManager.SignIn();
+            return;
+        }
+
         if (string.IsNullOrEmpty(PlayerNickname.Current) && !PlayerNickname.TrySave(nicknameInput.text, out _))
         {
-            nicknameError.text = "請先輸入玩家暱稱";
+            nicknameError.text = "請先輸入自訂玩家暱稱";
             nicknameInput.Select();
             nicknameInput.ActivateInputField();
             return;
@@ -127,62 +258,231 @@ public class startScreen : MonoBehaviour
         // 置中卡片
         var card = NewUI("TitleCard", canvasGO.transform);
         card.anchorMin = card.anchorMax = card.pivot = new Vector2(0.5f, 0.5f);
-        card.sizeDelta = new Vector2(1140f, 760f);
+        card.sizeDelta = new Vector2(1180f, 700f);
         card.gameObject.AddComponent<Image>().color = CardBg;
         var cardOl = card.gameObject.AddComponent<Outline>();
         cardOl.effectColor = Accent;
         cardOl.effectDistance = new Vector2(3f, -3f);
 
-        var title = NewText(card, Application.productName, 76, TextAnchor.MiddleCenter, TextMain);
-        Place(title.rectTransform, 0.06f, 0.94f, 0.72f, 0.92f);
+        var title = NewText(card, Application.productName, 74, TextAnchor.MiddleCenter, TextMain);
+        Place(title.rectTransform, 0.06f, 0.94f, 0.78f, 0.95f);
 
-        subtitleLabel = NewText(card, "答對題目收服怪獸，打造你的學習圖鑑", 30, TextAnchor.MiddleCenter, TextDim);
-        Place(subtitleLabel.rectTransform, 0.08f, 0.92f, 0.62f, 0.73f);
+        subtitleLabel = NewText(card, "", 27, TextAnchor.MiddleCenter, TextDim);
+        Place(subtitleLabel.rectTransform, 0.06f, 0.94f, 0.69f, 0.78f);
 
-        var nameRow = NewUI("NicknameRow", card);
+        BuildSignInSection(card);
+        BuildSignedInSection(card);
+
+        authFeedbackLabel = NewText(card, "", 22, TextAnchor.MiddleCenter, TextDim);
+        Place(authFeedbackLabel.rectTransform, 0.06f, 0.94f, 0.06f, 0.17f);
+
+        canvasGO.SetActive(false);
+    }
+
+    void BuildSignInSection(Transform card)
+    {
+        var section = NewUI("SignInSection", card);
+        Stretch(section);
+        signInSection = section.gameObject;
+
+        // Google 登入主按鈕
+        var btnRect = NewUI("GoogleSignInButton", section);
+        btnRect.anchorMin = btnRect.anchorMax = btnRect.pivot = new Vector2(0.5f, 0.5f);
+        btnRect.anchoredPosition = new Vector2(0f, 12f);
+        btnRect.sizeDelta = new Vector2(600f, 106f);
+        var btnImg = btnRect.gameObject.AddComponent<Image>();
+        btnImg.color = GoogleBtnBg;
+        googleSignInButton = btnRect.gameObject.AddComponent<Button>();
+        googleSignInButton.targetGraphic = btnImg;
+        googleSignInButton.onClick.AddListener(GoogleAccountManager.SignIn);
+        var btnOl = btnRect.gameObject.AddComponent<Outline>();
+        btnOl.effectColor = new Color(0.89f, 0.62f, 0.31f, 0.9f);
+        btnOl.effectDistance = new Vector2(3f, -3f);
+
+        var iconRect = NewUI("GoogleIcon", btnRect);
+        iconRect.anchorMin = iconRect.anchorMax = iconRect.pivot = new Vector2(0f, 0.5f);
+        iconRect.anchoredPosition = new Vector2(34f, 0f);
+        iconRect.sizeDelta = new Vector2(56f, 56f);
+        var iconRaw = iconRect.gameObject.AddComponent<RawImage>();
+        iconRaw.texture = MakeGoogleIcon(64);
+        iconRaw.raycastTarget = false;
+
+        googleSignInLabel = NewText(btnRect, "使用 Google 帳號登入", 34, TextAnchor.MiddleCenter, GoogleBtnText);
+        googleSignInLabel.rectTransform.anchorMin = Vector2.zero;
+        googleSignInLabel.rectTransform.anchorMax = Vector2.one;
+        googleSignInLabel.rectTransform.offsetMin = new Vector2(92f, 4f);
+        googleSignInLabel.rectTransform.offsetMax = new Vector2(-24f, -4f);
+
+        // 取消登入按鈕（僅等待瀏覽器回呼時顯示）
+        var cancelBtn = NewButton(section, "取消登入", AccentSub, GoogleAccountManager.CancelSignIn, 26);
+        var cancelRect = (RectTransform)cancelBtn.transform;
+        cancelRect.anchorMin = cancelRect.anchorMax = cancelRect.pivot = new Vector2(0.5f, 0.5f);
+        cancelRect.anchoredPosition = new Vector2(0f, -84f);
+        cancelRect.sizeDelta = new Vector2(220f, 56f);
+        var cancelOl = cancelBtn.gameObject.AddComponent<Outline>();
+        cancelOl.effectColor = Accent;
+        cancelOl.effectDistance = new Vector2(2f, -2f);
+        cancelSignInButtonGO = cancelBtn.gameObject;
+        cancelSignInButtonGO.SetActive(false);
+    }
+
+    void BuildSignedInSection(Transform card)
+    {
+        var section = NewUI("SignedInSection", card);
+        Stretch(section);
+        signedInSection = section.gameObject;
+
+        // Google 帳號資訊列
+        var bar = NewUI("GoogleAccountBar", section);
+        bar.anchorMin = bar.anchorMax = bar.pivot = new Vector2(0.5f, 0.5f);
+        bar.anchoredPosition = new Vector2(0f, 82f);
+        bar.sizeDelta = new Vector2(960f, 84f);
+        bar.gameObject.AddComponent<Image>().color = AccountBg;
+        var barOl = bar.gameObject.AddComponent<Outline>();
+        barOl.effectColor = Accent;
+        barOl.effectDistance = new Vector2(2f, -2f);
+
+        var badgeIcon = NewUI("GoogleBadge", bar);
+        badgeIcon.anchorMin = badgeIcon.anchorMax = badgeIcon.pivot = new Vector2(0f, 0.5f);
+        badgeIcon.anchoredPosition = new Vector2(22f, 0f);
+        badgeIcon.sizeDelta = new Vector2(44f, 44f);
+        var badgeRaw = badgeIcon.gameObject.AddComponent<RawImage>();
+        badgeRaw.texture = MakeGoogleIcon(64);
+        badgeRaw.raycastTarget = false;
+
+        accountEmailLabel = NewText(bar, "", 25, TextAnchor.MiddleLeft, TextMain);
+        accountEmailLabel.verticalOverflow = VerticalWrapMode.Truncate;
+        accountEmailLabel.resizeTextForBestFit = true;
+        accountEmailLabel.resizeTextMinSize = 18;
+        accountEmailLabel.resizeTextMaxSize = 25;
+        accountEmailLabel.rectTransform.anchorMin = new Vector2(0f, 0.46f);
+        accountEmailLabel.rectTransform.anchorMax = new Vector2(1f, 0.94f);
+        accountEmailLabel.rectTransform.offsetMin = new Vector2(82f, 0f);
+        accountEmailLabel.rectTransform.offsetMax = new Vector2(-380f, 0f);
+
+        syncBadgeLabel = NewText(bar, "", 20, TextAnchor.MiddleLeft, StatusGood);
+        syncBadgeLabel.verticalOverflow = VerticalWrapMode.Truncate;
+        syncBadgeLabel.rectTransform.anchorMin = new Vector2(0f, 0.06f);
+        syncBadgeLabel.rectTransform.anchorMax = new Vector2(1f, 0.48f);
+        syncBadgeLabel.rectTransform.offsetMin = new Vector2(82f, 0f);
+        syncBadgeLabel.rectTransform.offsetMax = new Vector2(-380f, 0f);
+
+        syncNowButton = NewButton(bar, "立即同步", AccentSub, GoogleAccountManager.SyncNow, 21);
+        var syncRect = (RectTransform)syncNowButton.transform;
+        syncRect.anchorMin = syncRect.anchorMax = syncRect.pivot = new Vector2(1f, 0.5f);
+        syncRect.anchoredPosition = new Vector2(-248f, 0f);
+        syncRect.sizeDelta = new Vector2(116f, 54f);
+
+        switchAccountButton = NewButton(bar, "切換帳號", AccentSub, GoogleAccountManager.SwitchAccount, 21);
+        var switchRect = (RectTransform)switchAccountButton.transform;
+        switchRect.anchorMin = switchRect.anchorMax = switchRect.pivot = new Vector2(1f, 0.5f);
+        switchRect.anchoredPosition = new Vector2(-120f, 0f);
+        switchRect.sizeDelta = new Vector2(116f, 54f);
+
+        signOutButton = NewButton(bar, "登出", new Color(0.50f, 0.23f, 0.15f, 1f), GoogleAccountManager.SignOut, 21);
+        var signOutRect = (RectTransform)signOutButton.transform;
+        signOutRect.anchorMin = signOutRect.anchorMax = signOutRect.pivot = new Vector2(1f, 0.5f);
+        signOutRect.anchoredPosition = new Vector2(-20f, 0f);
+        signOutRect.sizeDelta = new Vector2(88f, 54f);
+
+        // 首次登入此帳號時顯示自訂玩家暱稱輸入列
+        var nameRow = NewUI("NicknameRow", section);
         Stretch(nameRow);
         nicknameRow = nameRow.gameObject;
         var nameLabel = NewText(nameRow, "玩家暱稱", 28, TextAnchor.MiddleLeft, TextMain);
         var nameRect = nameLabel.rectTransform;
         nameRect.anchorMin = nameRect.anchorMax = nameRect.pivot = new Vector2(0.5f, 0.5f);
-        nameRect.anchoredPosition = new Vector2(-210f, 58f);
-        nameRect.sizeDelta = new Vector2(140f, 68f);
-        nicknameInput = NewInput(nameRow, "NicknameInput", $"請輸入暱稱（最多 {PlayerNickname.MaxLength} 字）",
-            new Vector2(70f, 58f), new Vector2(420f, 68f));
+        nameRect.anchoredPosition = new Vector2(-225f, 2f);
+        nameRect.sizeDelta = new Vector2(140f, 60f);
+
+        nicknameInput = NewInput(nameRow, "NicknameInput", $"請輸入自訂暱稱（最多 {PlayerNickname.MaxLength} 字）",
+            new Vector2(68f, 2f), new Vector2(450f, 60f));
         nicknameInput.characterLimit = PlayerNickname.MaxLength;
-        nicknameError = NewText(nameRow, "", 23, TextAnchor.MiddleCenter, new Color32(255, 179, 141, 255));
-        Place(nicknameError.rectTransform, 0.15f, 0.85f, 0.475f, 0.525f);
+
+        nicknameError = NewText(nameRow, "", 22, TextAnchor.MiddleCenter, StatusErr);
+        var errRect = nicknameError.rectTransform;
+        errRect.anchorMin = errRect.anchorMax = errRect.pivot = new Vector2(0.5f, 0.5f);
+        errRect.anchoredPosition = new Vector2(0f, -44f);
+        errRect.sizeDelta = new Vector2(760f, 34f);
         nicknameInput.onValueChanged.AddListener(_ => nicknameError.text = "");
 
+        // 已有自訂暱稱時顯示目前暱稱提示
+        currentNicknameLabel = NewText(section, "", 26, TextAnchor.MiddleCenter, TextMain);
+        currentNicknameLabel.resizeTextForBestFit = true;
+        currentNicknameLabel.resizeTextMinSize = 18;
+        currentNicknameLabel.resizeTextMaxSize = 26;
+        var curNickRect = currentNicknameLabel.rectTransform;
+        curNickRect.anchorMin = curNickRect.anchorMax = curNickRect.pivot = new Vector2(0.5f, 0.5f);
+        curNickRect.anchoredPosition = new Vector2(0f, 14f);
+        curNickRect.sizeDelta = new Vector2(920f, 52f);
+
         // 開始遊戲主按鈕
-        var startBtn = NewButton(card, "開始遊戲", Accent, StartGame, 42);
-        startButtonLabel = startBtn.GetComponentInChildren<Text>();
-        startButtonRect = (RectTransform)startBtn.transform;
+        startButton = NewButton(section, "開始遊戲", Accent, StartGame, 40);
+        startButtonLabel = startButton.GetComponentInChildren<Text>();
+        startButtonRect = (RectTransform)startButton.transform;
         startButtonRect.anchorMin = startButtonRect.anchorMax = startButtonRect.pivot = new Vector2(0.5f, 0.5f);
-        startButtonRect.sizeDelta = new Vector2(560f, 108f);
-        var sol = startBtn.gameObject.AddComponent<Outline>();
+        startButtonRect.anchoredPosition = new Vector2(0f, -62f);
+        startButtonRect.sizeDelta = new Vector2(560f, 102f);
+        var sol = startButton.gameObject.AddComponent<Outline>();
         sol.effectColor = new Color(0.89f, 0.62f, 0.31f, 0.9f);
         sol.effectDistance = new Vector2(3f, -3f);
+    }
 
-        // 上傳 / 下載遊戲資料按鈕（從 home 移到此處）
-        var uploadBtn = NewIconButton(card, "上傳遊戲資料", "複製代碼並清除紀錄", AccentSub,
-            saveCode.MakeIcon(64, TextMain, true), saveCode.ShowUpload);
-        var urt = (RectTransform)uploadBtn.transform;
-        urt.anchorMin = urt.anchorMax = urt.pivot = new Vector2(0.5f, 0.5f);
-        urt.anchoredPosition = new Vector2(-220f, -210f);
-        urt.sizeDelta = new Vector2(410f, 112f);
+    static Texture2D MakeGoogleIcon(int n)
+    {
+        var tex = new Texture2D(n, n, TextureFormat.RGBA32, false);
+        tex.filterMode = FilterMode.Bilinear;
+        tex.wrapMode = TextureWrapMode.Clamp;
+        var px = new Color32[n * n];
 
-        var downloadBtn = NewIconButton(card, "下載遊戲資料", "貼上存檔代碼還原", AccentSub,
-            saveCode.MakeIcon(64, TextMain, false), saveCode.ShowRestore);
-        var drt = (RectTransform)downloadBtn.transform;
-        drt.anchorMin = drt.anchorMax = drt.pivot = new Vector2(0.5f, 0.5f);
-        drt.anchoredPosition = new Vector2(220f, -210f);
-        drt.sizeDelta = new Vector2(410f, 112f);
+        Color32 blue = new Color32(66, 133, 244, 255);
+        Color32 red = new Color32(234, 67, 53, 255);
+        Color32 yellow = new Color32(251, 188, 5, 255);
+        Color32 green = new Color32(52, 168, 83, 255);
+        Color32 clear = new Color32(0, 0, 0, 0);
 
-        var note = NewText(card, "提示：複製存檔代碼（上傳）後，會自動清除目前的本機玩家紀錄", 22, TextAnchor.MiddleCenter, TextDim);
-        Place(note.rectTransform, 0.06f, 0.94f, 0.04f, 0.13f);
+        float cx = (n - 1) * 0.5f;
+        float cy = (n - 1) * 0.5f;
+        float outerR = n * 0.45f;
+        float innerR = n * 0.25f;
+        float barHalf = n * 0.095f;
 
-        canvasGO.SetActive(false);
+        for (int y = 0; y < n; y++)
+        {
+            for (int x = 0; x < n; x++)
+            {
+                float dx = x - cx;
+                float dy = y - cy;
+                float dist = Mathf.Sqrt(dx * dx + dy * dy);
+                float deg = Mathf.Atan2(dy, dx) * Mathf.Rad2Deg; // -180..180, 0=+x, 90=+y
+
+                Color32 c = clear;
+                bool inBar = dx >= 0f && dx <= outerR && Mathf.Abs(dy) <= barHalf;
+                if (inBar)
+                {
+                    c = blue;
+                }
+                else if (dist >= innerR && dist <= outerR)
+                {
+                    // 右上角留出 G 的缺口（12°..45°）
+                    if (deg > 12f && deg < 46f)
+                        c = clear;
+                    else if (deg >= 46f && deg < 145f)
+                        c = red;
+                    else if (deg >= 145f || deg < -145f)
+                        c = yellow;
+                    else if (deg >= -145f && deg < -42f)
+                        c = green;
+                    else
+                        c = blue;
+                }
+                px[y * n + x] = c;
+            }
+        }
+
+        tex.SetPixels32(px);
+        tex.Apply();
+        return tex;
     }
 
     InputField NewInput(Transform parent, string name, string hint, Vector2 position, Vector2 size)
@@ -196,8 +496,8 @@ public class startScreen : MonoBehaviour
         var input = rect.gameObject.AddComponent<InputField>();
         input.lineType = InputField.LineType.SingleLine;
         input.targetGraphic = background;
-        var value = NewText(rect, "", 28, TextAnchor.MiddleLeft, new Color(0.18f, 0.12f, 0.08f));
-        var placeholder = NewText(rect, hint, 26, TextAnchor.MiddleLeft, new Color(0.42f, 0.34f, 0.26f));
+        var value = NewText(rect, "", 27, TextAnchor.MiddleLeft, new Color(0.18f, 0.12f, 0.08f));
+        var placeholder = NewText(rect, hint, 24, TextAnchor.MiddleLeft, new Color(0.42f, 0.34f, 0.26f));
         foreach (Text label in new[] { value, placeholder })
         {
             label.supportRichText = false;
@@ -208,43 +508,6 @@ public class startScreen : MonoBehaviour
         input.textComponent = value;
         input.placeholder = placeholder;
         return input;
-    }
-
-    Button NewIconButton(Transform parent, string title, string subtitle, Color bg, Texture2D iconTex, UnityAction onClick)
-    {
-        var r = NewUI("DataButton", parent);
-        var img = r.gameObject.AddComponent<Image>();
-        img.color = bg;
-        var b = r.gameObject.AddComponent<Button>();
-        b.targetGraphic = img;
-        b.onClick.AddListener(onClick);
-        var ol = r.gameObject.AddComponent<Outline>();
-        ol.effectColor = Accent;
-        ol.effectDistance = new Vector2(2f, -2f);
-
-        var icon = NewUI("Icon", r);
-        icon.anchorMin = icon.anchorMax = icon.pivot = new Vector2(0f, 0.5f);
-        icon.anchoredPosition = new Vector2(22f, 0f);
-        icon.sizeDelta = new Vector2(54f, 54f);
-        var ri = icon.gameObject.AddComponent<RawImage>();
-        ri.texture = iconTex;
-        ri.raycastTarget = false;
-
-        var t1 = NewText(r, title, 28, TextAnchor.MiddleLeft, TextMain);
-        t1.verticalOverflow = VerticalWrapMode.Truncate;
-        t1.rectTransform.anchorMin = new Vector2(0f, 0.51f);
-        t1.rectTransform.anchorMax = new Vector2(1f, 0.94f);
-        t1.rectTransform.offsetMin = new Vector2(92f, 0f);
-        t1.rectTransform.offsetMax = new Vector2(-14f, 0f);
-
-        var t2 = NewText(r, subtitle, 20, TextAnchor.MiddleLeft, TextDim);
-        t2.verticalOverflow = VerticalWrapMode.Truncate;
-        t2.rectTransform.anchorMin = new Vector2(0f, 0.08f);
-        t2.rectTransform.anchorMax = new Vector2(1f, 0.45f);
-        t2.rectTransform.offsetMin = new Vector2(92f, 0f);
-        t2.rectTransform.offsetMax = new Vector2(-14f, 0f);
-
-        return b;
     }
 
     static RectTransform NewUI(string name, Transform parent)

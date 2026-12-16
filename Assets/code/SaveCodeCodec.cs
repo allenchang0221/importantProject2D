@@ -35,6 +35,7 @@ internal static class SaveCodeCodec
                 writer.Write(data.legacySubjectSelection ?? data.subjectSelection ?? "全部科目");
                 WriteHistory(writer, data.history ?? "");
                 writer.Write(data.customQuestions ?? "");
+                if (data.version >= 3) writer.Write(data.pet ?? "");
             }
 
             // 檢查複製途中漏字、改字或被截斷的情形，避免還原不完整的資料。
@@ -82,6 +83,7 @@ internal static class SaveCodeCodec
                 history = ReadHistory(reader),
                 customQuestions = reader.ReadString()
             };
+            if (data.version >= 3) data.pet = reader.ReadString();
             return stream.ReadByte() == -1 ? data : null;
         }
     }

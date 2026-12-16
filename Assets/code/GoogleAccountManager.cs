@@ -1,0 +1,1554 @@
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.IO;
+#if UNITY_EDITOR || UNITY_STANDALONE
+using System.Net;
+using System.Net.Sockets;
+using System.Threading;
+using System.Threading.Tasks;
+#endif
+using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using System.Text;
+using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
+using UnityEngine;
+using UnityEngine.Networking;
+using UnityEngine.SceneManagement;
+
+/// <summary>
+/// 跨平台 Google 帳號登入與 Google Drive AppData 自動雲端存檔管理員。
+/// - 支援 Windows / macOS / Linux / Unity Editor（本機迴圈 PKCE）、Android、iOS、WebGL。
+/// - 每個 Google 帳號在本機與雲端皆獨立保存資料，切換帳號不會混用紀錄。
+/// - 登入後仍允許玩家自訂遊戲暱稱，並完整相容手動存檔代碼遷移。
+/// </summary>
+public sealed class GoogleAccountManager : MonoBehaviour
+{
+    public enum SyncState
+    {
+        Idle,
+        Syncing,
+        Synced,
+        OfflinePending,
+        Error
+    }
+
+    [Serializable]
+    public sealed class GoogleUserSession
+    {
+        public string sub;
+        public string email;
+        public string googleName;
+        public string pictureUrl;
+        public string accessToken;
+        public string refreshToken;
+        public long accessTokenExpiresUtcTicks;
+        public string driveFileId;
+    }
+
+    [Serializable]
+    public sealed class CloudSaveEnvelope
+    {
+        public int schemaVersion = 1;
+        public string googleSub;
+        public long updatedUtcTicks;
+        public string updatedIso;
+        public saveCode.SaveData data;
+    }
+
+    const string AuthEndpoint = "https://accounts.google.com/o/oauth2/v2/auth";
+    const string TokenEndpoint = "https://oauth2.googleapis.com/token";
+    const string UserInfoEndpoint = "https://openidconnect.googleapis.com/v1/userinfo";
+    const string RevokeEndpoint = "https://oauth2.googleapis.com/revoke";
+    const string OAuthScopes = "openid email profile https://www.googleapis.com/auth/drive.appdata";
+    const string SessionEncryptionPassphrase = "bladeofquiz#google_session_v1";
+    const string WebSessionPrefsKey = "google_auth_session_enc_v1";
+    const string WebOwnerPrefsKey = "google_auth_active_owner_v1";
+    const string WebProfilePrefix = "google_auth_profile_v1_";
+    const float AutoSyncDebounceSeconds = 3.0f;
+
+    static readonly string[] LiveGamePrefKeys =
+    {
+        "lan_battle_nickname",
+        "monster_dex",
+        "question_history",
+        "backpack_monsters",
+        petSystem.SaveKey,
+        "question_subjects",
+        "question_subject",
+        InfinitePracticeMode.CoinSaveKey,
+        "custom_question_bank_profile",
+        "outdoor_hunt_active",
+        "outdoor_hunt_question",
+        "outdoor_hunt_answer",
+        "outdoor_hunt_monster",
+        "outdoor_hunt_x",
+        "outdoor_hunt_y"
+    };
+
+    static GoogleAccountManager instance;
+    public static GoogleAccountManager Instance => EnsureInstance();
+
+    public static bool IsSignedIn => instance != null && instance.session != null && !string.IsNullOrWhiteSpace(instance.session.sub);
+    public static bool IsBusy => instance != null && (instance.isSigningIn || instance.isSigningOut);
+    public static bool IsSigningIn => instance != null && instance.isSigningIn;
+    public static SyncState CurrentSyncState => instance != null ? instance.syncState : SyncState.Idle;
+    public static string LastStatusMessage => instance != null ? instance.statusMessage : "";
+    public static string LastErrorMessage => instance != null ? instance.errorMessage : "";
+    public static GoogleUserSession CurrentSession => instance != null ? instance.session : null;
+    public static string CurrentEmail => IsSignedIn ? instance.session.email : "";
+    public static string CurrentGoogleName => IsSignedIn ? instance.session.googleName : "";
+    public static string CurrentSub => IsSignedIn ? instance.session.sub : "";
+
+    public static event Action StateChanged;
+
+    [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
+    static void Bootstrap()
+    {
+        EnsureInstance();
+    }
+
+    public static GoogleAccountManager EnsureInstance()
+    {
+        if (instance != null) return instance;
+        var go = new GameObject("[GoogleAccountManager]");
+        DontDestroyOnLoad(go);
+        instance = go.AddComponent<GoogleAccountManager>();
+        return instance;
+    }
+
+    GoogleUserSession session;
+    SyncState syncState = SyncState.Idle;
+    string statusMessage = "";
+    string errorMessage = "";
+    bool isSigningIn;
+    bool isSigningOut;
+    bool isApplyingCloudData;
+    bool isSyncingNow;
+    bool hasPendingUpload;
+    float nextAutoSyncTime = -1f;
+    long localUpdatedUtcTicks;
+
+    // 進行中的 OAuth PKCE 狀態
+    string pendingCodeVerifier;
+    string pendingState;
+    string pendingRedirectUri;
+    string pendingClientId;
+    string pendingClientSecret;
+
+    // 電腦版 / Editor 迴圈監聽器
+#if UNITY_EDITOR || UNITY_STANDALONE
+    HttpListener loopbackListener;
+    CancellationTokenSource loopbackCts;
+#endif
+    readonly object callbackLock = new object();
+    string queuedRedirectUrl;
+    string queuedRedirectError;
+
+#if UNITY_IOS && !UNITY_EDITOR
+    [DllImport("__Internal")]
+    static extern void GoogleAuthStartIOS(string receiver, string callbackMethod, string errorMethod, string authUrl, string callbackScheme);
+
+    [DllImport("__Internal")]
+    static extern void GoogleAuthCancelIOS();
+#elif UNITY_WEBGL && !UNITY_EDITOR
+    [DllImport("__Internal")]
+    static extern void GoogleAuthStartWebGL(string receiver, string tokenCallback, string errorCallback, string clientId, string scope, string prompt);
+
+    [DllImport("__Internal")]
+    static extern void GoogleAuthRevokeWebGL(string token);
+#endif
+
+    void Awake()
+    {
+        if (instance != null && instance != this)
+        {
+            Destroy(gameObject);
+            return;
+        }
+        instance = this;
+        DontDestroyOnLoad(gameObject);
+
+        SceneManager.sceneLoaded += OnSceneLoaded;
+        RestoreSavedSession();
+    }
+
+    void OnDestroy()
+    {
+        if (instance == this)
+        {
+            SceneManager.sceneLoaded -= OnSceneLoaded;
+            StopLoopbackListener();
+            instance = null;
+        }
+    }
+
+    void OnSceneLoaded(Scene scene, LoadSceneMode mode)
+    {
+        if (IsSignedIn && hasPendingUpload && !isSyncingNow && !isSigningIn && !isSigningOut)
+            StartCoroutine(SyncWithCloudCoroutine(uploadOnlyIfDirty: true));
+    }
+
+    void OnApplicationPause(bool paused)
+    {
+        if (paused && IsSignedIn && hasPendingUpload && !isSyncingNow && !isSigningIn && !isSigningOut)
+        {
+            SaveCurrentAccountLocalCache();
+            StartCoroutine(SyncWithCloudCoroutine(uploadOnlyIfDirty: true));
+        }
+    }
+
+    void OnApplicationQuit()
+    {
+        StopLoopbackListener();
+        if (IsSignedIn && hasPendingUpload)
+            SaveCurrentAccountLocalCache();
+    }
+
+    void Update()
+    {
+        string redirectUrl = null;
+        string redirectError = null;
+        lock (callbackLock)
+        {
+            if (queuedRedirectUrl != null)
+            {
+                redirectUrl = queuedRedirectUrl;
+                queuedRedirectUrl = null;
+            }
+            if (queuedRedirectError != null)
+            {
+                redirectError = queuedRedirectError;
+                queuedRedirectError = null;
+            }
+        }
+
+        if (redirectError != null)
+            HandleAuthFailure(redirectError);
+        else if (redirectUrl != null)
+            HandleRedirectCallbackUrl(redirectUrl);
+
+        if (IsSignedIn && hasPendingUpload && !isSyncingNow && !isSigningIn && !isSigningOut &&
+            nextAutoSyncTime > 0f && Time.unscaledTime >= nextAutoSyncTime)
+        {
+            nextAutoSyncTime = -1f;
+            StartCoroutine(SyncWithCloudCoroutine(uploadOnlyIfDirty: true));
+        }
+    }
+
+    // ───────────── 對外 API ─────────────
+
+    public static void SignIn()
+    {
+        EnsureInstance().BeginSignIn(forceAccountChooser: true);
+    }
+
+    public static void CancelSignIn()
+    {
+        if (instance == null || !instance.isSigningIn) return;
+        instance.StopLoopbackListener();
+#if UNITY_IOS && !UNITY_EDITOR
+        GoogleAuthCancelIOS();
+#endif
+        instance.ClearQueuedCallbacks();
+        instance.ClearPendingAuth();
+        instance.isSigningIn = false;
+        instance.statusMessage = "已取消 Google 登入。";
+        instance.errorMessage = "";
+        NotifyStateChanged();
+    }
+
+    public static void SignOut()
+    {
+        if (instance == null || !IsSignedIn || instance.isSigningOut) return;
+        instance.StartCoroutine(instance.SignOutCoroutine(reSignInAfter: false));
+    }
+
+    public static void SwitchAccount()
+    {
+        EnsureInstance();
+        if (instance.isSigningIn || instance.isSigningOut) return;
+        if (IsSignedIn)
+            instance.StartCoroutine(instance.SignOutCoroutine(reSignInAfter: true));
+        else
+            instance.BeginSignIn(forceAccountChooser: true);
+    }
+
+    public static void SyncNow()
+    {
+        if (instance == null || !IsSignedIn || instance.isSigningIn || instance.isSigningOut || instance.isSyncingNow) return;
+        instance.StartCoroutine(instance.SyncWithCloudCoroutine(uploadOnlyIfDirty: false));
+    }
+
+    /// <summary>當本機遊戲資料變更（圖鑑、背包、紀錄、金幣、題庫、暱稱）時呼叫，觸發自動備份與雲端同步。</summary>
+    public static void NotifyLocalDataChanged(bool immediate = false)
+    {
+        if (instance == null || instance.isApplyingCloudData || !IsSignedIn) return;
+
+        instance.localUpdatedUtcTicks = DateTime.UtcNow.Ticks;
+        instance.SaveCurrentAccountLocalCache();
+        instance.hasPendingUpload = true;
+        instance.nextAutoSyncTime = Time.unscaledTime + (immediate ? 0.25f : AutoSyncDebounceSeconds);
+        if (instance.syncState != SyncState.Syncing)
+            instance.syncState = SyncState.OfflinePending;
+        NotifyStateChanged();
+    }
+
+    /// <summary>供 saveCode.ClearRecords 使用：清除本機紀錄時同步登出本機階段，但不刪除雲端備份。</summary>
+    public static void OnLocalRecordsClearedBySaveCode()
+    {
+        if (instance == null) return;
+        instance.StopLoopbackListener();
+        instance.ClearQueuedCallbacks();
+        instance.ClearPendingAuth();
+        instance.isSigningIn = false;
+        instance.isSigningOut = false;
+        instance.isSyncingNow = false;
+        instance.hasPendingUpload = false;
+        instance.nextAutoSyncTime = -1f;
+        instance.session = null;
+        instance.syncState = SyncState.Idle;
+        instance.statusMessage = "已清除本機紀錄並登出本機帳號（雲端既有備份不受影響）。";
+        instance.errorMessage = "";
+        instance.DeleteSavedSession();
+        instance.WriteActiveOwnerSub("");
+        NotifyStateChanged();
+    }
+
+    public static string GetSyncBadgeText()
+    {
+        if (!IsSignedIn) return "";
+        switch (CurrentSyncState)
+        {
+            case SyncState.Syncing: return "雲端同步中…";
+            case SyncState.Synced: return "雲端已同步";
+            case SyncState.OfflinePending: return "待同步至雲端";
+            case SyncState.Error: return "雲端同步異常";
+            default: return "Google 帳號已登入";
+        }
+    }
+
+    // ───────────── 啟動還原階段 ─────────────
+
+    void RestoreSavedSession()
+    {
+        GoogleUserSession loaded = LoadSavedSession();
+        if (loaded == null || string.IsNullOrWhiteSpace(loaded.sub))
+            return;
+
+        session = loaded;
+        CloudSaveEnvelope cached = LoadLocalProfileCache(session.sub);
+        if (cached != null && cached.updatedUtcTicks > 0)
+            localUpdatedUtcTicks = cached.updatedUtcTicks;
+
+        string activeOwner = ReadActiveOwnerSub();
+        if (!string.Equals(activeOwner, session.sub, StringComparison.Ordinal))
+        {
+            if (cached != null && cached.data != null)
+                ApplyEnvelopeToLiveLocal(cached);
+            WriteActiveOwnerSub(session.sub);
+        }
+
+        statusMessage = $"歡迎回來，{session.email}";
+        syncState = SyncState.Syncing;
+        NotifyStateChanged();
+        StartCoroutine(StartupRefreshAndSyncCoroutine());
+    }
+
+    IEnumerator StartupRefreshAndSyncCoroutine()
+    {
+        // 等待第一幀完成，確保所有 RuntimeInitialize 子系統建立完畢
+        yield return null;
+
+        if (!IsSignedIn) yield break;
+
+        bool tokenReady = false;
+        yield return EnsureValidAccessTokenCoroutine(ok => tokenReady = ok);
+        if (!tokenReady)
+        {
+            syncState = SyncState.OfflinePending;
+            statusMessage = "目前為離線或授權已逾期，將使用本機存檔，重新登入或連線後即可同步。";
+            NotifyStateChanged();
+            yield break;
+        }
+
+        yield return SyncWithCloudCoroutine(uploadOnlyIfDirty: false);
+    }
+
+    // ───────────── OAuth 登入流程 ─────────────
+
+    void BeginSignIn(bool forceAccountChooser)
+    {
+        if (isSigningIn || isSigningOut) return;
+
+        GoogleAuthConfig.InvalidateCache();
+        GoogleAuthConfig config = GoogleAuthConfig.Load();
+        if (!config.IsConfiguredForCurrentPlatform(out string reason))
+        {
+            errorMessage = reason;
+            statusMessage = "";
+            NotifyStateChanged();
+            return;
+        }
+
+        ClearQueuedCallbacks();
+        isSigningIn = true;
+        errorMessage = "";
+        statusMessage = "正在開啟 Google 登入畫面…";
+        NotifyStateChanged();
+
+#if UNITY_WEBGL && !UNITY_EDITOR
+        pendingClientId = config.webClientId;
+        GoogleAuthStartWebGL(gameObject.name, nameof(OnWebAuthToken), nameof(OnMobileAuthError),
+            config.webClientId, OAuthScopes, forceAccountChooser ? "select_account" : "");
+#elif UNITY_ANDROID && !UNITY_EDITOR
+        StartMobilePkceAuth(config.androidClientId, isIos: false, forceAccountChooser);
+#elif UNITY_IOS && !UNITY_EDITOR
+        StartMobilePkceAuth(config.iosClientId, isIos: true, forceAccountChooser);
+#else
+        StartDesktopLoopbackAuth(config.desktopClientId, config.desktopClientSecret, forceAccountChooser);
+#endif
+    }
+
+#if UNITY_EDITOR || UNITY_STANDALONE
+    void StartDesktopLoopbackAuth(string clientId, string clientSecret, bool forceAccountChooser)
+    {
+        try
+        {
+            StopLoopbackListener();
+
+            int port = GetFreeLoopbackPort();
+            string redirectUri = $"http://127.0.0.1:{port}/";
+
+            pendingClientId = clientId;
+            pendingClientSecret = clientSecret;
+            pendingRedirectUri = redirectUri;
+            pendingCodeVerifier = GenerateRandomUrlSafeToken(32);
+            pendingState = GenerateRandomUrlSafeToken(20);
+
+            string challenge = ComputeSha256Base64Url(pendingCodeVerifier);
+            string authUrl = BuildAuthorizationUrl(clientId, redirectUri, challenge, pendingState, forceAccountChooser);
+
+            loopbackListener = new HttpListener();
+            loopbackListener.Prefixes.Add(redirectUri);
+            loopbackListener.Start();
+            loopbackCts = new CancellationTokenSource();
+            CancellationToken ct = loopbackCts.Token;
+
+            Task.Run(() => ListenForLoopbackCallbackAsync(loopbackListener, ct), ct);
+
+            statusMessage = "已在瀏覽器開啟 Google 登入頁，請完成登入後回到遊戲…";
+            NotifyStateChanged();
+            Application.OpenURL(authUrl);
+        }
+        catch (Exception ex)
+        {
+            HandleAuthFailure("無法啟動本機 Google 登入監聽：" + ex.Message);
+        }
+    }
+
+    async Task ListenForLoopbackCallbackAsync(HttpListener listener, CancellationToken ct)
+    {
+        try
+        {
+            while (!ct.IsCancellationRequested && listener.IsListening)
+            {
+                HttpListenerContext context = await listener.GetContextAsync().ConfigureAwait(false);
+                string rawUrl = context.Request.Url != null ? context.Request.Url.ToString() : "";
+
+                // 忽略瀏覽器自動請求（例如 favicon.ico 或非授權回呼探測），只處理含 code 或 error 的 OAuth 回呼
+                bool hasCode = rawUrl.IndexOf("code=", StringComparison.OrdinalIgnoreCase) >= 0;
+                bool hasError = rawUrl.IndexOf("error=", StringComparison.OrdinalIgnoreCase) >= 0;
+                if (!hasCode && !hasError)
+                {
+                    context.Response.StatusCode = 204;
+                    context.Response.Close();
+                    continue;
+                }
+
+                WriteLoopbackHtmlResponse(context.Response, !hasError);
+
+                lock (callbackLock)
+                {
+                    queuedRedirectUrl = rawUrl;
+                }
+                break;
+            }
+        }
+        catch (ObjectDisposedException) { }
+        catch (HttpListenerException) { }
+        catch (Exception ex)
+        {
+            if (!ct.IsCancellationRequested)
+            {
+                lock (callbackLock)
+                {
+                    queuedRedirectError = "接收 Google 登入回呼時發生錯誤：" + ex.Message;
+                }
+            }
+        }
+        finally
+        {
+            try { if (listener.IsListening) listener.Stop(); } catch { }
+        }
+    }
+
+    static void WriteLoopbackHtmlResponse(HttpListenerResponse response, bool success)
+    {
+        try
+        {
+            string title = success ? "Google 登入完成" : "Google 登入未完成";
+            string bodyText = success
+                ? "登入成功！您現在可以關閉這個瀏覽器分頁，回到遊戲繼續遊玩。"
+                : "登入已取消或失敗，請關閉這個分頁並回到遊戲查看訊息。";
+            string html = "<!DOCTYPE html><html lang=\"zh-Hant\"><head><meta charset=\"utf-8\">" +
+                          "<title>" + title + "</title>" +
+                          "<style>body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;background:#24160d;color:#faeac9;" +
+                          "display:flex;align-items:center;justify-content:center;height:100vh;margin:0;}" +
+                          ".card{background:#4c301c;border:2px solid #a8522e;border-radius:12px;padding:32px 40px;max-width:460px;text-align:center;}" +
+                          "h1{margin:0 0 12px;font-size:24px;}p{margin:0;line-height:1.6;color:#d6be9a;}</style></head>" +
+                          "<body><div class=\"card\"><h1>" + title + "</h1><p>" + bodyText + "</p></div></body></html>";
+            byte[] buffer = Encoding.UTF8.GetBytes(html);
+            response.ContentType = "text/html; charset=utf-8";
+            response.ContentLength64 = buffer.Length;
+            response.OutputStream.Write(buffer, 0, buffer.Length);
+            response.OutputStream.Close();
+        }
+        catch { }
+    }
+#endif
+
+    void StartMobilePkceAuth(string clientId, bool isIos, bool forceAccountChooser)
+    {
+        string redirectUri = GoogleAuthConfig.BuildMobileRedirectUri(clientId);
+        string scheme = GoogleAuthConfig.BuildReverseClientIdScheme(clientId);
+        if (string.IsNullOrEmpty(redirectUri) || string.IsNullOrEmpty(scheme))
+        {
+            HandleAuthFailure("行動端 Google OAuth Client ID 格式不正確，應以 .apps.googleusercontent.com 結尾。");
+            return;
+        }
+
+        pendingClientId = clientId;
+        pendingClientSecret = "";
+        pendingRedirectUri = redirectUri;
+        pendingCodeVerifier = GenerateRandomUrlSafeToken(32);
+        pendingState = GenerateRandomUrlSafeToken(20);
+
+        string challenge = ComputeSha256Base64Url(pendingCodeVerifier);
+        string authUrl = BuildAuthorizationUrl(clientId, redirectUri, challenge, pendingState, forceAccountChooser);
+
+        statusMessage = "請在系統瀏覽器中完成 Google 登入…";
+        NotifyStateChanged();
+
+#if UNITY_ANDROID && !UNITY_EDITOR
+        try
+        {
+            using (var bridge = new AndroidJavaClass("com.importantproject2d.googleauth.GoogleAuthBridge"))
+                bridge.CallStatic("startAuth", gameObject.name, nameof(OnMobileAuthRedirect), nameof(OnMobileAuthError), authUrl);
+        }
+        catch (Exception ex)
+        {
+            HandleAuthFailure("啟動 Android Google 登入失敗：" + ex.Message);
+        }
+#elif UNITY_IOS && !UNITY_EDITOR
+        GoogleAuthStartIOS(gameObject.name, nameof(OnMobileAuthRedirect), nameof(OnMobileAuthError), authUrl, scheme);
+#endif
+    }
+
+    // UnitySendMessage 回呼（Android / iOS）
+    public void OnMobileAuthRedirect(string redirectUrl)
+    {
+        HandleRedirectCallbackUrl(redirectUrl);
+    }
+
+    // UnitySendMessage 回呼（Android / iOS / WebGL）
+    public void OnMobileAuthError(string message)
+    {
+        HandleAuthFailure(string.IsNullOrWhiteSpace(message) ? "Google 登入已取消或失敗。" : message);
+    }
+
+    // UnitySendMessage 回呼（WebGL GIS）
+    public void OnWebAuthToken(string tokenJson)
+    {
+        if (!isSigningIn) return;
+        try
+        {
+            JObject obj = JObject.Parse(tokenJson);
+            string accessToken = obj["access_token"]?.ToString();
+            int expiresIn = obj["expires_in"]?.Value<int>() ?? 3600;
+            if (string.IsNullOrWhiteSpace(accessToken))
+            {
+                HandleAuthFailure("未取得 Google 存取權杖。");
+                return;
+            }
+            StartCoroutine(CompleteSignInWithTokenCoroutine(accessToken, refreshToken: "", expiresIn));
+        }
+        catch (Exception ex)
+        {
+            HandleAuthFailure("解析 WebGL Google 權杖失敗：" + ex.Message);
+        }
+    }
+
+    void HandleRedirectCallbackUrl(string url)
+    {
+        StopLoopbackListener();
+        if (!isSigningIn) return;
+
+        Dictionary<string, string> query = ParseQueryString(url);
+        if (query.TryGetValue("error", out string oauthError) && !string.IsNullOrWhiteSpace(oauthError))
+        {
+            string friendly = oauthError == "access_denied"
+                ? "已取消 Google 登入授權。"
+                : "Google 授權失敗：" + oauthError;
+            HandleAuthFailure(friendly);
+            return;
+        }
+
+        if (!query.TryGetValue("state", out string returnedState) || returnedState != pendingState)
+        {
+            HandleAuthFailure("安全驗證（state）不符，請重新登入。");
+            return;
+        }
+
+        if (!query.TryGetValue("code", out string code) || string.IsNullOrWhiteSpace(code))
+        {
+            HandleAuthFailure("未收到 Google 授權碼，請重新嘗試。");
+            return;
+        }
+
+        StartCoroutine(ExchangeCodeForTokensCoroutine(code));
+    }
+
+    IEnumerator ExchangeCodeForTokensCoroutine(string authorizationCode)
+    {
+        statusMessage = "正在驗證 Google 帳號…";
+        NotifyStateChanged();
+
+        var form = new WWWForm();
+        form.AddField("code", authorizationCode);
+        form.AddField("client_id", pendingClientId ?? "");
+        if (!string.IsNullOrWhiteSpace(pendingClientSecret))
+            form.AddField("client_secret", pendingClientSecret);
+        form.AddField("redirect_uri", pendingRedirectUri ?? "");
+        form.AddField("code_verifier", pendingCodeVerifier ?? "");
+        form.AddField("grant_type", "authorization_code");
+
+        using (var req = UnityWebRequest.Post(TokenEndpoint, form))
+        {
+            req.timeout = 15;
+            yield return req.SendWebRequest();
+
+            if (req.result != UnityWebRequest.Result.Success)
+            {
+                string detail = ExtractOAuthError(req.downloadHandler?.text) ?? req.error;
+                HandleAuthFailure("交換 Google 權杖失敗：" + detail);
+                yield break;
+            }
+
+            string accessToken;
+            string refreshToken;
+            int expiresIn;
+            try
+            {
+                JObject json = JObject.Parse(req.downloadHandler.text);
+                accessToken = json["access_token"]?.ToString();
+                refreshToken = json["refresh_token"]?.ToString() ?? "";
+                expiresIn = json["expires_in"]?.Value<int>() ?? 3600;
+            }
+            catch (Exception ex)
+            {
+                HandleAuthFailure("解析 Google 權杖回應失敗：" + ex.Message);
+                yield break;
+            }
+
+            if (string.IsNullOrWhiteSpace(accessToken))
+            {
+                HandleAuthFailure("Google 回應中缺少 access_token。");
+                yield break;
+            }
+
+            yield return CompleteSignInWithTokenCoroutine(accessToken, refreshToken, expiresIn);
+        }
+    }
+
+    IEnumerator CompleteSignInWithTokenCoroutine(string accessToken, string refreshToken, int expiresInSeconds)
+    {
+        statusMessage = "正在取得 Google 帳號資料…";
+        NotifyStateChanged();
+
+        string sub = null, email = null, googleName = null, picture = null;
+        using (var req = UnityWebRequest.Get(UserInfoEndpoint))
+        {
+            req.timeout = 15;
+            req.SetRequestHeader("Authorization", "Bearer " + accessToken);
+            yield return req.SendWebRequest();
+
+            if (req.result != UnityWebRequest.Result.Success)
+            {
+                HandleAuthFailure("取得 Google 使用者資料失敗：" + req.error);
+                yield break;
+            }
+
+            try
+            {
+                JObject info = JObject.Parse(req.downloadHandler.text);
+                sub = info["sub"]?.ToString();
+                email = info["email"]?.ToString() ?? "";
+                googleName = info["name"]?.ToString() ?? "";
+                picture = info["picture"]?.ToString() ?? "";
+            }
+            catch (Exception ex)
+            {
+                HandleAuthFailure("解析 Google 使用者資料失敗：" + ex.Message);
+                yield break;
+            }
+        }
+
+        if (string.IsNullOrWhiteSpace(sub))
+        {
+            HandleAuthFailure("無法取得 Google 帳號識別碼（sub）。");
+            yield break;
+        }
+
+        // 若原本已有其他 Google 帳號正在使用，先保留其本機快取並清理工作區
+        string previousOwner = ReadActiveOwnerSub();
+        bool hadLegacyLocalData = string.IsNullOrEmpty(previousOwner) && HasMeaningfulLiveLocalData();
+
+        if (!string.IsNullOrEmpty(previousOwner) && !string.Equals(previousOwner, sub, StringComparison.Ordinal))
+        {
+            SaveProfileSnapshotForSub(previousOwner);
+            ResetActiveLocalGameData();
+        }
+        else if (hadLegacyLocalData)
+        {
+            // 先備份一份未綁定前的舊本機資料，避免任何意外遺失
+            SaveProfileSnapshotForSub("guest_backup");
+        }
+
+        // 保留既有同一帳號的 refresh_token（若 Google 本次沒有重發）
+        string effectiveRefresh = refreshToken;
+        if (string.IsNullOrWhiteSpace(effectiveRefresh) && session != null && session.sub == sub)
+            effectiveRefresh = session.refreshToken;
+
+        session = new GoogleUserSession
+        {
+            sub = sub,
+            email = email,
+            googleName = googleName,
+            pictureUrl = picture,
+            accessToken = accessToken,
+            refreshToken = effectiveRefresh ?? "",
+            accessTokenExpiresUtcTicks = DateTime.UtcNow.AddSeconds(Math.Max(60, expiresInSeconds - 60)).Ticks,
+            driveFileId = (session != null && session.sub == sub) ? session.driveFileId : ""
+        };
+        SaveSession(session);
+        ClearPendingAuth();
+        isSigningIn = false;
+
+        statusMessage = "正在同步 Google 雲端存檔…";
+        syncState = SyncState.Syncing;
+        NotifyStateChanged();
+
+        yield return ReconcileOnSignInCoroutine(previousOwner, hadLegacyLocalData);
+    }
+
+    IEnumerator ReconcileOnSignInCoroutine(string previousOwner, bool hadLegacyLocalData)
+    {
+        string sub = session.sub;
+        CloudSaveEnvelope localCache = LoadLocalProfileCache(sub);
+        CloudSaveEnvelope cloudEnvelope = null;
+        string cloudError = null;
+
+        yield return FetchCloudSaveCoroutine((env, err) =>
+        {
+            cloudEnvelope = env;
+            cloudError = err;
+        });
+
+        bool cloudValid = cloudEnvelope != null && cloudEnvelope.data != null;
+        bool localValid = localCache != null && localCache.data != null;
+
+        if (cloudValid && (!localValid || cloudEnvelope.updatedUtcTicks >= localCache.updatedUtcTicks))
+        {
+            // 雲端存檔較新（或本機沒有此帳號快取）→ 還原雲端存檔
+            ApplyEnvelopeToLiveLocal(cloudEnvelope);
+            WriteActiveOwnerSub(sub);
+            SaveLocalProfileCache(sub, cloudEnvelope);
+            localUpdatedUtcTicks = cloudEnvelope.updatedUtcTicks;
+            hasPendingUpload = false;
+            syncState = SyncState.Synced;
+            statusMessage = "已從 Google 雲端載入存檔。";
+            errorMessage = "";
+            NotifyStateChanged();
+            yield break;
+        }
+
+        if (localValid)
+        {
+            // 本機快取較新（例如先前離線遊玩）→ 套用並上傳雲端
+            ApplyEnvelopeToLiveLocal(localCache);
+            WriteActiveOwnerSub(sub);
+            localUpdatedUtcTicks = localCache.updatedUtcTicks;
+            hasPendingUpload = true;
+            if (cloudError == null)
+            {
+                yield return UploadLiveToCloudCoroutine();
+                NotifyStateChanged();
+            }
+            else
+            {
+                syncState = SyncState.OfflinePending;
+                statusMessage = "已載入本機帳號存檔，連線恢復後將自動同步雲端。";
+                errorMessage = cloudError;
+                NotifyStateChanged();
+            }
+            yield break;
+        }
+
+        // 此 Google 帳號在雲端與本機快取皆為全新帳號
+        if (string.IsNullOrEmpty(previousOwner) && hadLegacyLocalData)
+        {
+            // 承接未登入前既有的本機進度到這個新綁定的 Google 帳號
+            WriteActiveOwnerSub(sub);
+            localUpdatedUtcTicks = DateTime.UtcNow.Ticks;
+            SaveCurrentAccountLocalCache();
+            hasPendingUpload = true;
+            if (cloudError == null)
+            {
+                yield return UploadLiveToCloudCoroutine();
+                if (syncState == SyncState.Synced)
+                    statusMessage = "已將原本的本機遊戲進度綁定並備份至 Google 雲端。";
+            }
+            else
+            {
+                syncState = SyncState.OfflinePending;
+                statusMessage = "已綁定本機進度，將於連線後自動備份至雲端。";
+                errorMessage = cloudError;
+            }
+            NotifyStateChanged();
+            yield break;
+        }
+
+        // 全新帳號且無舊資料 → 保持乾淨狀態，由玩家自行設定自訂暱稱
+        ResetActiveLocalGameData();
+        WriteActiveOwnerSub(sub);
+        localUpdatedUtcTicks = 0;
+        hasPendingUpload = false;
+        syncState = cloudError == null ? SyncState.Synced : SyncState.OfflinePending;
+        statusMessage = cloudError == null
+            ? "Google 登入成功！請設定你的玩家暱稱後開始遊戲。"
+            : "Google 登入成功（雲端暫時無法連線，稍後會自動同步）。";
+        errorMessage = cloudError ?? "";
+        NotifyStateChanged();
+    }
+
+    // ───────────── 雲端同步 ─────────────
+
+    IEnumerator SyncWithCloudCoroutine(bool uploadOnlyIfDirty)
+    {
+        if (!IsSignedIn || isSyncingNow) yield break;
+        isSyncingNow = true;
+        syncState = SyncState.Syncing;
+        NotifyStateChanged();
+
+        bool tokenOk = false;
+        yield return EnsureValidAccessTokenCoroutine(ok => tokenOk = ok);
+        if (!tokenOk)
+        {
+            isSyncingNow = false;
+            syncState = SyncState.OfflinePending;
+            errorMessage = "Google 授權已過期或離線，請重新登入以繼續雲端同步。";
+            NotifyStateChanged();
+            yield break;
+        }
+
+        if (uploadOnlyIfDirty)
+        {
+            if (hasPendingUpload)
+                yield return UploadLiveToCloudCoroutine();
+            else
+                syncState = SyncState.Synced;
+            isSyncingNow = false;
+            NotifyStateChanged();
+            yield break;
+        }
+
+        // 雙向比對：先抓雲端時間戳
+        CloudSaveEnvelope cloudEnvelope = null;
+        string fetchErr = null;
+        yield return FetchCloudSaveCoroutine((env, err) =>
+        {
+            cloudEnvelope = env;
+            fetchErr = err;
+        });
+
+        if (fetchErr != null)
+        {
+            isSyncingNow = false;
+            syncState = SyncState.Error;
+            errorMessage = fetchErr;
+            NotifyStateChanged();
+            yield break;
+        }
+
+        bool cloudHasData = cloudEnvelope != null && cloudEnvelope.data != null;
+        bool localHasData = HasMeaningfulLiveLocalData();
+
+        if (cloudHasData && (!hasPendingUpload || cloudEnvelope.updatedUtcTicks > localUpdatedUtcTicks))
+        {
+            if (cloudEnvelope.updatedUtcTicks > localUpdatedUtcTicks)
+            {
+                ApplyEnvelopeToLiveLocal(cloudEnvelope);
+                SaveLocalProfileCache(session.sub, cloudEnvelope);
+                localUpdatedUtcTicks = cloudEnvelope.updatedUtcTicks;
+                hasPendingUpload = false;
+                statusMessage = "已從 Google 雲端更新至最新存檔。";
+            }
+            else
+            {
+                statusMessage = "雲端存檔已是最新狀態。";
+            }
+            syncState = SyncState.Synced;
+            errorMessage = "";
+        }
+        else if (hasPendingUpload || (!cloudHasData && localHasData))
+        {
+            yield return UploadLiveToCloudCoroutine();
+        }
+        else
+        {
+            syncState = SyncState.Synced;
+            statusMessage = "雲端存檔已是最新狀態。";
+            errorMessage = "";
+        }
+
+        isSyncingNow = false;
+        NotifyStateChanged();
+    }
+
+    IEnumerator FetchCloudSaveCoroutine(Action<CloudSaveEnvelope, string> onDone)
+    {
+        for (int attempt = 0; attempt < 2; attempt++)
+        {
+            string fileId = session.driveFileId;
+            if (string.IsNullOrWhiteSpace(fileId))
+            {
+                GoogleDriveAppDataClient.DriveResult<string> findRes = null;
+                yield return GoogleDriveAppDataClient.FindSaveFile(session.accessToken, r => findRes = r);
+                if (findRes.unauthorized && attempt == 0)
+                {
+                    bool refreshed = false;
+                    yield return ForceRefreshAccessTokenCoroutine(ok => refreshed = ok);
+                    if (refreshed) continue;
+                }
+                if (!findRes.ok)
+                {
+                    onDone?.Invoke(null, findRes.error);
+                    yield break;
+                }
+                fileId = findRes.value;
+                if (!string.IsNullOrWhiteSpace(fileId))
+                {
+                    session.driveFileId = fileId;
+                    SaveSession(session);
+                }
+            }
+
+            if (string.IsNullOrWhiteSpace(fileId))
+            {
+                onDone?.Invoke(null, null);
+                yield break;
+            }
+
+            GoogleDriveAppDataClient.DriveResult<string> dlRes = null;
+            yield return GoogleDriveAppDataClient.DownloadSave(session.accessToken, fileId, r => dlRes = r);
+            if (dlRes.unauthorized && attempt == 0)
+            {
+                bool refreshed = false;
+                yield return ForceRefreshAccessTokenCoroutine(ok => refreshed = ok);
+                if (refreshed) continue;
+            }
+            if (!dlRes.ok)
+            {
+                onDone?.Invoke(null, dlRes.error);
+                yield break;
+            }
+            if (string.IsNullOrWhiteSpace(dlRes.value))
+            {
+                session.driveFileId = "";
+                SaveSession(session);
+                onDone?.Invoke(null, null);
+                yield break;
+            }
+
+            try
+            {
+                CloudSaveEnvelope envelope = JsonConvert.DeserializeObject<CloudSaveEnvelope>(dlRes.value);
+                onDone?.Invoke(envelope, null);
+            }
+            catch (Exception ex)
+            {
+                onDone?.Invoke(null, "雲端存檔格式解析失敗：" + ex.Message);
+            }
+            yield break;
+        }
+    }
+
+    IEnumerator UploadLiveToCloudCoroutine()
+    {
+        if (!IsSignedIn) yield break;
+
+        CloudSaveEnvelope envelope;
+        try
+        {
+            envelope = BuildCurrentEnvelope();
+        }
+        catch (Exception ex)
+        {
+            syncState = SyncState.Error;
+            errorMessage = "整理存檔資料失敗：" + ex.Message;
+            NotifyStateChanged();
+            yield break;
+        }
+
+        string json = JsonConvert.SerializeObject(envelope);
+        SaveLocalProfileCache(session.sub, envelope);
+
+        for (int attempt = 0; attempt < 2; attempt++)
+        {
+            GoogleDriveAppDataClient.DriveResult<string> upRes = null;
+            yield return GoogleDriveAppDataClient.UploadSave(session.accessToken, session.driveFileId, json, r => upRes = r);
+            if (upRes.unauthorized && attempt == 0)
+            {
+                bool refreshed = false;
+                yield return ForceRefreshAccessTokenCoroutine(ok => refreshed = ok);
+                if (refreshed) continue;
+            }
+
+            if (!upRes.ok)
+            {
+                syncState = SyncState.OfflinePending;
+                errorMessage = upRes.error;
+                NotifyStateChanged();
+                yield break;
+            }
+
+            if (!string.IsNullOrWhiteSpace(upRes.value) && upRes.value != session.driveFileId)
+            {
+                session.driveFileId = upRes.value;
+                SaveSession(session);
+            }
+
+            localUpdatedUtcTicks = envelope.updatedUtcTicks;
+            hasPendingUpload = false;
+            syncState = SyncState.Synced;
+            statusMessage = "已自動備份至 Google 雲端。";
+            errorMessage = "";
+            NotifyStateChanged();
+            yield break;
+        }
+    }
+
+    // ───────────── 登出與切換帳號 ─────────────
+
+    IEnumerator SignOutCoroutine(bool reSignInAfter)
+    {
+        isSigningOut = true;
+        statusMessage = "正在儲存並登出…";
+        errorMessage = "";
+        NotifyStateChanged();
+
+        if (IsSignedIn)
+        {
+            SaveCurrentAccountLocalCache();
+            if (hasPendingUpload)
+            {
+                bool tokenOk = false;
+                yield return EnsureValidAccessTokenCoroutine(ok => tokenOk = ok);
+                if (tokenOk)
+                    yield return UploadLiveToCloudCoroutine();
+            }
+
+            string tokenToRevoke = session.accessToken;
+#if UNITY_WEBGL && !UNITY_EDITOR
+            if (!string.IsNullOrWhiteSpace(tokenToRevoke))
+                GoogleAuthRevokeWebGL(tokenToRevoke);
+#endif
+        }
+
+        hasPendingUpload = false;
+        nextAutoSyncTime = -1f;
+        session = null;
+        DeleteSavedSession();
+        ResetActiveLocalGameData();
+        WriteActiveOwnerSub("");
+
+        isSigningOut = false;
+        syncState = SyncState.Idle;
+        statusMessage = reSignInAfter ? "準備切換 Google 帳號…" : "已登出 Google 帳號。";
+        errorMessage = "";
+        NotifyStateChanged();
+
+        if (reSignInAfter)
+            BeginSignIn(forceAccountChooser: true);
+    }
+
+    // ───────────── Token 刷新 ─────────────
+
+    IEnumerator EnsureValidAccessTokenCoroutine(Action<bool> onResult)
+    {
+        if (!IsSignedIn)
+        {
+            onResult?.Invoke(false);
+            yield break;
+        }
+
+        if (!string.IsNullOrWhiteSpace(session.accessToken) &&
+            DateTime.UtcNow.Ticks < session.accessTokenExpiresUtcTicks)
+        {
+            onResult?.Invoke(true);
+            yield break;
+        }
+
+        yield return ForceRefreshAccessTokenCoroutine(onResult);
+    }
+
+    IEnumerator ForceRefreshAccessTokenCoroutine(Action<bool> onResult)
+    {
+        if (!IsSignedIn || string.IsNullOrWhiteSpace(session.refreshToken))
+        {
+            onResult?.Invoke(false);
+            yield break;
+        }
+
+        GoogleAuthConfig config = GoogleAuthConfig.Load();
+        string clientId = config.GetActiveClientId();
+        string clientSecret = config.GetActiveClientSecret();
+        if (string.IsNullOrWhiteSpace(clientId))
+        {
+            onResult?.Invoke(false);
+            yield break;
+        }
+
+        var form = new WWWForm();
+        form.AddField("client_id", clientId);
+        if (!string.IsNullOrWhiteSpace(clientSecret))
+            form.AddField("client_secret", clientSecret);
+        form.AddField("refresh_token", session.refreshToken);
+        form.AddField("grant_type", "refresh_token");
+
+        using (var req = UnityWebRequest.Post(TokenEndpoint, form))
+        {
+            req.timeout = 12;
+            yield return req.SendWebRequest();
+
+            if (req.result != UnityWebRequest.Result.Success)
+            {
+                Debug.LogWarning("[GoogleAuth] 刷新權杖失敗：" + req.error);
+                onResult?.Invoke(false);
+                yield break;
+            }
+
+            try
+            {
+                JObject json = JObject.Parse(req.downloadHandler.text);
+                string newToken = json["access_token"]?.ToString();
+                int expiresIn = json["expires_in"]?.Value<int>() ?? 3600;
+                if (string.IsNullOrWhiteSpace(newToken))
+                {
+                    onResult?.Invoke(false);
+                    yield break;
+                }
+
+                session.accessToken = newToken;
+                session.accessTokenExpiresUtcTicks = DateTime.UtcNow.AddSeconds(Math.Max(60, expiresIn - 60)).Ticks;
+                SaveSession(session);
+                onResult?.Invoke(true);
+            }
+            catch
+            {
+                onResult?.Invoke(false);
+            }
+        }
+    }
+
+    // ───────────── 本機遊戲資料套用與清理 ─────────────
+
+    CloudSaveEnvelope BuildCurrentEnvelope()
+    {
+        long nowTicks = DateTime.UtcNow.Ticks;
+        if (localUpdatedUtcTicks > nowTicks) nowTicks = localUpdatedUtcTicks;
+        return new CloudSaveEnvelope
+        {
+            schemaVersion = 1,
+            googleSub = session != null ? session.sub : "",
+            updatedUtcTicks = nowTicks,
+            updatedIso = new DateTime(nowTicks, DateTimeKind.Utc).ToString("o"),
+            data = saveCode.Collect()
+        };
+    }
+
+    void ApplyEnvelopeToLiveLocal(CloudSaveEnvelope envelope)
+    {
+        if (envelope == null || envelope.data == null) return;
+        isApplyingCloudData = true;
+        try
+        {
+            saveCode.SaveData d = envelope.data;
+            InfinitePracticeMode.ClearOutdoorHunt();
+            createMonster.monstersPos.Clear();
+
+            CustomQuestionBankStore.ReplacePersistentDataJson(d.customQuestions ?? "");
+            PlayerPrefs.SetInt(InfinitePracticeMode.CoinSaveKey, Mathf.Max(0, d.coins));
+            PlayerPrefs.SetString("question_subjects", string.IsNullOrWhiteSpace(d.subjectSelection) ? "全部科目" : d.subjectSelection);
+            PlayerPrefs.SetString("question_subject", string.IsNullOrWhiteSpace(d.legacySubjectSelection) ? (d.subjectSelection ?? "全部科目") : d.legacySubjectSelection);
+            PlayerPrefs.SetString("monster_dex", d.dex ?? "");
+            PlayerPrefs.SetString("question_history", d.history ?? "");
+            PlayerPrefs.SetString("backpack_monsters", d.backpack ?? "");
+            PlayerPrefs.SetString(petSystem.SaveKey, d.pet ?? "");
+
+            if (!string.IsNullOrWhiteSpace(d.nickname))
+                PlayerNickname.TrySave(d.nickname, out _);
+            else
+                PlayerNickname.Clear();
+
+            PlayerPrefs.Save();
+            backpack.ReloadFromPrefs();
+            questionHistory.ReloadFromPrefs();
+            monsterBook.ReloadFromPrefs();
+            petSystem.ReloadFromPrefs();
+            homeSubjectSelector.ResetForPlayerDataClear();
+            startScreen.ClearPlayerInputs();
+        }
+        finally
+        {
+            isApplyingCloudData = false;
+        }
+    }
+
+    void ResetActiveLocalGameData()
+    {
+        isApplyingCloudData = true;
+        try
+        {
+            CustomQuestionBankStore.ClearForPlayerReset();
+            InfinitePracticeMode.ClearOutdoorHunt();
+            foreach (string key in LiveGamePrefKeys)
+                PlayerPrefs.DeleteKey(key);
+            PlayerPrefs.Save();
+
+            PlayerNickname.NotifyCleared();
+            homeSubjectSelector.ResetForPlayerDataClear();
+            backpack.ReloadFromPrefs();
+            questionHistory.ReloadFromPrefs();
+            monsterBook.ReloadFromPrefs();
+            petSystem.ReloadFromPrefs();
+            createMonster.monstersPos.Clear();
+            startScreen.ClearPlayerInputs();
+        }
+        finally
+        {
+            isApplyingCloudData = false;
+        }
+    }
+
+    static bool HasMeaningfulLiveLocalData()
+    {
+        if (!string.IsNullOrEmpty(PlayerNickname.Current)) return true;
+        if (!string.IsNullOrEmpty(PlayerPrefs.GetString("monster_dex", ""))) return true;
+        if (!string.IsNullOrEmpty(PlayerPrefs.GetString("question_history", ""))) return true;
+        if (!string.IsNullOrEmpty(PlayerPrefs.GetString("backpack_monsters", ""))) return true;
+        if (PlayerPrefs.HasKey(InfinitePracticeMode.CoinSaveKey) &&
+            PlayerPrefs.GetInt(InfinitePracticeMode.CoinSaveKey, 1000) != 1000) return true;
+        try
+        {
+            string customJson = CustomQuestionBankStore.ReadPersistentDataJson();
+            if (CustomQuestionBankStore.CountPersistentQuestions(customJson) > 0) return true;
+        }
+        catch { }
+        return false;
+    }
+
+    void SaveCurrentAccountLocalCache()
+    {
+        if (!IsSignedIn) return;
+        SaveProfileSnapshotForSub(session.sub);
+    }
+
+    void SaveProfileSnapshotForSub(string sub)
+    {
+        if (string.IsNullOrWhiteSpace(sub)) return;
+        try
+        {
+            CloudSaveEnvelope env = BuildCurrentEnvelope();
+            env.googleSub = sub;
+            SaveLocalProfileCache(sub, env);
+        }
+        catch (Exception ex)
+        {
+            Debug.LogWarning("[GoogleAuth] 寫入本機帳號快取失敗：" + ex.Message);
+        }
+    }
+
+    // ───────────── 檔案／Prefs 持久化 ─────────────
+
+    static string AccountsDir => Path.Combine(Application.persistentDataPath, "google_accounts");
+    static string SessionFilePath => Path.Combine(AccountsDir, "session.dat");
+    static string ActiveOwnerFilePath => Path.Combine(AccountsDir, "active_owner.txt");
+
+    static string ProfileCachePath(string sub) =>
+        Path.Combine(AccountsDir, "profile_" + ShortHash(sub) + ".json");
+
+    void SaveSession(GoogleUserSession s)
+    {
+        if (s == null) return;
+        string json = JsonConvert.SerializeObject(s);
+        string encrypted = GeminiKeyEncryption.Encrypt(json, SessionEncryptionPassphrase);
+#if UNITY_WEBGL && !UNITY_EDITOR
+        PlayerPrefs.SetString(WebSessionPrefsKey, encrypted);
+        PlayerPrefs.Save();
+#else
+        Directory.CreateDirectory(AccountsDir);
+        File.WriteAllText(SessionFilePath, encrypted, new UTF8Encoding(false));
+#endif
+    }
+
+    GoogleUserSession LoadSavedSession()
+    {
+        try
+        {
+            string encrypted;
+#if UNITY_WEBGL && !UNITY_EDITOR
+            encrypted = PlayerPrefs.GetString(WebSessionPrefsKey, "");
+#else
+            if (!File.Exists(SessionFilePath)) return null;
+            encrypted = File.ReadAllText(SessionFilePath, Encoding.UTF8);
+#endif
+            if (string.IsNullOrWhiteSpace(encrypted)) return null;
+            string json = DecryptWithPassphrase(encrypted, SessionEncryptionPassphrase);
+            if (string.IsNullOrWhiteSpace(json)) return null;
+            return JsonConvert.DeserializeObject<GoogleUserSession>(json);
+        }
+        catch (Exception ex)
+        {
+            Debug.LogWarning("[GoogleAuth] 讀取已儲存的 Google 登入階段失敗：" + ex.Message);
+            return null;
+        }
+    }
+
+    void DeleteSavedSession()
+    {
+#if UNITY_WEBGL && !UNITY_EDITOR
+        PlayerPrefs.DeleteKey(WebSessionPrefsKey);
+        PlayerPrefs.Save();
+#else
+        try { if (File.Exists(SessionFilePath)) File.Delete(SessionFilePath); } catch { }
+#endif
+    }
+
+    void SaveLocalProfileCache(string sub, CloudSaveEnvelope envelope)
+    {
+        if (string.IsNullOrWhiteSpace(sub) || envelope == null) return;
+        string json = JsonConvert.SerializeObject(envelope);
+#if UNITY_WEBGL && !UNITY_EDITOR
+        PlayerPrefs.SetString(WebProfilePrefix + ShortHash(sub), json);
+        PlayerPrefs.Save();
+#else
+        Directory.CreateDirectory(AccountsDir);
+        File.WriteAllText(ProfileCachePath(sub), json, new UTF8Encoding(false));
+#endif
+    }
+
+    CloudSaveEnvelope LoadLocalProfileCache(string sub)
+    {
+        if (string.IsNullOrWhiteSpace(sub)) return null;
+        try
+        {
+            string json;
+#if UNITY_WEBGL && !UNITY_EDITOR
+            json = PlayerPrefs.GetString(WebProfilePrefix + ShortHash(sub), "");
+#else
+            string path = ProfileCachePath(sub);
+            if (!File.Exists(path)) return null;
+            json = File.ReadAllText(path, Encoding.UTF8);
+#endif
+            if (string.IsNullOrWhiteSpace(json)) return null;
+            return JsonConvert.DeserializeObject<CloudSaveEnvelope>(json);
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    string ReadActiveOwnerSub()
+    {
+#if UNITY_WEBGL && !UNITY_EDITOR
+        return PlayerPrefs.GetString(WebOwnerPrefsKey, "");
+#else
+        try { return File.Exists(ActiveOwnerFilePath) ? File.ReadAllText(ActiveOwnerFilePath, Encoding.UTF8).Trim() : ""; }
+        catch { return ""; }
+#endif
+    }
+
+    void WriteActiveOwnerSub(string sub)
+    {
+#if UNITY_WEBGL && !UNITY_EDITOR
+        if (string.IsNullOrWhiteSpace(sub)) PlayerPrefs.DeleteKey(WebOwnerPrefsKey);
+        else PlayerPrefs.SetString(WebOwnerPrefsKey, sub.Trim());
+        PlayerPrefs.Save();
+#else
+        try
+        {
+            Directory.CreateDirectory(AccountsDir);
+            File.WriteAllText(ActiveOwnerFilePath, (sub ?? "").Trim(), new UTF8Encoding(false));
+        }
+        catch { }
+#endif
+    }
+
+    // ───────────── 工具方法 ─────────────
+
+    void HandleAuthFailure(string message)
+    {
+        StopLoopbackListener();
+        ClearPendingAuth();
+        isSigningIn = false;
+        errorMessage = message ?? "Google 登入失敗。";
+        statusMessage = "";
+        NotifyStateChanged();
+    }
+
+    void ClearQueuedCallbacks()
+    {
+        lock (callbackLock)
+        {
+            queuedRedirectUrl = null;
+            queuedRedirectError = null;
+        }
+    }
+
+    void ClearPendingAuth()
+    {
+        pendingCodeVerifier = null;
+        pendingState = null;
+        pendingRedirectUri = null;
+        pendingClientId = null;
+        pendingClientSecret = null;
+    }
+
+    void StopLoopbackListener()
+    {
+#if UNITY_EDITOR || UNITY_STANDALONE
+        try { loopbackCts?.Cancel(); } catch { }
+        try { loopbackCts?.Dispose(); } catch { }
+        loopbackCts = null;
+        try { loopbackListener?.Stop(); } catch { }
+        try { loopbackListener?.Close(); } catch { }
+        loopbackListener = null;
+#endif
+    }
+
+    static string BuildAuthorizationUrl(string clientId, string redirectUri, string codeChallenge, string state, bool forceAccountChooser)
+    {
+        var sb = new StringBuilder(AuthEndpoint);
+        sb.Append("?client_id=").Append(Uri.EscapeDataString(clientId));
+        sb.Append("&redirect_uri=").Append(Uri.EscapeDataString(redirectUri));
+        sb.Append("&response_type=code");
+        sb.Append("&scope=").Append(Uri.EscapeDataString(OAuthScopes));
+        sb.Append("&code_challenge=").Append(Uri.EscapeDataString(codeChallenge));
+        sb.Append("&code_challenge_method=S256");
+        sb.Append("&state=").Append(Uri.EscapeDataString(state));
+        sb.Append("&access_type=offline");
+        sb.Append("&prompt=").Append(Uri.EscapeDataString(forceAccountChooser ? "select_account consent" : "consent"));
+        return sb.ToString();
+    }
+
+#if UNITY_EDITOR || UNITY_STANDALONE
+    static int GetFreeLoopbackPort()
+    {
+        var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        int port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        listener.Stop();
+        return port;
+    }
+#endif
+
+    static string GenerateRandomUrlSafeToken(int byteCount)
+    {
+        byte[] bytes = new byte[byteCount];
+        using (var rng = RandomNumberGenerator.Create())
+            rng.GetBytes(bytes);
+        return Base64UrlEncode(bytes);
+    }
+
+    static string ComputeSha256Base64Url(string input)
+    {
+        using (var sha = SHA256.Create())
+            return Base64UrlEncode(sha.ComputeHash(Encoding.ASCII.GetBytes(input)));
+    }
+
+    static string Base64UrlEncode(byte[] data)
+    {
+        return Convert.ToBase64String(data).Replace('+', '-').Replace('/', '_').TrimEnd('=');
+    }
+
+    static string ShortHash(string value)
+    {
+        using (var sha = SHA256.Create())
+        {
+            byte[] hash = sha.ComputeHash(Encoding.UTF8.GetBytes(value ?? ""));
+            var sb = new StringBuilder(16);
+            for (int i = 0; i < 8; i++) sb.Append(hash[i].ToString("x2"));
+            return sb.ToString();
+        }
+    }
+
+    static Dictionary<string, string> ParseQueryString(string url)
+    {
+        var dict = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        if (string.IsNullOrWhiteSpace(url)) return dict;
+        int q = url.IndexOf('?');
+        if (q < 0 || q >= url.Length - 1) return dict;
+        string query = url.Substring(q + 1);
+        int hash = query.IndexOf('#');
+        if (hash >= 0) query = query.Substring(0, hash);
+
+        foreach (string pair in query.Split(new[] { '&' }, StringSplitOptions.RemoveEmptyEntries))
+        {
+            int eq = pair.IndexOf('=');
+            if (eq <= 0) continue;
+            string k = Uri.UnescapeDataString(pair.Substring(0, eq).Replace('+', ' '));
+            string v = Uri.UnescapeDataString(pair.Substring(eq + 1).Replace('+', ' '));
+            dict[k] = v;
+        }
+        return dict;
+    }
+
+    static string ExtractOAuthError(string responseText)
+    {
+        if (string.IsNullOrWhiteSpace(responseText)) return null;
+        try
+        {
+            JObject obj = JObject.Parse(responseText);
+            string desc = obj["error_description"]?.ToString();
+            string err = obj["error"]?.ToString();
+            if (!string.IsNullOrWhiteSpace(desc)) return desc;
+            if (!string.IsNullOrWhiteSpace(err)) return err;
+        }
+        catch { }
+        return null;
+    }
+
+    static string DecryptWithPassphrase(string encoded, string passphrase)
+    {
+        return GeminiKeyEncryption.Decrypt(encoded, passphrase);
+    }
+
+    static void NotifyStateChanged()
+    {
+        StateChanged?.Invoke();
+    }
+}

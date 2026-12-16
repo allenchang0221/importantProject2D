@@ -34,11 +34,16 @@ public static class GeminiKeyEncryption
 
     public static string Decrypt(string encoded)
     {
+        string passphrase = Environment.GetEnvironmentVariable(PassphraseVariable);
+        if (string.IsNullOrEmpty(passphrase)) passphrase = ProductPassphrase;
+        return Decrypt(encoded, passphrase);
+    }
+
+    public static string Decrypt(string encoded, string passphrase)
+    {
         if (string.IsNullOrWhiteSpace(encoded)) return null;
         encoded = encoded.Trim();
         if (!encoded.StartsWith(Prefix, StringComparison.Ordinal)) return null;
-        string passphrase = Environment.GetEnvironmentVariable(PassphraseVariable);
-        if (string.IsNullOrEmpty(passphrase)) passphrase = ProductPassphrase;
         if (string.IsNullOrEmpty(passphrase)) return null;
         byte[] all = Convert.FromBase64String(encoded.Substring(Prefix.Length));
         if (all.Length <= SaltSize + IvSize + MacSize) return null;

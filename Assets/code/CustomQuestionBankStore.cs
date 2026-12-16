@@ -96,6 +96,26 @@ public static class CustomQuestionBankStore
         MergeQuestions(JsonUtility.FromJson<Wrapper>(json).questions, out _, out _);
     }
 
+    /// <summary>以雲端或帳號存檔完整替換本機自訂題庫，避免不同 Google 帳號的題庫互相殘留。</summary>
+    public static void ReplacePersistentDataJson(string json)
+    {
+        if (!IsValidPersistentDataJson(json))
+            throw new InvalidDataException("雲端存檔中的自訂題庫資料格式不正確。");
+
+        string path = PersistentPath;
+        if (string.IsNullOrWhiteSpace(json))
+        {
+            if (File.Exists(path)) File.Delete(path);
+        }
+        else
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(path));
+            File.WriteAllText(path, json, new UTF8Encoding(false));
+        }
+        QuestionBank.ClearLanQuestions();
+        QuestionBank.Reload();
+    }
+
     // 只合併目前玩家實際保存的題目，避免把暫時載入的其他題庫寫入存檔。
     static void MergeQuestions(IEnumerable<QuestionBank.Question> incoming, out int added, out int updated)
     {
@@ -123,6 +143,7 @@ public static class CustomQuestionBankStore
         Directory.CreateDirectory(Path.GetDirectoryName(path));
         File.WriteAllText(path, JsonUtility.ToJson(new Wrapper { questions = byId.Values.ToArray() }, true), new UTF8Encoding(false));
         QuestionBank.Reload();
+        GoogleAccountManager.NotifyLocalDataChanged();
     }
 
     public static string GetBankId(string bankName)

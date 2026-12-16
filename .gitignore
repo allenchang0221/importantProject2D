@@ -80,3 +80,12 @@ gemini_key.local.txt
 !gemini_key.enc
 /[Aa]ssets/[Rr]esources/gemini_cfg.bytes
 /[Aa]ssets/[Rr]esources/gemini_cfg.bytes.meta
+
+# Google OAuth plaintext overrides & transient build-time bundle (never commit)
+google_auth.local.json
+/[Aa]ssets/[Rr]esources/google_auth_config.json
+/[Aa]ssets/[Rr]esources/google_auth_config.json.meta
+/[Aa]ssets/[Rr]esources/google_auth_cfg.bytes
+/[Aa]ssets/[Rr]esources/google_auth_cfg.bytes.meta
+# Encrypted Google OAuth config is intentionally versioned for cross-device sync.
+!google_auth.enc

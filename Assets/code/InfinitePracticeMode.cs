@@ -269,6 +269,7 @@ public sealed class InfinitePracticeMode : MonoBehaviour, IJoyConBackHandler
         if (amount < 0 || Coins < amount) return false;
         PlayerPrefs.SetInt(CoinSaveKey, Coins - amount);
         PlayerPrefs.Save();
+        GoogleAccountManager.NotifyLocalDataChanged();
         if (instance != null)
         {
             instance.lastRewardMessage = null;
@@ -283,6 +284,7 @@ public sealed class InfinitePracticeMode : MonoBehaviour, IJoyConBackHandler
         long total = (long)Coins + amount;
         PlayerPrefs.SetInt(CoinSaveKey, total > int.MaxValue ? int.MaxValue : (int)total);
         PlayerPrefs.Save();
+        GoogleAccountManager.NotifyLocalDataChanged();
         if (instance != null)
         {
             instance.lastRewardMessage = null;
@@ -298,6 +300,7 @@ public sealed class InfinitePracticeMode : MonoBehaviour, IJoyConBackHandler
         int nextBalance = adjusted < 0 ? 0 : adjusted > int.MaxValue ? int.MaxValue : (int)adjusted;
         PlayerPrefs.SetInt(CoinSaveKey, nextBalance);
         PlayerPrefs.Save();
+        GoogleAccountManager.NotifyLocalDataChanged();
         if (instance != null)
         {
             string result = isCorrect ? "答對 +100"
@@ -415,14 +418,14 @@ public sealed class InfinitePracticeMode : MonoBehaviour, IJoyConBackHandler
     {
         statueEllipsisRect = NewRect("StatueEllipsis", root);
         statueEllipsisRect.anchorMin = statueEllipsisRect.anchorMax = statueEllipsisRect.pivot = new Vector2(0.5f, 0.5f);
-        statueEllipsisRect.sizeDelta = new Vector2(110f, 42f);
+        statueEllipsisRect.sizeDelta = new Vector2(156f, 48f);
         Image image = statueEllipsisRect.gameObject.AddComponent<Image>();
         image.color = new Color32(54, 36, 24, 250);
         image.raycastTarget = false;
         Outline outline = statueEllipsisRect.gameObject.AddComponent<Outline>();
         outline.effectColor = new Color32(199, 139, 62, 255);
         outline.effectDistance = new Vector2(3f, -3f);
-        Text label = NewText(statueEllipsisRect, "...", 24, TextAnchor.MiddleCenter, new Color32(221, 175, 109, 255));
+        Text label = NewText(statueEllipsisRect, "無限刷題", 24, TextAnchor.MiddleCenter, new Color32(221, 175, 109, 255));
         Stretch(label.rectTransform);
         statueEllipsisGO = statueEllipsisRect.gameObject;
         statueEllipsisGO.SetActive(false);

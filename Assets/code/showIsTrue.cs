@@ -353,20 +353,31 @@ public class showIsTrue : MonoBehaviour, IJoyConBackHandler
 
     string BuildPrompt(bool isCorrect, bool answered)
     {
+        QuestionBank.Question textQuestion = QuestionBank.Get(showImage.currentQuestionName);
+        return BuildExplanationPrompt(
+            textQuestion != null ? QuestionBank.FormatForDisplay(textQuestion) : "",
+            answered ? showImage.ans : 'Z',
+            showImage.correct);
+    }
+
+    public static string BuildExplanationPrompt(string questionText, char answer, char correct)
+    {
+        bool answered = answer != 'Z';
+        bool isCorrect = answered && answer == correct;
         string student = !answered ? "學生沒有作答。"
-            : isCorrect ? "學生選了 " + showImage.ans + "，答對了。"
-            : "學生選了 " + showImage.ans + "，答錯了。";
+            : isCorrect ? "學生選了 " + answer + "，答對了。"
+            : "學生選了 " + answer + "，答錯了。";
 
         return
-            (QuestionBank.Get(showImage.currentQuestionName) != null
-                ? "Question text and options:\n" + QuestionBank.FormatForDisplay(QuestionBank.Get(showImage.currentQuestionName)) + "\n"
+            (!string.IsNullOrWhiteSpace(questionText)
+                ? "Question text and options:\n" + questionText + "\n"
                 : "The attached image contains the question and options.\n") +
-            "正確答案是 " + showImage.correct + "。" + student + "\n\n" +
+            "正確答案是 " + correct + "。" + student + "\n\n" +
             "請用繁體中文（台灣用語），以高職學生看得懂的方式解析：\n" +
             "1. 這題在考什麼觀念\n" +
-            "2. 一步一步的解題過程，說明為什麼答案是 " + showImage.correct + "\n" +
+            "2. 一步一步的解題過程，說明為什麼答案是 " + correct + "\n" +
             (answered && !isCorrect
-                ? "3. 學生選 " + showImage.ans + " 可能是哪裡想錯了\n"
+                ? "3. 學生選 " + answer + " 可能是哪裡想錯了\n"
                 : "3. 一個容易搞錯的地方\n") +
             "\n格式要求：除了下面的圖表區塊以外，不要用 LaTeX、表格或程式碼區塊；公式用純文字寫（例如 V = I × R、10 kΩ）；" +
             "可以用 **粗體** 和條列；文字整體約 250～400 字。\n\n" +
@@ -393,7 +404,7 @@ public class showIsTrue : MonoBehaviour, IJoyConBackHandler
 
     // ---------------- 解析內容 ----------------
 
-    static readonly Regex ChartBlock = new Regex(@"```[ \t]*(?:chart|json)[ \t]*\r?\n?([\s\S]*?)```", RegexOptions.IgnoreCase);
+    public static readonly Regex ChartBlock = new Regex(@"```[ \t]*(?:chart|json)[ \t]*\r?\n?([\s\S]*?)```", RegexOptions.IgnoreCase);
 
     void ShowStatus(string richText)
     {
@@ -406,6 +417,7 @@ public class showIsTrue : MonoBehaviour, IJoyConBackHandler
 
     void ShowExplanation(string markdown)
     {
+        questionHistory.CacheExplanation(showImage.currentQuestionName, showImage.ans, showImage.correct, markdown);
         ClearBlocks();
         if (explanationText == null) return;
 

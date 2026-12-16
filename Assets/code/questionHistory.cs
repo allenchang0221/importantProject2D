@@ -1,8 +1,11 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using System.Text;
+using System.Text.RegularExpressions;
+using TMPro;
 using UnityEngine;
 using UnityEngine.Events;
 using UnityEngine.EventSystems;
@@ -62,8 +65,27 @@ public class questionHistory : MonoBehaviour, IJoyConBackHandler
         }
     }
 
+    static readonly Dictionary<string, string> explanationCache = new Dictionary<string, string>();
+
     /// <summary>重新從 PlayerPrefs 讀取（還原存檔代碼後呼叫）</summary>
-    public static void ReloadFromPrefs() { records = null; }
+    public static void ReloadFromPrefs()
+    {
+        records = null;
+        explanationCache.Clear();
+    }
+
+    /// <summary>快取同一題的 AI 解析，讓做題紀錄重複檢視時不必再次請求。</summary>
+    public static void CacheExplanation(string question, char answer, char correct, string markdown, string questionText = "")
+    {
+        if (string.IsNullOrEmpty(question) || string.IsNullOrWhiteSpace(markdown)) return;
+        explanationCache[ExplanationCacheKey(question, answer, correct, questionText)] = markdown;
+    }
+
+    static string ExplanationCacheKey(Record record) =>
+        record == null ? "" : ExplanationCacheKey(record.question, record.answer, record.correct, record.questionText);
+
+    static string ExplanationCacheKey(string question, char answer, char correct, string questionText) =>
+        (question ?? "") + "\t" + answer + "\t" + correct + "\t" + (questionText ?? "");
 
     public static List<Record> GetRecentRecords(int count)
     {
@@ -89,6 +111,7 @@ public class questionHistory : MonoBehaviour, IJoyConBackHandler
                                         r.time.Ticks.ToString(CultureInfo.InvariantCulture) + "\t" + EncodeOptionalField(r.questionText) + "\t" + EncodeOptionalField(r.figureUrl));
         PlayerPrefs.SetString(SaveKey, string.Join("\n", lines));
         PlayerPrefs.Save();
+        GoogleAccountManager.NotifyLocalDataChanged();
     }
 
     static string EncodeOptionalField(string value)
@@ -130,26 +153,38 @@ public class questionHistory : MonoBehaviour, IJoyConBackHandler
     static readonly Color Bad = new Color(0.76f, 0.31f, 0.22f, 1f);
     static readonly Color Warn = new Color(0.86f, 0.61f, 0.22f, 1f);
 
+    static readonly Color ExplanationCardBg = new Color(0.24f, 0.15f, 0.09f, 0.98f);
+    static readonly Color ExplanationChartBg = new Color32(58, 38, 23, 255);
+
     Font font;
-    GameObject canvasGO, openButtonGO, panelGO, detailGO;
+    aiFeedBack gemini;
+    GameObject canvasGO, openButtonGO, panelGO, detailGO, detailZoomGO;
     GameObject accuracyChartGO, accuracyEmptyGO;
     RectTransform listContent;
-    ScrollRect scroll;
-    Text summaryText, emptyText, detailTitle, detailInfo, detailAnswer, detailMissing, accuracyEmpty, accuracyTitle, accuracyUnit;
+    ScrollRect scroll, detailExplanationScroll;
+    Text summaryText, emptyText, detailTitle, detailInfo, detailAnswer, detailHint, accuracyEmpty, accuracyTitle, accuracyUnit;
     Text detailFigureStatus;
-    RawImage detailImage, detailFigure;
+    TextMeshProUGUI detailMissing, detailExplanationText;
+    RawImage detailImage, detailFigure, detailZoomImage;
+    Button detailZoomButton;
+    LayoutElement detailExplanationAction;
     UIChart accuracyChart;
-    RectTransform detailImageArea;
+    RectTransform detailImageArea, detailExplanationContent;
+    Texture2D detailZoomTexture;
     Record showingDetailRecord;
+    Coroutine figureCoroutine, explanationCoroutine;
+    int detailRequestId;
     readonly List<GameObject> rows = new List<GameObject>();
+    readonly List<GameObject> detailExplanationBlocks = new List<GameObject>();
 
     public bool IsJoyConBackAvailable => canvasGO != null && canvasGO.activeInHierarchy &&
-        ((panelGO != null && panelGO.activeSelf) || (detailGO != null && detailGO.activeSelf));
+        ((panelGO != null && panelGO.activeSelf) || (detailGO != null && detailGO.activeSelf) || (detailZoomGO != null && detailZoomGO.activeSelf));
     public int JoyConBackPriority => canvasGO != null && canvasGO.GetComponent<Canvas>() != null ? canvasGO.GetComponent<Canvas>().sortingOrder : 0;
     public bool HandleJoyConBack()
     {
         if (!IsJoyConBackAvailable) return false;
-        if (detailGO != null && detailGO.activeSelf) detailGO.SetActive(false);
+        if (detailZoomGO != null && detailZoomGO.activeSelf) CloseDetailZoom();
+        else if (detailGO != null && detailGO.activeSelf) CloseDetail();
         else ClosePanel();
         return true;
     }
@@ -157,6 +192,7 @@ public class questionHistory : MonoBehaviour, IJoyConBackHandler
     void Awake()
     {
         font = retroPixelTypography.LoadFont();
+        gemini = gameObject.AddComponent<aiFeedBack>();
         BuildUI();
         SceneManager.sceneLoaded += OnSceneLoaded;
         OnSceneLoaded(SceneManager.GetActiveScene(), LoadSceneMode.Single);
@@ -181,7 +217,8 @@ public class questionHistory : MonoBehaviour, IJoyConBackHandler
         if (!canvasGO.activeSelf || !panelGO.activeSelf) return;
         if (Input.GetKeyDown(KeyCode.Escape))
         {
-            if (detailGO.activeSelf) detailGO.SetActive(false);
+            if (detailZoomGO != null && detailZoomGO.activeSelf) CloseDetailZoom();
+            else if (detailGO.activeSelf) CloseDetail();
             else ClosePanel();
         }
     }
@@ -190,7 +227,7 @@ public class questionHistory : MonoBehaviour, IJoyConBackHandler
     {
         uiLayoutFix.BringToFront(canvasGO, true);   // 開著的視窗蓋在其他按鈕上面
         panelGO.SetActive(true);
-        detailGO.SetActive(false);
+        CloseDetail();
         openButtonGO.SetActive(false);
         RebuildList();
     }
@@ -198,9 +235,34 @@ public class questionHistory : MonoBehaviour, IJoyConBackHandler
     void ClosePanel()
     {
         uiLayoutFix.BringToFront(canvasGO, false);   // 開著的視窗蓋在其他按鈕上面
+        CloseDetail();
         if (panelGO != null) panelGO.SetActive(false);
-        if (detailGO != null) detailGO.SetActive(false);
         if (openButtonGO != null) openButtonGO.SetActive(true);
+    }
+
+    void CloseDetail()
+    {
+        detailRequestId++;
+        if (figureCoroutine != null) { StopCoroutine(figureCoroutine); figureCoroutine = null; }
+        if (explanationCoroutine != null) { StopCoroutine(explanationCoroutine); explanationCoroutine = null; }
+        showingDetailRecord = null;
+        detailZoomTexture = null;
+        CloseDetailZoom();
+        if (detailGO != null) detailGO.SetActive(false);
+    }
+
+    void OpenDetailZoom()
+    {
+        if (detailZoomGO == null || detailZoomImage == null || detailZoomTexture == null) return;
+        detailZoomImage.texture = detailZoomTexture;
+        detailZoomGO.SetActive(true);
+        Canvas.ForceUpdateCanvases();
+        UIFit.FitRawImage(detailZoomImage, detailZoomTexture, 2.2f);
+    }
+
+    void CloseDetailZoom()
+    {
+        if (detailZoomGO != null) detailZoomGO.SetActive(false);
     }
 
     // ───────────── 列表 ─────────────
@@ -320,6 +382,11 @@ public class questionHistory : MonoBehaviour, IJoyConBackHandler
     // ───────────── 詳細 ─────────────
     void ShowDetail(Record r, int number)
     {
+        detailRequestId++;
+        if (figureCoroutine != null) { StopCoroutine(figureCoroutine); figureCoroutine = null; }
+        if (explanationCoroutine != null) { StopCoroutine(explanationCoroutine); explanationCoroutine = null; }
+        CloseDetailZoom();
+
         detailTitle.text = "第 " + number + " 題紀錄";
         detailInfo.text = showImage.DescribeQuestion(r.question) + "　　<color=#" + ColorUtility.ToHtmlStringRGB(TextDim) + ">" +
                           r.time.ToString("yyyy/MM/dd HH:mm") + "</color>";
@@ -351,66 +418,308 @@ public class questionHistory : MonoBehaviour, IJoyConBackHandler
         detailFigureStatus.gameObject.SetActive(hasFigure && figure == null);
         if (hasFigure)
         {
-            detailMissing.rectTransform.anchorMin = new Vector2(0f, 0f);
-            detailMissing.rectTransform.anchorMax = new Vector2(0.60f, 1f);
-            detailMissing.rectTransform.offsetMin = new Vector2(36f, 28f);
-            detailMissing.rectTransform.offsetMax = new Vector2(-10f, -28f);
+            detailMissing.rectTransform.anchorMin = new Vector2(0f, 0.42f);
+            detailMissing.rectTransform.anchorMax = Vector2.one;
+            detailMissing.rectTransform.offsetMin = new Vector2(28f, 12f);
+            detailMissing.rectTransform.offsetMax = new Vector2(-28f, -24f);
             detailFigureStatus.text = "圖片載入中…";
         }
         else
         {
             detailMissing.rectTransform.anchorMin = Vector2.zero;
             detailMissing.rectTransform.anchorMax = Vector2.one;
-            detailMissing.rectTransform.offsetMin = Vector2.zero;
-            detailMissing.rectTransform.offsetMax = Vector2.zero;
+            detailMissing.rectTransform.offsetMin = new Vector2(28f, 24f);
+            detailMissing.rectTransform.offsetMax = new Vector2(-28f, -24f);
         }
         if (tex == null && !string.IsNullOrWhiteSpace(questionBody))
         {
             detailMissing.text = questionBody;
-            detailMissing.fontSize = 30;
-            detailMissing.alignment = TextAnchor.UpperLeft;
+            detailMissing.enableAutoSizing = true;
+            detailMissing.fontSizeMin = 16f;
+            detailMissing.fontSizeMax = 28f;
+            detailMissing.fontSize = 28f;
+            detailMissing.alignment = TextAlignmentOptions.TopLeft;
             detailMissing.color = new Color32(67, 48, 34, 255);
         }
         else if (tex == null)
         {
             detailMissing.text = "這題的圖片已經從題庫移除";
-            detailMissing.fontSize = 34;
-            detailMissing.alignment = TextAnchor.MiddleCenter;
+            detailMissing.enableAutoSizing = false;
+            detailMissing.fontSize = 32f;
+            detailMissing.alignment = TextAlignmentOptions.Center;
             detailMissing.color = new Color(0.4f, 0.4f, 0.45f, 1f);
-            detailMissing.rectTransform.offsetMin = Vector2.zero;
-            detailMissing.rectTransform.offsetMax = Vector2.zero;
+            detailMissing.rectTransform.offsetMin = new Vector2(24f, 24f);
+            detailMissing.rectTransform.offsetMax = new Vector2(-24f, -24f);
         }
 
+        UpdateDetailZoomTarget(tex != null ? tex : figure);
+
         detailGO.SetActive(true);
+        Canvas.ForceUpdateCanvases();
+
+        string cachedExplanation;
+        if (explanationCache.TryGetValue(ExplanationCacheKey(r), out cachedExplanation) &&
+            !string.IsNullOrWhiteSpace(cachedExplanation))
+        {
+            if (detailExplanationAction != null) detailExplanationAction.gameObject.SetActive(false);
+            ShowDetailExplanation(cachedExplanation);
+        }
+        else
+        {
+            ResetDetailExplanationPrompt();
+        }
+
         if (tex != null)
         {
-            Canvas.ForceUpdateCanvases();
-            UIFit.FitRawImage(detailImage, tex, 2.2f);
+            UIFit.FitRawImage(detailImage, tex, 1.6f);
         }
         else if (figure != null)
         {
-            Canvas.ForceUpdateCanvases();
-            UIFit.FitRawImage(detailFigure, figure, 2.2f);
+            UIFit.FitRawImage(detailFigure, figure, 1.6f);
         }
         else if (hasFigure)
         {
-            StartCoroutine(LoadHistoryFigure(figureUrl, r));
+            figureCoroutine = StartCoroutine(LoadHistoryFigure(figureUrl, r, detailRequestId));
         }
     }
 
-    System.Collections.IEnumerator LoadHistoryFigure(string url, Record record)
+    void UpdateDetailZoomTarget(Texture2D texture)
+    {
+        detailZoomTexture = texture;
+        bool canZoom = texture != null;
+        if (detailZoomButton != null) detailZoomButton.interactable = canZoom;
+        if (detailHint != null)
+            detailHint.text = canZoom
+                ? "點左側題目可放大　·　點視窗外部或按 Esc 關閉"
+                : "點視窗外部或按 Esc 關閉";
+    }
+
+    IEnumerator LoadHistoryFigure(string url, Record record, int requestId)
     {
         yield return QuestionBank.LoadRemoteFigure(url, loaded =>
         {
-            if (loaded == null || showingDetailRecord != record || detailGO == null || !detailGO.activeSelf) return;
+            if (loaded == null || requestId != detailRequestId || showingDetailRecord != record || detailGO == null || !detailGO.activeSelf) return;
             detailFigure.texture = loaded;
             detailFigure.gameObject.SetActive(true);
             detailFigureStatus.gameObject.SetActive(false);
+            UpdateDetailZoomTarget(loaded);
             Canvas.ForceUpdateCanvases();
-            UIFit.FitRawImage(detailFigure, loaded, 2.2f);
+            UIFit.FitRawImage(detailFigure, loaded, 1.6f);
         });
-        if (showingDetailRecord == record && detailFigureStatus != null && detailFigureStatus.gameObject.activeSelf)
+        if (requestId == detailRequestId && showingDetailRecord == record && detailFigureStatus != null && detailFigureStatus.gameObject.activeSelf)
             detailFigureStatus.text = "圖片無法載入";
+        if (requestId == detailRequestId) figureCoroutine = null;
+    }
+
+    // ───────────── 右側 AI 解析 ─────────────
+    void ResetDetailExplanationPrompt()
+    {
+        ClearDetailExplanationBlocks();
+        if (detailExplanationText != null)
+        {
+            detailExplanationText.text = "";
+            detailExplanationText.gameObject.SetActive(false);
+        }
+        if (detailExplanationAction != null)
+        {
+            float viewportHeight = detailExplanationScroll != null && detailExplanationScroll.viewport != null
+                ? detailExplanationScroll.viewport.rect.height
+                : 0f;
+            detailExplanationAction.preferredHeight = viewportHeight > 140f ? Mathf.Max(104f, viewportHeight - 40f) : 520f;
+            detailExplanationAction.gameObject.SetActive(true);
+        }
+        ScrollDetailExplanationToTop();
+    }
+
+    void RequestDetailExplanation()
+    {
+        if (showingDetailRecord == null || detailGO == null || !detailGO.activeSelf) return;
+        if (explanationCoroutine != null) return;
+
+        if (detailExplanationAction != null) detailExplanationAction.gameObject.SetActive(false);
+        Record record = showingDetailRecord;
+        int requestId = detailRequestId;
+        explanationCoroutine = StartCoroutine(RunDetailExplanation(record, requestId));
+    }
+
+    IEnumerator RunDetailExplanation(Record record, int requestId)
+    {
+        if (gemini == null) gemini = gameObject.AddComponent<aiFeedBack>();
+
+        ShowDetailExplanationStatus("<color=#94A3B8>Gemini 解析中…</color>");
+        yield return null;
+        if (requestId != detailRequestId || showingDetailRecord != record || detailGO == null || !detailGO.activeSelf)
+        {
+            if (requestId == detailRequestId) explanationCoroutine = null;
+            yield break;
+        }
+
+        Texture2D tex = Resources.Load<Texture2D>("electronic/" + record.question);
+        QuestionBank.Question textQuestion = QuestionBank.Get(record.question);
+        string questionBody = !string.IsNullOrWhiteSpace(record.questionText)
+            ? record.questionText
+            : textQuestion != null ? QuestionBank.FormatForDisplay(textQuestion) : "";
+        string figureUrl = !string.IsNullOrWhiteSpace(record.figureUrl)
+            ? record.figureUrl
+            : textQuestion != null ? textQuestion.figureUrl : "";
+
+        Texture2D promptFigure = tex;
+        if (promptFigure == null)
+        {
+            promptFigure = !string.IsNullOrWhiteSpace(record.figureUrl)
+                ? QuestionBank.LoadCachedRemoteFigure(figureUrl)
+                : textQuestion != null ? QuestionBank.LoadFigure(textQuestion) ?? QuestionBank.LoadCachedRemoteFigure(figureUrl) : null;
+        }
+        if (promptFigure == null && !string.IsNullOrEmpty(figureUrl))
+        {
+            yield return QuestionBank.LoadRemoteFigure(figureUrl, loaded => promptFigure = loaded);
+            if (requestId != detailRequestId || showingDetailRecord != record || detailGO == null || !detailGO.activeSelf)
+            {
+                if (requestId == detailRequestId) explanationCoroutine = null;
+                yield break;
+            }
+        }
+
+        byte[] jpg = promptFigure != null ? aiFeedBack.EncodeToJpg(promptFigure, gemini.maxImageSide) : null;
+        if (jpg == null && string.IsNullOrWhiteSpace(questionBody))
+        {
+            explanationCoroutine = null;
+            ShowDetailExplanationError("找不到題目圖片或文字，無法產生解析。");
+            yield break;
+        }
+
+        string prompt = showIsTrue.BuildExplanationPrompt(questionBody, record.answer, record.correct);
+        yield return gemini.Explain(
+            prompt,
+            jpg,
+            status =>
+            {
+                if (requestId != detailRequestId || detailGO == null || !detailGO.activeSelf) return;
+                ShowDetailExplanationStatus("<color=#94A3B8>" + aiFeedBack.EscapeRich(status) + "</color>");
+            },
+            result =>
+            {
+                CacheExplanation(record.question, record.answer, record.correct, result, record.questionText);
+                if (requestId != detailRequestId || detailGO == null || !detailGO.activeSelf) return;
+                ShowDetailExplanation(result);
+            },
+            error =>
+            {
+                if (requestId != detailRequestId || detailGO == null || !detailGO.activeSelf) return;
+                ShowDetailExplanationError(error);
+            });
+
+        if (requestId == detailRequestId) explanationCoroutine = null;
+    }
+
+    void ShowDetailExplanationStatus(string richText)
+    {
+        ClearDetailExplanationBlocks();
+        if (detailExplanationText == null) return;
+        detailExplanationText.gameObject.SetActive(true);
+        detailExplanationText.text = richText;
+        ScrollDetailExplanationToTop();
+    }
+
+    void ShowDetailExplanationError(string error)
+    {
+        if (detailExplanationAction != null)
+        {
+            detailExplanationAction.preferredHeight = 104f;
+            detailExplanationAction.gameObject.SetActive(true);
+        }
+        ShowDetailExplanationStatus("<color=#F87171>無法取得解析</color>\n" + aiFeedBack.EscapeRich(error));
+    }
+
+    void ShowDetailExplanation(string markdown)
+    {
+        ClearDetailExplanationBlocks();
+        if (detailExplanationText == null) return;
+
+        bool mainFree = true;
+        bool mainUsed = false;
+        int last = 0;
+        foreach (Match m in showIsTrue.ChartBlock.Matches(markdown))
+        {
+            AddDetailExplanationText(markdown.Substring(last, m.Index - last), ref mainFree, ref mainUsed);
+            ChartSpec spec = ChartSpec.Parse(m.Groups[1].Value);
+            if (spec != null)
+            {
+                detailExplanationBlocks.Add(CreateDetailExplanationChart(spec));
+                mainFree = false;
+            }
+            last = m.Index + m.Length;
+        }
+        string tail = markdown.Substring(last);
+        int open = tail.IndexOf("```");
+        if (open >= 0) tail = tail.Substring(0, open);
+        AddDetailExplanationText(tail, ref mainFree, ref mainUsed);
+
+        detailExplanationText.gameObject.SetActive(mainUsed);
+        ScrollDetailExplanationToTop();
+    }
+
+    void AddDetailExplanationText(string md, ref bool mainFree, ref bool mainUsed)
+    {
+        if (string.IsNullOrWhiteSpace(md)) return;
+        string rich = aiFeedBack.ToRichText(md);
+        if (string.IsNullOrWhiteSpace(rich)) return;
+        if (mainFree)
+        {
+            detailExplanationText.text = rich;
+            mainFree = false;
+            mainUsed = true;
+            return;
+        }
+        TextMeshProUGUI block = Instantiate(detailExplanationText, detailExplanationContent);
+        block.gameObject.SetActive(true);
+        block.text = rich;
+        detailExplanationBlocks.Add(block.gameObject);
+    }
+
+    GameObject CreateDetailExplanationChart(ChartSpec spec)
+    {
+        var go = new GameObject("Chart", typeof(RectTransform));
+        go.layer = detailExplanationContent.gameObject.layer;
+        go.transform.SetParent(detailExplanationContent, false);
+
+        var bg = go.AddComponent<Image>();
+        bg.color = ExplanationChartBg;
+        bg.raycastTarget = false;
+
+        var le = go.AddComponent<LayoutElement>();
+        le.minHeight = 400f;
+        le.preferredHeight = 400f;
+
+        var plot = new GameObject("Plot", typeof(RectTransform));
+        plot.layer = go.layer;
+        var prt = (RectTransform)plot.transform;
+        prt.SetParent(go.transform, false);
+        prt.anchorMin = Vector2.zero;
+        prt.anchorMax = Vector2.one;
+        prt.offsetMin = new Vector2(6f, 6f);
+        prt.offsetMax = new Vector2(-6f, -6f);
+
+        var chart = plot.AddComponent<UIChart>();
+        chart.font = retroPixelTypography.LoadTMPFont();
+        chart.raycastTarget = false;
+        chart.SetSpec(spec);
+        return go;
+    }
+
+    void ClearDetailExplanationBlocks()
+    {
+        foreach (GameObject block in detailExplanationBlocks)
+            if (block != null) Destroy(block);
+        detailExplanationBlocks.Clear();
+    }
+
+    void ScrollDetailExplanationToTop()
+    {
+        if (detailExplanationScroll == null) return;
+        Canvas.ForceUpdateCanvases();
+        if (detailExplanationContent != null) LayoutRebuilder.ForceRebuildLayoutImmediate(detailExplanationContent);
+        detailExplanationScroll.verticalNormalizedPosition = 1f;
     }
 
     // ───────────── 建立 UI ─────────────
@@ -559,7 +868,7 @@ public class questionHistory : MonoBehaviour, IJoyConBackHandler
         dim.gameObject.AddComponent<Image>().color = new Color(0f, 0f, 0f, 0.7f);
         var dimBtn = dim.gameObject.AddComponent<Button>();
         dimBtn.transition = Selectable.Transition.None;
-        dimBtn.onClick.AddListener(() => detailGO.SetActive(false));
+        dimBtn.onClick.AddListener(CloseDetail);
         detailGO = dim.gameObject;
 
         var card = NewUI("card", dim);
@@ -567,33 +876,43 @@ public class questionHistory : MonoBehaviour, IJoyConBackHandler
         card.sizeDelta = new Vector2(1760f, 960f);
         var cardImg = card.gameObject.AddComponent<Image>();
         cardImg.color = PanelBg;
-        cardImg.raycastTarget = false;   // 點卡片任何地方也會關閉，和放大題目的操作一致
+        cardImg.raycastTarget = true;   // 擋住點擊，讓右側解析可捲動與點擊按鈕
         var edge = card.gameObject.AddComponent<Outline>();
         edge.effectColor = Accent;
         edge.effectDistance = new Vector2(3f, -3f);
 
         detailTitle = NewText(card, "", 40, TextAnchor.MiddleLeft, TextMain);
-        Place(detailTitle.rectTransform, 0f, 0.4f, 1f, 1f, 50f, 0f, -80f, -20f);
+        Place(detailTitle.rectTransform, 0f, 0.42f, 1f, 1f, 44f, 0f, -84f, -18f);
 
-        detailInfo = NewText(card, "", 28, TextAnchor.MiddleRight, TextMain);
-        Place(detailInfo.rectTransform, 0.35f, 1f, 1f, 1f, 0f, -50f, -80f, -20f);
+        detailInfo = NewText(card, "", 26, TextAnchor.MiddleRight, TextMain);
+        Place(detailInfo.rectTransform, 0.36f, 1f, 1f, 1f, 0f, -108f, -84f, -18f);
 
-        // 題目卡片用淺色底，讓匯入題庫的文字清楚易讀。
+        var detailClose = NewButton(card, "X", new Color(0.55f, 0.15f, 0.15f, 1f), CloseDetail, 32);
+        var dcrt = (RectTransform)detailClose.transform;
+        dcrt.anchorMin = dcrt.anchorMax = dcrt.pivot = new Vector2(1f, 1f);
+        dcrt.anchoredPosition = new Vector2(-24f, -20f);
+        dcrt.sizeDelta = new Vector2(60f, 60f);
+
+        // 左側：題目卡片（淺色底，點圖片可放大）
         var area = NewUI("imageCard", card);
-        area.anchorMin = new Vector2(0f, 0f); area.anchorMax = new Vector2(1f, 1f);
-        area.offsetMin = new Vector2(40f, 170f); area.offsetMax = new Vector2(-40f, -100f);
+        area.anchorMin = new Vector2(0f, 0f); area.anchorMax = new Vector2(0.46f, 1f);
+        area.offsetMin = new Vector2(40f, 168f); area.offsetMax = new Vector2(-12f, -100f);
         var areaImg = area.gameObject.AddComponent<Image>();
         areaImg.color = new Color32(248, 244, 232, 255);
-        areaImg.raycastTarget = false;
+        detailZoomButton = area.gameObject.AddComponent<Button>();
+        detailZoomButton.targetGraphic = areaImg;
+        detailZoomButton.transition = Selectable.Transition.None;
+        detailZoomButton.onClick.AddListener(OpenDetailZoom);
+
         detailImageArea = NewUI("ImageArea", area);
         Stretch(detailImageArea);
-        detailImageArea.offsetMin = new Vector2(24f, 24f); detailImageArea.offsetMax = new Vector2(-24f, -24f);
+        detailImageArea.offsetMin = new Vector2(20f, 20f); detailImageArea.offsetMax = new Vector2(-20f, -20f);
         detailImage = NewUI("image", detailImageArea).gameObject.AddComponent<RawImage>();
         detailImage.raycastTarget = false;
 
         RectTransform figureFrame = NewUI("SavedFigureArea", detailImageArea);
-        figureFrame.anchorMin = new Vector2(0.62f, 0.04f);
-        figureFrame.anchorMax = new Vector2(0.98f, 0.96f);
+        figureFrame.anchorMin = new Vector2(0.04f, 0.03f);
+        figureFrame.anchorMax = new Vector2(0.96f, 0.40f);
         figureFrame.offsetMin = figureFrame.offsetMax = Vector2.zero;
         RectTransform figureRect = NewUI("SavedFigure", figureFrame);
         Stretch(figureRect);
@@ -603,14 +922,146 @@ public class questionHistory : MonoBehaviour, IJoyConBackHandler
         Stretch(detailFigureStatus.rectTransform);
         detailFigureStatus.gameObject.SetActive(false);
 
-        detailMissing = NewText(area, "這題的圖片已經從題庫移除", 34, TextAnchor.MiddleCenter, new Color(0.4f, 0.4f, 0.45f, 1f));
-        Place(detailMissing.rectTransform, 0f, 1f, 0f, 1f, 0f, 0f);
+        detailMissing = NewTMPText(area, "這題的圖片已經從題庫移除", 32f, TextAlignmentOptions.Center, new Color(0.4f, 0.4f, 0.45f, 1f));
+        detailMissing.lineSpacing = 6f;
+        Place(detailMissing.rectTransform, 0f, 1f, 0f, 1f, 24f, -24f, 24f, -24f);
+
+        // 右側：AI 解析卡片（可捲動，支援特性曲線圖）
+        BuildDetailExplanationPanel(card);
 
         detailAnswer = NewText(card, "", 40, TextAnchor.MiddleCenter, TextMain);
-        Place(detailAnswer.rectTransform, 0f, 1f, 0f, 0f, 40f, -40f, 50f, 165f);
+        Place(detailAnswer.rectTransform, 0f, 1f, 0f, 0f, 40f, -40f, 52f, 162f);
 
-        var hint = NewText(card, "點任何地方或按 Esc 關閉", 24, TextAnchor.MiddleCenter, TextDim);
-        Place(hint.rectTransform, 0f, 1f, 0f, 0f, 0f, 0f, 8f, 48f);
+        detailHint = NewText(card, "點視窗外部或按 Esc 關閉", 24, TextAnchor.MiddleCenter, TextDim);
+        Place(detailHint.rectTransform, 0f, 1f, 0f, 0f, 40f, -40f, 10f, 48f);
+
+        BuildDetailZoom(root);
+    }
+
+    void BuildDetailExplanationPanel(Transform card)
+    {
+        var expCard = NewUI("explanationCard", card);
+        expCard.anchorMin = new Vector2(0.46f, 0f);
+        expCard.anchorMax = new Vector2(1f, 1f);
+        expCard.offsetMin = new Vector2(12f, 168f);
+        expCard.offsetMax = new Vector2(-40f, -100f);
+        var expBg = expCard.gameObject.AddComponent<Image>();
+        expBg.color = ExplanationCardBg;
+        var expEdge = expCard.gameObject.AddComponent<Outline>();
+        expEdge.effectColor = new Color(Accent.r, Accent.g, Accent.b, 0.75f);
+        expEdge.effectDistance = new Vector2(2f, -2f);
+
+        var header = NewText(expCard, "AI 解析", 30, TextAnchor.MiddleLeft, TextMain);
+        Place(header.rectTransform, 0f, 1f, 1f, 1f, 24f, -24f, -56f, -8f);
+
+        var divider = NewUI("divider", expCard);
+        Place(divider, 0f, 1f, 1f, 1f, 20f, -20f, -60f, -58f);
+        var dividerImg = divider.gameObject.AddComponent<Image>();
+        dividerImg.color = new Color(Accent.r, Accent.g, Accent.b, 0.45f);
+        dividerImg.raycastTarget = false;
+
+        var sv = NewUI("ExplanationScroll", expCard);
+        sv.anchorMin = Vector2.zero;
+        sv.anchorMax = Vector2.one;
+        sv.offsetMin = new Vector2(12f, 12f);
+        sv.offsetMax = new Vector2(-12f, -66f);
+        detailExplanationScroll = sv.gameObject.AddComponent<ScrollRect>();
+        detailExplanationScroll.horizontal = false;
+        detailExplanationScroll.vertical = true;
+        detailExplanationScroll.movementType = ScrollRect.MovementType.Clamped;
+        detailExplanationScroll.scrollSensitivity = 40f;
+
+        var viewport = NewUI("Viewport", sv);
+        Stretch(viewport);
+        viewport.offsetMax = new Vector2(-18f, 0f);
+        viewport.gameObject.AddComponent<RectMask2D>();
+        var vpImg = viewport.gameObject.AddComponent<Image>();
+        vpImg.color = new Color(0f, 0f, 0f, 0f);
+        detailExplanationScroll.viewport = viewport;
+
+        detailExplanationContent = NewUI("Content", viewport);
+        detailExplanationContent.anchorMin = new Vector2(0f, 1f);
+        detailExplanationContent.anchorMax = new Vector2(1f, 1f);
+        detailExplanationContent.pivot = new Vector2(0.5f, 1f);
+        detailExplanationContent.offsetMin = detailExplanationContent.offsetMax = Vector2.zero;
+        var vlg = detailExplanationContent.gameObject.AddComponent<VerticalLayoutGroup>();
+        vlg.spacing = 16f;
+        vlg.padding = new RectOffset(16, 16, 12, 20);
+        vlg.childControlWidth = true;
+        vlg.childControlHeight = true;
+        vlg.childForceExpandWidth = true;
+        vlg.childForceExpandHeight = false;
+        var fitter = detailExplanationContent.gameObject.AddComponent<ContentSizeFitter>();
+        fitter.verticalFit = ContentSizeFitter.FitMode.PreferredSize;
+        detailExplanationScroll.content = detailExplanationContent;
+
+        var sb = NewUI("Scrollbar", sv);
+        sb.anchorMin = new Vector2(1f, 0f);
+        sb.anchorMax = new Vector2(1f, 1f);
+        sb.pivot = new Vector2(1f, 0.5f);
+        sb.sizeDelta = new Vector2(12f, 0f);
+        sb.gameObject.AddComponent<Image>().color = new Color(1f, 1f, 1f, 0.08f);
+        var bar = sb.gameObject.AddComponent<Scrollbar>();
+        bar.direction = Scrollbar.Direction.BottomToTop;
+        var handleArea = NewUI("Sliding Area", sb);
+        Stretch(handleArea);
+        var handle = NewUI("Handle", handleArea);
+        Stretch(handle);
+        var hImg = handle.gameObject.AddComponent<Image>();
+        hImg.color = new Color(1f, 1f, 1f, 0.35f);
+        bar.handleRect = handle;
+        bar.targetGraphic = hImg;
+        detailExplanationScroll.verticalScrollbar = bar;
+        detailExplanationScroll.verticalScrollbarVisibility = ScrollRect.ScrollbarVisibility.AutoHideAndExpandViewport;
+
+        var actionRow = new GameObject("ExplanationAction", typeof(RectTransform), typeof(LayoutElement));
+        actionRow.layer = detailExplanationContent.gameObject.layer;
+        actionRow.transform.SetParent(detailExplanationContent, false);
+        detailExplanationAction = actionRow.GetComponent<LayoutElement>();
+        detailExplanationAction.preferredHeight = 520f;
+        ExplanationButton.Create(actionRow.transform, new Vector2(300f, 84f), 36, RequestDetailExplanation);
+
+        detailExplanationText = NewTMPText(detailExplanationContent, "", 28f, TextAlignmentOptions.TopLeft, TextMain);
+        detailExplanationText.lineSpacing = 8f;
+        detailExplanationText.gameObject.SetActive(false);
+    }
+
+    void BuildDetailZoom(Transform root)
+    {
+        var zoom = NewUI("detailZoom", root);
+        Stretch(zoom);
+        zoom.gameObject.AddComponent<Image>().color = new Color(0f, 0f, 0f, 0.86f);
+        var zoomBtn = zoom.gameObject.AddComponent<Button>();
+        zoomBtn.transition = Selectable.Transition.None;
+        zoomBtn.onClick.AddListener(CloseDetailZoom);
+
+        var imageArea = NewUI("ZoomImageArea", zoom);
+        Stretch(imageArea);
+        imageArea.offsetMin = new Vector2(60f, 80f);
+        imageArea.offsetMax = new Vector2(-60f, -60f);
+        detailZoomImage = NewUI("ZoomImage", imageArea).gameObject.AddComponent<RawImage>();
+        detailZoomImage.raycastTarget = false;
+
+        var hint = NewText(zoom, "點任何地方或按 Esc 關閉放大", 26, TextAnchor.MiddleCenter, TextDim);
+        Place(hint.rectTransform, 0f, 1f, 0f, 0f, 40f, -40f, 18f, 64f);
+
+        detailZoomGO = zoom.gameObject;
+        detailZoomGO.SetActive(false);
+    }
+
+    TextMeshProUGUI NewTMPText(Transform parent, string s, float size, TextAlignmentOptions alignment, Color color)
+    {
+        var t = NewUI("tmpText", parent).gameObject.AddComponent<TextMeshProUGUI>();
+        TMP_FontAsset tmpFont = retroPixelTypography.LoadTMPFont();
+        if (tmpFont != null) t.font = tmpFont;
+        t.text = s;
+        t.fontSize = size;
+        t.alignment = alignment;
+        t.color = color;
+        t.richText = true;
+        t.enableWordWrapping = true;
+        t.raycastTarget = false;
+        return t;
     }
 
     // ───────────── UI 小工具 ─────────────

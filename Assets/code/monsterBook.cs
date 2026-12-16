@@ -55,6 +55,7 @@ public class monsterBook : MonoBehaviour, IJoyConBackHandler
     {
         PlayerPrefs.SetString(SaveKey, string.Join("|", caught));
         PlayerPrefs.Save();
+        GoogleAccountManager.NotifyLocalDataChanged();
     }
 
     // ───────────── 自動建立 ─────────────

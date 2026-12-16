@@ -20,7 +20,7 @@ public sealed class homeSubjectSelector : MonoBehaviour, IJoyConBackHandler
     const string DefaultSubject = "電子學";
     const float CornerMargin = 30f;
     const float HeaderWidth = 420f;
-    const float NicknameHeight = 60f;
+    const float NicknameHeight = 84f;
     const float SubjectHeight = 72f;
     const float SubjectTop = CornerMargin + NicknameHeight + 10f;
     const float DropdownTop = SubjectTop + SubjectHeight + 10f;
@@ -31,6 +31,7 @@ public sealed class homeSubjectSelector : MonoBehaviour, IJoyConBackHandler
     static readonly Color PanelBg = new Color(0.18f, 0.11f, 0.065f, 0.98f);
     static readonly Color RowBg = new Color(0.29f, 0.19f, 0.11f, 1f);
     static readonly Color SelectedBg = new Color(0.66f, 0.32f, 0.18f, 1f);
+    static readonly Color DisabledBg = new Color(0.32f, 0.24f, 0.18f, 0.95f);
     static readonly Color TextMain = new Color(0.98f, 0.92f, 0.79f, 1f);
     static readonly Color TextDim = new Color(0.78f, 0.68f, 0.52f, 1f);
     static readonly Color Accent = new Color(0.95f, 0.68f, 0.34f, 1f);
@@ -41,7 +42,11 @@ public sealed class homeSubjectSelector : MonoBehaviour, IJoyConBackHandler
     GameObject feedbackGO;
     CanvasGroup header;
     GameObject nameDialogGO;
+    GameObject accountManageButtonGO;
+    Button confirmButton;
+    Image confirmButtonImage;
     Text nicknameLabel;
+    Text accountSummaryLabel;
     Text buttonLabel;
     Text feedbackLabel;
     Text nameTitle, nameHint, namePlaceholder, nameError, confirmLabel;
@@ -204,6 +209,7 @@ public sealed class homeSubjectSelector : MonoBehaviour, IJoyConBackHandler
             : string.Join("|", SelectableKeys().Where(selected.Contains).ToArray());
         PlayerPrefs.SetString(SaveKey, saved);
         PlayerPrefs.Save();
+        GoogleAccountManager.NotifyLocalDataChanged();
     }
 
     /// <summary>讀取題目名稱中的科目標籤；未標記的舊題歸入電子學。</summary>
@@ -307,6 +313,7 @@ public sealed class homeSubjectSelector : MonoBehaviour, IJoyConBackHandler
         font = retroPixelTypography.LoadFont();
         BuildUI();
         PlayerNickname.Changed += ShowNickname;
+        GoogleAccountManager.StateChanged += RefreshAccountSummary;
         SceneManager.sceneLoaded += OnSceneLoaded;
         OnSceneLoaded(SceneManager.GetActiveScene(), LoadSceneMode.Single);
     }
@@ -315,6 +322,7 @@ public sealed class homeSubjectSelector : MonoBehaviour, IJoyConBackHandler
     {
         if (instance != this) return;
         PlayerNickname.Changed -= ShowNickname;
+        GoogleAccountManager.StateChanged -= RefreshAccountSummary;
         SceneManager.sceneLoaded -= OnSceneLoaded;
         instance = null;
     }
@@ -328,6 +336,7 @@ public sealed class homeSubjectSelector : MonoBehaviour, IJoyConBackHandler
         if (visible)
         {
             ShowNickname(PlayerNickname.Current);
+            RefreshAccountSummary();
             UpdateButtonLabel();
         }
         if (visible && FindObjectOfType<EventSystem>() == null)
@@ -370,12 +379,15 @@ public sealed class homeSubjectSelector : MonoBehaviour, IJoyConBackHandler
         editName.targetGraphic = nameBg;
         editName.onClick.AddListener(() => OpenNameDialog(NameTarget.Nickname, PlayerNickname.Current));
         Text caption = NewText(nameBar, "玩家", 24, TextAnchor.MiddleLeft, Accent);
-        Place(caption.rectTransform, 0f, 0f, 0f, 1f, 18f, 80f);
+        Place(caption.rectTransform, 0f, 0f, 0.42f, 1f, 18f, 80f, 0f, -4f);
         nicknameLabel = NewText(nameBar, "", 30, TextAnchor.MiddleLeft, TextMain);
-        Place(nicknameLabel.rectTransform, 0f, 1f, 0f, 1f, 80f, -76f, 8f, -8f);
+        Place(nicknameLabel.rectTransform, 0f, 1f, 0.42f, 1f, 80f, -76f, 2f, -4f);
         FitHeaderText(nicknameLabel);
         Text editLabel = NewText(nameBar, "修改", 22, TextAnchor.MiddleRight, Accent);
-        Place(editLabel.rectTransform, 1f, 1f, 0f, 1f, -72f, -16f);
+        Place(editLabel.rectTransform, 1f, 1f, 0.42f, 1f, -72f, -16f, 0f, -4f);
+        accountSummaryLabel = NewText(nameBar, "", 18, TextAnchor.MiddleLeft, TextDim);
+        Place(accountSummaryLabel.rectTransform, 0f, 1f, 0f, 0.42f, 18f, -16f, 4f, 0f);
+        FitHeaderText(accountSummaryLabel);
 
         Button openButton = NewButton(headerRect, "科目：全部科目　▼", RowBg, ToggleDropdown, 30);
         RectTransform openRect = (RectTransform)openButton.transform;
@@ -415,6 +427,25 @@ public sealed class homeSubjectSelector : MonoBehaviour, IJoyConBackHandler
     void ShowNickname(string nickname)
     {
         nicknameLabel.text = string.IsNullOrEmpty(nickname) ? "尚未設定" : nickname;
+    }
+
+    void RefreshAccountSummary()
+    {
+        if (accountSummaryLabel == null) return;
+        if (!GoogleAccountManager.IsSignedIn)
+        {
+            accountSummaryLabel.text = "尚未登入 Google 帳號";
+            return;
+        }
+        string email = GoogleAccountManager.CurrentEmail;
+        string sync = GoogleAccountManager.GetSyncBadgeText();
+        accountSummaryLabel.text = string.IsNullOrEmpty(email) ? sync : $"{email} · {sync}";
+    }
+
+    void OpenAccountScreen()
+    {
+        CloseNameDialog();
+        SceneManager.LoadScene("start");
     }
 
     void BuildMenu(Transform root)
@@ -559,16 +590,16 @@ public sealed class homeSubjectSelector : MonoBehaviour, IJoyConBackHandler
         Image cardImage = card.gameObject.AddComponent<Image>();
         cardImage.color = PanelBg;
         nameTitle = NewText(card, "", 38, TextAnchor.MiddleLeft, TextMain);
-        Place(nameTitle.rectTransform, 0f, 1f, 1f, 1f, 42f, -42f, -92f, -30f);
-        nameHint = NewText(card, "", 23, TextAnchor.MiddleLeft, TextDim);
-        Place(nameHint.rectTransform, 0f, 1f, 1f, 1f, 42f, -42f, -145f, -95f);
+        Place(nameTitle.rectTransform, 0f, 1f, 1f, 1f, 42f, -42f, -88f, -28f);
+        nameHint = NewText(card, "", 22, TextAnchor.MiddleLeft, TextDim);
+        Place(nameHint.rectTransform, 0f, 1f, 1f, 1f, 42f, -42f, -158f, -92f);
 
         RectTransform inputRect = NewRect("NameInput", card);
         inputRect.anchorMin = new Vector2(0f, 1f);
         inputRect.anchorMax = new Vector2(1f, 1f);
         inputRect.pivot = new Vector2(0.5f, 1f);
-        inputRect.offsetMin = new Vector2(42f, -225f);
-        inputRect.offsetMax = new Vector2(-42f, -165f);
+        inputRect.offsetMin = new Vector2(42f, -230f);
+        inputRect.offsetMax = new Vector2(-42f, -170f);
         Image inputImage = inputRect.gameObject.AddComponent<Image>();
         inputImage.color = new Color(0.98f, 0.94f, 0.84f, 1f);
         nameInput = inputRect.gameObject.AddComponent<InputField>();
@@ -587,20 +618,31 @@ public sealed class homeSubjectSelector : MonoBehaviour, IJoyConBackHandler
         nameInput.placeholder = namePlaceholder;
 
         nameError = NewText(card, "", 21, TextAnchor.MiddleLeft, new Color32(255, 175, 150, 255));
-        Place(nameError.rectTransform, 0f, 1f, 0f, 0f, 42f, -42f, 94f, 132f);
-        nameInput.onValueChanged.AddListener(_ => nameError.text = "");
+        Place(nameError.rectTransform, 0f, 1f, 0f, 0f, 42f, -42f, 96f, 148f);
+        nameInput.onValueChanged.AddListener(_ => OnNameInputChanged());
+
+        Button accountBtn = NewButton(card, "切換／登出 Google 帳號", RowBg, OpenAccountScreen, 22);
+        RectTransform accountRect = (RectTransform)accountBtn.transform;
+        accountRect.anchorMin = accountRect.anchorMax = accountRect.pivot = new Vector2(0f, 0f);
+        accountRect.anchoredPosition = new Vector2(42f, 28f);
+        accountRect.sizeDelta = new Vector2(280f, 58f);
+        accountManageButtonGO = accountBtn.gameObject;
 
         Button cancel = NewButton(card, "取消", RowBg, CloseNameDialog, 25);
         RectTransform cancelRect = (RectTransform)cancel.transform;
         cancelRect.anchorMin = cancelRect.anchorMax = cancelRect.pivot = new Vector2(1f, 0f);
-        cancelRect.anchoredPosition = new Vector2(-210f, 28f);
-        cancelRect.sizeDelta = new Vector2(150f, 58f);
-        Button confirm = NewButton(card, "儲存", SelectedBg, ConfirmName, 25);
-        confirmLabel = confirm.GetComponentInChildren<Text>();
-        RectTransform confirmRect = (RectTransform)confirm.transform;
+        cancelRect.anchoredPosition = new Vector2(-280f, 28f);
+        cancelRect.sizeDelta = new Vector2(128f, 58f);
+        confirmButton = NewButton(card, "儲存", SelectedBg, ConfirmName, 24);
+        confirmButtonImage = confirmButton.GetComponent<Image>();
+        confirmLabel = confirmButton.GetComponentInChildren<Text>();
+        confirmLabel.resizeTextForBestFit = true;
+        confirmLabel.resizeTextMinSize = 18;
+        confirmLabel.resizeTextMaxSize = 24;
+        RectTransform confirmRect = (RectTransform)confirmButton.transform;
         confirmRect.anchorMin = confirmRect.anchorMax = confirmRect.pivot = new Vector2(1f, 0f);
         confirmRect.anchoredPosition = new Vector2(-42f, 28f);
-        confirmRect.sizeDelta = new Vector2(150f, 58f);
+        confirmRect.sizeDelta = new Vector2(222f, 58f);
 
         nameDialogGO = overlay.gameObject;
         nameDialogGO.SetActive(false);
@@ -719,14 +761,12 @@ public sealed class homeSubjectSelector : MonoBehaviour, IJoyConBackHandler
         nameTarget = target;
         bool nickname = target == NameTarget.Nickname;
         nameTitle.text = nickname ? "修改暱稱" : "新增自訂題庫";
-        nameHint.text = nickname
-            ? $"最多 {PlayerNickname.MaxLength} 字，會顯示在首頁和區域網路對戰中。"
-            : "請為這份題庫命名，名稱會顯示在科目勾選清單。";
         namePlaceholder.text = nickname ? "請輸入玩家暱稱" : "輸入題庫名稱";
-        confirmLabel.text = nickname ? "儲存" : "新增題庫";
         nameInput.characterLimit = nickname ? PlayerNickname.MaxLength : 40;
         nameInput.text = currentName;
         nameError.text = "";
+        RefreshNameDialogState();
+        if (accountManageButtonGO != null) accountManageButtonGO.SetActive(nickname);
         previousImeMode = Input.imeCompositionMode;
         Input.imeCompositionMode = IMECompositionMode.Auto;
         header.interactable = false;
@@ -734,6 +774,60 @@ public sealed class homeSubjectSelector : MonoBehaviour, IJoyConBackHandler
         nameDialogGO.SetActive(true);
         nameInput.Select();
         nameInput.ActivateInputField();
+    }
+
+    void OnNameInputChanged()
+    {
+        nameError.text = "";
+        if (IsNameDialogOpen && nameTarget == NameTarget.Nickname)
+            RefreshNameDialogState();
+    }
+
+    void RefreshNameDialogState()
+    {
+        if (nameTarget == NameTarget.QuestionBank)
+        {
+            nameHint.text = "請為這份題庫命名，名稱會顯示在科目勾選清單。";
+            confirmButton.interactable = true;
+            confirmButtonImage.color = SelectedBg;
+            confirmLabel.color = TextMain;
+            confirmLabel.text = "新增題庫";
+            return;
+        }
+
+        string current = PlayerNickname.Current;
+        bool hasExisting = !string.IsNullOrEmpty(current);
+        int coins = InfinitePracticeMode.Coins;
+        bool canAfford = coins >= PlayerNickname.RenameCost;
+
+        nameHint.text = hasExisting
+            ? $"最多 {PlayerNickname.MaxLength} 字，會顯示在首頁和區域網路對戰中。\n更改暱稱需花費 {PlayerNickname.RenameCost} 金幣（目前持有 {coins:N0} 金幣）。"
+            : $"最多 {PlayerNickname.MaxLength} 字，會顯示在首頁和區域網路對戰中。";
+
+        if (!hasExisting)
+        {
+            confirmButton.interactable = true;
+            confirmButtonImage.color = SelectedBg;
+            confirmLabel.color = TextMain;
+            confirmLabel.text = "儲存";
+            return;
+        }
+
+        if (!canAfford)
+        {
+            int shortage = PlayerNickname.RenameCost - coins;
+            confirmButton.interactable = false;
+            confirmButtonImage.color = DisabledBg;
+            confirmLabel.color = TextDim;
+            confirmLabel.text = $"金幣不足（需 {PlayerNickname.RenameCost}）";
+            nameError.text = $"金幣不足，更改暱稱需要 {PlayerNickname.RenameCost} 金幣（還差 {shortage:N0} 金幣）。";
+            return;
+        }
+
+        confirmButton.interactable = true;
+        confirmButtonImage.color = SelectedBg;
+        confirmLabel.color = TextMain;
+        confirmLabel.text = $"儲存（-{PlayerNickname.RenameCost} 金幣）";
     }
 
     void ConfirmName()
@@ -744,14 +838,26 @@ public sealed class homeSubjectSelector : MonoBehaviour, IJoyConBackHandler
             return;
         }
 
-        if (!PlayerNickname.TrySave(nameInput.text, out _))
+        PlayerNickname.RenameStatus status = PlayerNickname.TryRename(nameInput.text, out string savedName, out bool charged);
+        switch (status)
         {
-            nameError.text = "請輸入玩家暱稱。";
-            nameInput.Select();
-            nameInput.ActivateInputField();
-            return;
+            case PlayerNickname.RenameStatus.Empty:
+                nameError.text = "請輸入玩家暱稱。";
+                nameInput.Select();
+                nameInput.ActivateInputField();
+                return;
+            case PlayerNickname.RenameStatus.InsufficientCoins:
+                RefreshNameDialogState();
+                return;
+            case PlayerNickname.RenameStatus.Unchanged:
+                CloseNameDialog();
+                return;
+            case PlayerNickname.RenameStatus.Success:
+                CloseNameDialog();
+                if (charged)
+                    ShowFeedback($"已更改暱稱為「{savedName}」（-{PlayerNickname.RenameCost} 金幣）。", false);
+                return;
         }
-        CloseNameDialog();
     }
 
     void ConfirmBankName()
@@ -803,7 +909,7 @@ public sealed class homeSubjectSelector : MonoBehaviour, IJoyConBackHandler
 
     void ShowFeedback(string message, bool isError)
     {
-        Debug.Log("自訂題庫：" + message);
+        Debug.Log("首頁提示：" + message);
         if (feedbackLabel == null || feedbackGO == null) return;
         feedbackLabel.color = isError ? new Color32(255, 180, 155, 255) : TextMain;
         feedbackLabel.text = message;

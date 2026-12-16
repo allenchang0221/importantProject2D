@@ -74,7 +74,7 @@ public class gotoOutDoor : MonoBehaviour
     {
         bool blocked = IsHuntingBlocked();
         UpdateFundsBarrier(blocked);
-        if (studyGuard.IsBlocked || player == null || homeSubjectSelector.IsNameDialogOpen || monsterBook.IsStamping) return;
+        if (studyGuard.IsBlocked || player == null || homeSubjectSelector.IsNameDialogOpen || monsterBook.IsStamping || petSystem.IsPanelOpen) return;
         Vector3 nearest = blocked ? fundsBarrier.bounds.ClosestPoint(player.transform.position) : transform.position;
         bool isNear = Vector3.Distance(player.transform.position, nearest) < showDistance;
         if (isNear != near) SetNear(isNear, blocked);

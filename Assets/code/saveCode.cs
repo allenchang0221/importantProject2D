@@ -13,12 +13,13 @@ using UnityEngine.UI;
 /// </summary>
 public class saveCode : MonoBehaviour, IJoyConBackHandler
 {
-    static readonly string[] visibleScenes = { "start" };
+    static readonly string[] visibleScenes = Array.Empty<string>();
 
     // 要打包的 PlayerPrefs 鍵（和 monsterBook / questionHistory / backpack 用的一樣）
     const string KeyDex = "monster_dex";
     const string KeyHistory = "question_history";
     const string KeyBackpack = "backpack_monsters";
+    const string KeyPet = petSystem.SaveKey;
     const string KeySubjectSelection = "question_subjects";
     const string LegacyKeySubjectSelection = "question_subject";
     const string KeyBackup = "save_code_backup";   // 還原前自動備份的舊紀錄
@@ -26,12 +27,13 @@ public class saveCode : MonoBehaviour, IJoyConBackHandler
     [Serializable]
     public class SaveData
     {
-        public int version = 2;
+        public int version = 3;
         public string created;     // 產生代碼的時間
         public string nickname;    // 舊代碼無此欄位，還原時保留本機暱稱
         public string dex;         // 圖鑑：怪物名稱以 | 分隔
         public string history;     // 做題紀錄：每行 題目\t作答\t正解\tticks
         public string backpack;    // 背包：怪物名稱以 | 分隔
+        public string pet;         // 跟隨寵物：怪物圖檔名
         public int coins;          // 無限刷題金幣
         public string customQuestions; // 裝置匯入的自訂題庫 JSON
         public string subjectSelection; // 科目／自訂題庫篩選
@@ -52,6 +54,7 @@ public class saveCode : MonoBehaviour, IJoyConBackHandler
             dex = PlayerPrefs.GetString(KeyDex, ""),
             history = PlayerPrefs.GetString(KeyHistory, ""),
             backpack = PlayerPrefs.GetString(KeyBackpack, ""),
+            pet = PlayerPrefs.GetString(KeyPet, ""),
             coins = InfinitePracticeMode.Coins,
             customQuestions = customQuestions,
             subjectSelection = PlayerPrefs.HasKey(KeySubjectSelection)
@@ -93,11 +96,14 @@ public class saveCode : MonoBehaviour, IJoyConBackHandler
         PlayerPrefs.SetString(KeyDex, d.dex ?? "");
         PlayerPrefs.SetString(KeyHistory, d.history ?? "");
         PlayerPrefs.SetString(KeyBackpack, d.backpack ?? "");
+        PlayerPrefs.SetString(KeyPet, d.pet ?? "");
         if (!string.IsNullOrWhiteSpace(d.nickname)) PlayerNickname.TrySave(d.nickname, out _);
         PlayerPrefs.Save();
         backpack.ReloadFromPrefs();
         questionHistory.ReloadFromPrefs();
         monsterBook.ReloadFromPrefs();
+        petSystem.ReloadFromPrefs();
+        GoogleAccountManager.NotifyLocalDataChanged(immediate: true);
     }
 
     /// <summary>清除所有本機玩家資料與純文字金鑰；保留 gemini_key.enc 加密檔。</summary>
@@ -111,8 +117,10 @@ public class saveCode : MonoBehaviour, IJoyConBackHandler
         backpack.ReloadFromPrefs();
         questionHistory.ReloadFromPrefs();
         monsterBook.ReloadFromPrefs();
+        petSystem.ReloadFromPrefs();
         createMonster.monstersPos.Clear();
         studyGuard.ClearForPlayerReset();
+        GoogleAccountManager.OnLocalRecordsClearedBySaveCode();
         startScreen.ClearPlayerInputs();
         return ClearPlaintextKey();
     }
@@ -133,19 +141,11 @@ public class saveCode : MonoBehaviour, IJoyConBackHandler
         return plaintextKeyCleared;
     }
 
-    /// <summary>開啟上傳（複製存檔代碼）視窗。</summary>
-    public static void ShowUpload()
-    {
-        if (instance == null) Init();
-        instance.OpenPanel();
-    }
+    /// <summary>手動存檔代碼介面已停用（改用 Google 雲端同步）。</summary>
+    public static void ShowUpload() { }
 
-    /// <summary>開啟下載（貼上代碼還原）視窗。</summary>
-    public static void ShowRestore()
-    {
-        if (instance == null) Init();
-        instance.OpenRestore();
-    }
+    /// <summary>手動存檔代碼介面已停用（改用 Google 雲端同步）。</summary>
+    public static void ShowRestore() { }
 
     static int CountItems(string s, char sep) =>
         string.IsNullOrEmpty(s) ? 0 : s.Split(new[] { sep }, StringSplitOptions.RemoveEmptyEntries).Length;

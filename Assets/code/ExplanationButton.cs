@@ -4,7 +4,7 @@ using UnityEngine.UI;
 
 internal static class ExplanationButton
 {
-    public static Button Create(Transform parent, Vector2 size, int fontSize, UnityAction onClick)
+    public static Button Create(Transform parent, Vector2 size, int fontSize, UnityAction onClick, string buttonLabel = "顯示解析")
     {
         var root = new GameObject("ShowExplanationButton", typeof(RectTransform), typeof(Image), typeof(Button));
         root.layer = parent.gameObject.layer;
@@ -32,7 +32,7 @@ internal static class ExplanationButton
         label.alignment = TextAnchor.MiddleCenter;
         label.color = new Color32(255, 239, 206, 255);
         label.raycastTarget = false;
-        label.text = "顯示解析";
+        label.text = buttonLabel;
         return button;
     }
 }
