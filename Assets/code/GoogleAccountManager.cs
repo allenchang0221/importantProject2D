@@ -73,6 +73,8 @@ public sealed class GoogleAccountManager : MonoBehaviour
         "lan_battle_nickname",
         "monster_dex",
         "question_history",
+        questionHistory.TotalCorrectSaveKey,
+        questionHistory.TotalAnsweredSaveKey,
         "backpack_monsters",
         petSystem.SaveKey,
         "question_subjects",
@@ -1205,6 +1207,11 @@ public sealed class GoogleAccountManager : MonoBehaviour
             PlayerPrefs.SetString("question_subject", string.IsNullOrWhiteSpace(d.legacySubjectSelection) ? (d.subjectSelection ?? "全部科目") : d.legacySubjectSelection);
             PlayerPrefs.SetString("monster_dex", d.dex ?? "");
             PlayerPrefs.SetString("question_history", d.history ?? "");
+            questionHistory.CountFromHistoryString(d.history ?? "", out int historyCorrect, out int historyAnswered);
+            int restoredCorrect = Mathf.Max(Mathf.Max(0, d.totalCorrect), historyCorrect);
+            int restoredAnswered = Mathf.Max(Mathf.Max(0, d.totalAnswered), Mathf.Max(historyAnswered, restoredCorrect));
+            PlayerPrefs.SetInt(questionHistory.TotalCorrectSaveKey, restoredCorrect);
+            PlayerPrefs.SetInt(questionHistory.TotalAnsweredSaveKey, restoredAnswered);
             PlayerPrefs.SetString("backpack_monsters", d.backpack ?? "");
             PlayerPrefs.SetString(petSystem.SaveKey, d.pet ?? "");
 
@@ -1299,6 +1306,35 @@ public sealed class GoogleAccountManager : MonoBehaviour
 
     static string ProfileCachePath(string sub) =>
         Path.Combine(AccountsDir, "profile_" + ShortHash(sub) + ".json");
+
+    /// <summary>讀取本機快取過的所有 Google 帳號存檔（供排行榜離線／本機模式參考）。</summary>
+    public static List<CloudSaveEnvelope> LoadAllLocalProfileCaches()
+    {
+        var list = new List<CloudSaveEnvelope>();
+#if !(UNITY_WEBGL && !UNITY_EDITOR)
+        try
+        {
+            if (!Directory.Exists(AccountsDir)) return list;
+            foreach (string file in Directory.GetFiles(AccountsDir, "profile_*.json"))
+            {
+                try
+                {
+                    string json = File.ReadAllText(file, Encoding.UTF8);
+                    if (string.IsNullOrWhiteSpace(json)) continue;
+                    CloudSaveEnvelope env = JsonConvert.DeserializeObject<CloudSaveEnvelope>(json);
+                    if (env != null && env.data != null && !string.IsNullOrWhiteSpace(env.googleSub) &&
+                        !string.Equals(env.googleSub, "guest_backup", StringComparison.Ordinal))
+                    {
+                        list.Add(env);
+                    }
+                }
+                catch { }
+            }
+        }
+        catch { }
+#endif
+        return list;
+    }
 
     void SaveSession(GoogleUserSession s)
     {

@@ -36,6 +36,11 @@ internal static class SaveCodeCodec
                 WriteHistory(writer, data.history ?? "");
                 writer.Write(data.customQuestions ?? "");
                 if (data.version >= 3) writer.Write(data.pet ?? "");
+                if (data.version >= 4)
+                {
+                    writer.Write(data.totalCorrect);
+                    writer.Write(data.totalAnswered);
+                }
             }
 
             // 檢查複製途中漏字、改字或被截斷的情形，避免還原不完整的資料。
@@ -84,6 +89,11 @@ internal static class SaveCodeCodec
                 customQuestions = reader.ReadString()
             };
             if (data.version >= 3) data.pet = reader.ReadString();
+            if (data.version >= 4)
+            {
+                data.totalCorrect = reader.ReadInt32();
+                data.totalAnswered = reader.ReadInt32();
+            }
             return stream.ReadByte() == -1 ? data : null;
         }
     }

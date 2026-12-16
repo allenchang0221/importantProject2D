@@ -679,6 +679,7 @@ public sealed class homeSubjectSelector : MonoBehaviour, IJoyConBackHandler
             dismissGO.transform.SetAsLastSibling();
             header.transform.SetAsLastSibling();
             menuGO.transform.SetAsLastSibling();
+            UpdateCanvasOrder();
         }
     }
 
@@ -772,6 +773,7 @@ public sealed class homeSubjectSelector : MonoBehaviour, IJoyConBackHandler
         header.interactable = false;
         nameDialogGO.transform.SetAsLastSibling();
         nameDialogGO.SetActive(true);
+        UpdateCanvasOrder();
         nameInput.Select();
         nameInput.ActivateInputField();
     }
@@ -901,6 +903,7 @@ public sealed class homeSubjectSelector : MonoBehaviour, IJoyConBackHandler
     {
         if (!nameDialogGO.activeSelf) return;
         nameDialogGO.SetActive(false);
+        UpdateCanvasOrder();
         header.interactable = true;
         Input.imeCompositionMode = previousImeMode;
         pendingHtml = null;
@@ -954,6 +957,13 @@ public sealed class homeSubjectSelector : MonoBehaviour, IJoyConBackHandler
     {
         if (menuGO != null) menuGO.SetActive(false);
         if (dismissGO != null) dismissGO.SetActive(false);
+        UpdateCanvasOrder();
+    }
+
+    void UpdateCanvasOrder()
+    {
+        bool open = (nameDialogGO != null && nameDialogGO.activeSelf) || (menuGO != null && menuGO.activeSelf);
+        uiLayoutFix.BringToFront(canvasGO, open);
     }
 
     Button NewButton(Transform parent, string label, Color background, UnityEngine.Events.UnityAction onClick, int fontSize)

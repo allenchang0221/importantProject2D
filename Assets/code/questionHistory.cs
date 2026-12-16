@@ -21,7 +21,11 @@ using UnityEngine.UI;
 public class questionHistory : MonoBehaviour, IJoyConBackHandler
 {
     const string SaveKey = "question_history";
+    public const string TotalCorrectSaveKey = "question_total_correct";
+    public const string TotalAnsweredSaveKey = "question_total_answered";
     const int MaxRecords = 500;
+
+    public static event Action StatsChanged;
 
     static readonly string[] visibleScenes = { "home" };
 
@@ -39,6 +43,8 @@ public class questionHistory : MonoBehaviour, IJoyConBackHandler
     }
 
     static List<Record> records;
+    static int cachedTotalCorrect = -1;
+    static int cachedTotalAnswered = -1;
     static List<Record> Records
     {
         get
@@ -65,13 +71,65 @@ public class questionHistory : MonoBehaviour, IJoyConBackHandler
         }
     }
 
+    static void EnsureLifetimeTotalsLoaded()
+    {
+        if (cachedTotalCorrect >= 0 && cachedTotalAnswered >= 0) return;
+        List<Record> list = Records;
+        int historyCorrect = list.Count(r => r.IsCorrect);
+        int historyAnswered = list.Count(r => r.Answered);
+        int savedCorrect = Mathf.Max(0, PlayerPrefs.GetInt(TotalCorrectSaveKey, 0));
+        int savedAnswered = Mathf.Max(0, PlayerPrefs.GetInt(TotalAnsweredSaveKey, 0));
+        cachedTotalCorrect = Mathf.Max(savedCorrect, historyCorrect);
+        cachedTotalAnswered = Mathf.Max(Mathf.Max(savedAnswered, historyAnswered), cachedTotalCorrect);
+    }
+
+    /// <summary>累計答對題數（不受最近 500 筆紀錄上限裁切影響）。</summary>
+    public static int TotalCorrectCount
+    {
+        get
+        {
+            EnsureLifetimeTotalsLoaded();
+            return cachedTotalCorrect;
+        }
+    }
+
+    /// <summary>累計已作答題數（不含未作答，不受 500 筆上限影響）。</summary>
+    public static int TotalAnsweredCount
+    {
+        get
+        {
+            EnsureLifetimeTotalsLoaded();
+            return cachedTotalAnswered;
+        }
+    }
+
+    /// <summary>從做題紀錄原始字串統計答對與已作答題數（相容舊存檔）。</summary>
+    public static void CountFromHistoryString(string historyText, out int correctCount, out int answeredCount)
+    {
+        correctCount = 0;
+        answeredCount = 0;
+        if (string.IsNullOrEmpty(historyText)) return;
+        foreach (string line in historyText.Split(new[] { '\n' }, StringSplitOptions.RemoveEmptyEntries))
+        {
+            string[] f = line.Split('\t');
+            if (f.Length < 4 || f[1].Length == 0 || f[2].Length == 0) continue;
+            char ans = f[1][0];
+            char cor = f[2][0];
+            if (ans != 'Z') answeredCount++;
+            if (ans == cor) correctCount++;
+        }
+    }
+
     static readonly Dictionary<string, string> explanationCache = new Dictionary<string, string>();
 
     /// <summary>重新從 PlayerPrefs 讀取（還原存檔代碼後呼叫）</summary>
     public static void ReloadFromPrefs()
     {
         records = null;
+        cachedTotalCorrect = -1;
+        cachedTotalAnswered = -1;
         explanationCache.Clear();
+        StatsChanged?.Invoke();
     }
 
     /// <summary>快取同一題的 AI 解析，讓做題紀錄重複檢視時不必再次請求。</summary>
@@ -96,20 +154,28 @@ public class questionHistory : MonoBehaviour, IJoyConBackHandler
     public static void Add(string question, char answer, char correct, string questionText = null, string figureUrl = null)
     {
         if (string.IsNullOrEmpty(question)) return;
-        Records.Insert(0, new Record
+        EnsureLifetimeTotalsLoaded();
+        var record = new Record
         {
             question = question, answer = answer, correct = correct, time = DateTime.Now,
             questionText = LimitSnapshot(questionText, 800), figureUrl = LimitSnapshot(figureUrl, 512)
-        });
+        };
+        Records.Insert(0, record);
         if (Records.Count > MaxRecords) Records.RemoveRange(MaxRecords, Records.Count - MaxRecords);
+        if (record.Answered) cachedTotalAnswered++;
+        if (record.IsCorrect) cachedTotalCorrect++;
         Save();
+        StatsChanged?.Invoke();
     }
 
     static void Save()
     {
+        EnsureLifetimeTotalsLoaded();
         var lines = records.Select(r => r.question.Replace("\t", " ").Replace("\n", " ") + "\t" + r.answer + "\t" + r.correct + "\t" +
                                         r.time.Ticks.ToString(CultureInfo.InvariantCulture) + "\t" + EncodeOptionalField(r.questionText) + "\t" + EncodeOptionalField(r.figureUrl));
         PlayerPrefs.SetString(SaveKey, string.Join("\n", lines));
+        PlayerPrefs.SetInt(TotalCorrectSaveKey, cachedTotalCorrect);
+        PlayerPrefs.SetInt(TotalAnsweredSaveKey, cachedTotalAnswered);
         PlayerPrefs.Save();
         GoogleAccountManager.NotifyLocalDataChanged();
     }

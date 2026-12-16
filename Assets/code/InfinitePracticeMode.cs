@@ -30,6 +30,7 @@ public sealed class InfinitePracticeMode : MonoBehaviour, IJoyConBackHandler
     static Vector2 classroomStatuePosition = ClassroomStatueFallbackPosition;
 
     GameObject canvasGO;
+    GameObject statueCanvasGO;
     GameObject coinHudGO;
     GameObject practiceExitGO;
     GameObject statueEllipsisGO;
@@ -43,7 +44,7 @@ public sealed class InfinitePracticeMode : MonoBehaviour, IJoyConBackHandler
     bool returningForInsufficientFunds;
     Transform classroomStatue;
     Transform playerTransform;
-    RectTransform canvasRect;
+    RectTransform statueCanvasRect;
     RectTransform statueButtonRect;
     GameObject statueButtonGO;
     string lastRewardMessage;
@@ -326,9 +327,20 @@ public sealed class InfinitePracticeMode : MonoBehaviour, IJoyConBackHandler
         scaler.screenMatchMode = CanvasScaler.ScreenMatchMode.Expand;
         canvasGO.AddComponent<GraphicRaycaster>();
 
-        canvasRect = canvasGO.GetComponent<RectTransform>();
-        BuildStatueInteractionButton(canvasGO.transform);
-        BuildStatueEllipsis(canvasGO.transform);
+        statueCanvasGO = new GameObject("InfinitePracticeStatueCanvas", typeof(RectTransform));
+        statueCanvasGO.transform.SetParent(transform, false);
+        Canvas statueCanvas = statueCanvasGO.AddComponent<Canvas>();
+        statueCanvas.renderMode = RenderMode.ScreenSpaceOverlay;
+        statueCanvas.sortingOrder = 30;
+        CanvasScaler statueScaler = statueCanvasGO.AddComponent<CanvasScaler>();
+        statueScaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
+        statueScaler.referenceResolution = new Vector2(1920f, 1080f);
+        statueScaler.screenMatchMode = CanvasScaler.ScreenMatchMode.Expand;
+        statueCanvasGO.AddComponent<GraphicRaycaster>();
+        statueCanvasRect = statueCanvasGO.GetComponent<RectTransform>();
+
+        BuildStatueInteractionButton(statueCanvasGO.transform);
+        BuildStatueEllipsis(statueCanvasGO.transform);
         BuildCoinHud(canvasGO.transform);
         BuildPracticeExitButton(canvasGO.transform);
         BuildFundsToast(canvasGO.transform);
@@ -400,9 +412,9 @@ public sealed class InfinitePracticeMode : MonoBehaviour, IJoyConBackHandler
         if (!onScreen) return;
 
         Vector2 localPoint;
-        if (RectTransformUtility.ScreenPointToLocalPointInRectangle(canvasRect, screenPoint, null, out localPoint))
+        if (RectTransformUtility.ScreenPointToLocalPointInRectangle(statueCanvasRect, screenPoint, null, out localPoint))
         {
-            Rect bounds = canvasRect.rect;
+            Rect bounds = statueCanvasRect.rect;
             RectTransform prompt = showButton ? statueButtonRect : statueEllipsisRect;
             if (prompt == null) return;
             float halfWidth = prompt.rect.width * 0.5f;

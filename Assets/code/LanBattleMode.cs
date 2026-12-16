@@ -119,7 +119,8 @@ public sealed class LanBattleMode : MonoBehaviour, IJoyConBackHandler
          (instance.battlePanel != null && instance.battlePanel.activeSelf));
 
     public bool IsJoyConBackAvailable => IsBlockingPlayer;
-    public int JoyConBackPriority => 150;
+    public int JoyConBackPriority => canvasObject != null && canvasObject.GetComponent<Canvas>() != null
+        ? canvasObject.GetComponent<Canvas>().sortingOrder : 0;
     public bool HandleJoyConBack()
     {
         if (!IsBlockingPlayer) return false;
@@ -207,7 +208,7 @@ public sealed class LanBattleMode : MonoBehaviour, IJoyConBackHandler
         canvasObject.transform.SetParent(transform, false);
         Canvas canvas = canvasObject.AddComponent<Canvas>();
         canvas.renderMode = RenderMode.ScreenSpaceOverlay;
-        canvas.sortingOrder = 150;
+        canvas.sortingOrder = 30;
         CanvasScaler scaler = canvasObject.AddComponent<CanvasScaler>();
         scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
         scaler.referenceResolution = new Vector2(1920f, 1080f);
@@ -337,6 +338,7 @@ public sealed class LanBattleMode : MonoBehaviour, IJoyConBackHandler
         Place(limitLabel.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(-129f, 68f), new Vector2(410f, 66f));
         limitInput = NewInput(card, "MatchLimit", "", new Vector2(196f, 68f), new Vector2(178f, 66f));
         limitInput.contentType = InputField.ContentType.IntegerNumber;
+        limitInput.onValidateInput = ValidatePositiveIntegerChar;
         limitHint = NewText(card, "", 23, TextAnchor.MiddleCenter, AccentColor);
         Place(limitHint.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(0f, -17f), new Vector2(998f, 54f));
 
@@ -520,11 +522,61 @@ public sealed class LanBattleMode : MonoBehaviour, IJoyConBackHandler
         return names.Length > 3 ? $"已選 {names.Length} 項" : string.Join("、", names);
     }
 
+    static char ValidatePositiveIntegerChar(string text, int charIndex, char addedChar)
+    {
+        return addedChar >= '0' && addedChar <= '9' ? addedChar : '\0';
+    }
+
+    int SelectedQuestionCount()
+    {
+        return subjectOptions == null
+            ? 0
+            : subjectOptions.Where(option => hostSubjectKeys.Contains(option.key)).Sum(option => option.count);
+    }
+
     void UpdateLobbySelection()
     {
-        int count = subjectOptions.Where(option => hostSubjectKeys.Contains(option.key)).Sum(option => option.count);
+        int count = SelectedQuestionCount();
         subjectCaption.text = "題庫　" + SelectedSubjectSummary();
         lobbySelection.text = $"房主選擇題庫（可複選）　共 {count} 題";
+        UpdateLimitSettings(count);
+    }
+
+    void UpdateLimitSettings(int selectedCount)
+    {
+        Text placeholder = limitInput.placeholder as Text;
+        if (!IsCountMatch)
+        {
+            limitInput.characterLimit = 2;
+            if (placeholder != null) placeholder.text = "1–60";
+            limitHint.text = "可設定 1 到 60 分鐘，時間到時答對較多者獲勝。";
+            return;
+        }
+
+        if (selectedCount > 0)
+        {
+            questionLimit = Mathf.Clamp(questionLimit, 1, selectedCount);
+            int maxDigits = Mathf.Max(1, selectedCount.ToString().Length);
+            if (int.TryParse(limitInput.text, out int current))
+            {
+                int clamped = Mathf.Clamp(current, 1, selectedCount);
+                if (clamped != current)
+                {
+                    limitInput.characterLimit = maxDigits;
+                    limitInput.SetTextWithoutNotify(clamped.ToString());
+                }
+            }
+            limitInput.characterLimit = maxDigits;
+            if (placeholder != null) placeholder.text = $"1–{selectedCount}";
+            limitHint.text = $"可設定 1 到 {selectedCount} 題，不限時間，雙方答滿後比較答對題數。";
+        }
+        else
+        {
+            limitInput.characterLimit = 1;
+            limitInput.SetTextWithoutNotify("");
+            if (placeholder != null) placeholder.text = "0";
+            limitHint.text = "目前所選題庫沒有題目，請先選擇其他題庫。";
+        }
     }
 
     void SetLobbySettingsInteractable(bool interactable)
@@ -740,17 +792,16 @@ public sealed class LanBattleMode : MonoBehaviour, IJoyConBackHandler
         string nickname = PlayerNickname.Current;
         lobbyNickname.text = string.IsNullOrEmpty(nickname) ? "尚未設定暱稱" : "玩家暱稱　" + nickname;
         limitLabel.text = IsCountMatch ? "每人作答題數" : "比賽時間（分鐘）";
-        limitInput.characterLimit = IsCountMatch ? 6 : 2;
-        limitInput.text = (IsCountMatch ? questionLimit : matchDurationSeconds / 60).ToString();
-        limitHint.text = IsCountMatch
-            ? "不限時間，答對、答錯都算一題。雙方答滿後比較答對題數。"
-            : "可設定 1 到 60 分鐘，時間到時答對較多者獲勝。";
         addressInput.text = "";
         hostAddressText.text = "同一個 Wi-Fi 的玩家可輸入房主 IP 加入";
         lobbyStatusText.text = "雙方請選擇同一側石像。題庫由房主提供，加入者不必事先匯入。";
         RefreshSubjectChoices();
+        limitInput.SetTextWithoutNotify(IsCountMatch
+            ? (SelectedQuestionCount() > 0 ? questionLimit.ToString() : "")
+            : (matchDurationSeconds / 60).ToString());
         SetLobbySettingsInteractable(true);
         lobbyPanel.SetActive(true);
+        uiLayoutFix.BringToFront(canvasObject, true);
     }
 
     string RequireNickname()
@@ -765,22 +816,38 @@ public sealed class LanBattleMode : MonoBehaviour, IJoyConBackHandler
     {
         string name = RequireNickname();
         if (name == null) return;
-        if (!int.TryParse(limitInput.text, out int value) || value < 1 || (!IsCountMatch && value > 60))
+        int value = 0;
+        if (!IsCountMatch && (!int.TryParse(limitInput.text, out value) || value < 1 || value > 60))
         {
-            lobbyStatusText.text = IsCountMatch ? "作答題數請輸入至少 1 題的整數。" : "比賽時間請輸入 1 到 60 分鐘。";
+            lobbyStatusText.text = "比賽時間請輸入 1 到 60 分鐘。";
             return;
         }
         try
         {
             var candidates = homeSubjectSelector.QuestionIdsForSubjects(hostSubjectKeys);
+            if (IsCountMatch)
+            {
+                int maxQuestions = candidates.Count;
+                if (maxQuestions < 1)
+                {
+                    lobbyStatusText.text = "目前所選題庫沒有可用題目，請先選擇其他題庫。";
+                    return;
+                }
+                if (!int.TryParse(limitInput.text, out value) || value < 1 || value > maxQuestions)
+                {
+                    lobbyStatusText.text = $"作答題數請輸入 1 到 {maxQuestions} 題的整數。";
+                    return;
+                }
+                questionLimit = value;
+            }
+            else matchDurationSeconds = value * 60;
+
             randomSeed = Environment.TickCount ^ Guid.NewGuid().GetHashCode();
             if (IsCountMatch)
             {
-                questionLimit = value;
                 var sample = new System.Random(randomSeed ^ 0x5A17);
                 candidates = candidates.OrderBy(_ => sample.Next()).ToList();
             }
-            else matchDurationSeconds = value * 60;
 
             ResetRoom(true, name);
             SetLobbySettingsInteractable(false);
@@ -933,9 +1000,17 @@ public sealed class LanBattleMode : MonoBehaviour, IJoyConBackHandler
         }
 
         opponentNickname = PlayerNickname.Normalize(LanBattleTransport.Decode(parts[2]));
-        if (IsCountMatch) questionLimit = settings.questionLimit;
-        else matchDurationSeconds = settings.durationSeconds;
-        limitInput.text = (IsCountMatch ? questionLimit : matchDurationSeconds / 60).ToString();
+        if (IsCountMatch)
+        {
+            questionLimit = settings.questionLimit;
+            limitInput.characterLimit = Mathf.Max(1, questionLimit.ToString().Length);
+        }
+        else
+        {
+            matchDurationSeconds = settings.durationSeconds;
+            limitInput.characterLimit = 2;
+        }
+        limitInput.SetTextWithoutNotify((IsCountMatch ? questionLimit : matchDurationSeconds / 60).ToString());
         string roomSubjectSummary = string.IsNullOrWhiteSpace(settings.subjectSummary) ? "房主題庫" : settings.subjectSummary;
         subjectCaption.text = "題庫　" + roomSubjectSummary;
         // 使用房主提供的題序與內容，本機沒有該題庫也能加入。
@@ -1090,6 +1165,7 @@ public sealed class LanBattleMode : MonoBehaviour, IJoyConBackHandler
         questionRandom = new System.Random(seed);
         lobbyPanel.SetActive(false);
         battlePanel.SetActive(true);
+        uiLayoutFix.BringToFront(canvasObject, true);
         battlePlaying = true;
         answersSubmitted = 0;
         timerText.fontSize = IsCountMatch ? 28 : 42;
@@ -1353,6 +1429,7 @@ public sealed class LanBattleMode : MonoBehaviour, IJoyConBackHandler
         if (LanBattleTransport.IsRunning) LanBattleTransport.SendQuit();
         EndRoom();
         lobbyPanel.SetActive(false);
+        uiLayoutFix.BringToFront(canvasObject, false);
     }
 
     void ReturnToLobby(string message, bool notifyPeer = false)
@@ -1360,6 +1437,7 @@ public sealed class LanBattleMode : MonoBehaviour, IJoyConBackHandler
         if (notifyPeer) LanBattleTransport.SendCancel();
         EndRoom();
         lobbyPanel.SetActive(true);
+        uiLayoutFix.BringToFront(canvasObject, true);
         UpdateLobbySelection();
         hostAddressText.text = "同一個 Wi-Fi 的玩家可輸入房主 IP 加入";
         lobbyStatusText.text = message;

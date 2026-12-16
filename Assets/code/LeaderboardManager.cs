@@ -1,0 +1,640 @@
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Security.Cryptography;
+using System.Text;
+using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
+using UnityEngine;
+using UnityEngine.Networking;
+
+/// <summary>
+/// 跨玩家答題排行榜同步管理員（Firebase Realtime Database REST API + 離線／本機多帳號退回模式）。
+/// - 每次答題、改名或 Google 雲端存檔還原後，會自動將目前玩家的累計答對題數上傳至 Firebase。
+/// - 開啟排行榜時會同步自己最新成績並擷取全體玩家排行；無網路或尚未設定 Firebase 時自動顯示快取與本機帳號排行。
+/// </summary>
+public sealed class LeaderboardManager : MonoBehaviour
+{
+    public enum SourceMode
+    {
+        Idle,
+        CloudSynced,
+        OfflineFallback,
+        LocalOnly
+    }
+
+    [Serializable]
+    public sealed class LeaderboardEntry
+    {
+        public string playerId;
+        public string nickname;
+        public int correctCount;
+        public int answeredCount;
+        public long updatedUtcMs;
+
+        [JsonIgnore] public bool isLocalPlayer;
+        [JsonIgnore] public int rank;
+        [JsonIgnore] public int AccuracyPercent =>
+            answeredCount <= 0 ? 0 : Mathf.Clamp(Mathf.RoundToInt(correctCount * 100f / answeredCount), 0, 100);
+    }
+
+    [Serializable]
+    sealed class LocalCacheEnvelope
+    {
+        public long fetchedUtcMs;
+        public List<LeaderboardEntry> entries = new List<LeaderboardEntry>();
+    }
+
+    const int RequestTimeoutSeconds = 12;
+    const float AutoUploadDebounceSeconds = 1.8f;
+    const int MaxDisplayedEntries = 100;
+    const string WebCachePrefsKey = "leaderboard_cache_v1";
+
+    static LeaderboardManager instance;
+    public static LeaderboardManager Instance => EnsureInstance();
+
+    public static bool IsLoading => instance != null && instance.isFetching;
+    public static bool IsUploading => instance != null && instance.isUploading;
+    public static SourceMode CurrentSource => instance != null ? instance.sourceMode : SourceMode.Idle;
+    public static string LastStatusMessage => instance != null ? instance.statusMessage : "";
+    public static string LastErrorMessage => instance != null ? instance.errorMessage : "";
+    public static IReadOnlyList<LeaderboardEntry> Entries => instance != null ? instance.entries : Array.Empty<LeaderboardEntry>();
+    public static LeaderboardEntry LocalPlayerEntry => instance != null ? instance.localEntry : null;
+
+    public static event Action Updated;
+
+    [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
+    static void Bootstrap()
+    {
+        EnsureInstance();
+    }
+
+    public static LeaderboardManager EnsureInstance()
+    {
+        if (instance != null) return instance;
+        var go = new GameObject("[LeaderboardManager]");
+        DontDestroyOnLoad(go);
+        instance = go.AddComponent<LeaderboardManager>();
+        return instance;
+    }
+
+    readonly List<LeaderboardEntry> entries = new List<LeaderboardEntry>();
+    LeaderboardEntry localEntry;
+    SourceMode sourceMode = SourceMode.Idle;
+    string statusMessage = "";
+    string errorMessage = "";
+    bool isFetching;
+    bool isUploading;
+    bool hasPendingUpload;
+    float nextUploadTime = -1f;
+    string lastUploadedSignature = "";
+
+    void Awake()
+    {
+        if (instance != null && instance != this)
+        {
+            Destroy(gameObject);
+            return;
+        }
+        instance = this;
+        DontDestroyOnLoad(gameObject);
+
+        questionHistory.StatsChanged += OnLocalPlayerStatsOrProfileChanged;
+        PlayerNickname.Changed += OnNicknameChanged;
+        GoogleAccountManager.StateChanged += OnGoogleAccountStateChanged;
+
+        RebuildLocalPreview();
+        ScheduleUpload(immediate: false);
+    }
+
+    void OnDestroy()
+    {
+        if (instance != this) return;
+        questionHistory.StatsChanged -= OnLocalPlayerStatsOrProfileChanged;
+        PlayerNickname.Changed -= OnNicknameChanged;
+        GoogleAccountManager.StateChanged -= OnGoogleAccountStateChanged;
+        instance = null;
+    }
+
+    void OnApplicationPause(bool paused)
+    {
+        if (paused && hasPendingUpload && !isUploading)
+            StartCoroutine(UploadCurrentPlayerCoroutine(force: false, onComplete: null));
+    }
+
+    void Update()
+    {
+        if (hasPendingUpload && !isUploading && !isFetching && nextUploadTime > 0f && Time.unscaledTime >= nextUploadTime)
+        {
+            nextUploadTime = -1f;
+            StartCoroutine(UploadCurrentPlayerCoroutine(force: false, onComplete: null));
+        }
+    }
+
+    // ───────────── 對外 API ─────────────
+
+    public static void NotifyLocalScoreChanged(bool immediate = false)
+    {
+        EnsureInstance().ScheduleUpload(immediate);
+    }
+
+    public static void RefreshLeaderboard(bool pushLocalFirst = true)
+    {
+        EnsureInstance().BeginRefresh(pushLocalFirst);
+    }
+
+    public static string GetCurrentPlayerId()
+    {
+        if (GoogleAccountManager.IsSignedIn && !string.IsNullOrWhiteSpace(GoogleAccountManager.CurrentSub))
+            return BuildGooglePlayerId(GoogleAccountManager.CurrentSub);
+        return "local_" + ShortHash(SystemInfo.deviceUniqueIdentifier);
+    }
+
+    public static string BuildGooglePlayerId(string googleSub)
+    {
+        return "g_" + ShortHash(googleSub ?? "");
+    }
+
+    public static LeaderboardEntry BuildCurrentPlayerEntry()
+    {
+        string nick = PlayerNickname.Current;
+        if (string.IsNullOrWhiteSpace(nick))
+            nick = PlayerNickname.Normalize(GoogleAccountManager.CurrentGoogleName);
+        if (string.IsNullOrWhiteSpace(nick))
+            nick = "未命名玩家";
+
+        int correct = Mathf.Max(0, questionHistory.TotalCorrectCount);
+        int answered = Mathf.Max(correct, questionHistory.TotalAnsweredCount);
+
+        return new LeaderboardEntry
+        {
+            playerId = GetCurrentPlayerId(),
+            nickname = nick,
+            correctCount = correct,
+            answeredCount = answered,
+            updatedUtcMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+            isLocalPlayer = true
+        };
+    }
+
+    // ───────────── 事件回呼 ─────────────
+
+    void OnNicknameChanged(string _)
+    {
+        OnLocalPlayerStatsOrProfileChanged();
+    }
+
+    void OnGoogleAccountStateChanged()
+    {
+        if (GoogleAccountManager.IsBusy) return;
+        if (GoogleAccountManager.IsSignedIn &&
+            GoogleAccountManager.CurrentSyncState == GoogleAccountManager.SyncState.Synced)
+        {
+            OnLocalPlayerStatsOrProfileChanged();
+        }
+    }
+
+    void OnLocalPlayerStatsOrProfileChanged()
+    {
+        RebuildLocalPreview();
+        ScheduleUpload(immediate: false);
+    }
+
+    void ScheduleUpload(bool immediate)
+    {
+        hasPendingUpload = true;
+        nextUploadTime = Time.unscaledTime + (immediate ? 0.2f : AutoUploadDebounceSeconds);
+    }
+
+    void BeginRefresh(bool pushLocalFirst)
+    {
+        if (isFetching) return;
+        StartCoroutine(RefreshLeaderboardCoroutine(pushLocalFirst));
+    }
+
+    // ───────────── 雲端同步核心 ─────────────
+
+    IEnumerator RefreshLeaderboardCoroutine(bool pushLocalFirst)
+    {
+        isFetching = true;
+        errorMessage = "";
+        statusMessage = "正在讀取排行榜資料…";
+        NotifyUpdated();
+
+        LeaderboardConfig.InvalidateCache();
+        LeaderboardConfig config = LeaderboardConfig.Load();
+
+        if (!config.IsConfigured(out string configReason))
+        {
+            ApplyFallbackEntries(SourceMode.LocalOnly,
+                "本機排行模式（尚未設定 Firebase 資料庫網址）",
+                configReason);
+            isFetching = false;
+            NotifyUpdated();
+            yield break;
+        }
+
+        string uploadWarning = null;
+        if (pushLocalFirst)
+        {
+            yield return UploadCurrentPlayerCoroutine(force: true, err => uploadWarning = err);
+        }
+
+        string url = config.BuildCollectionUrl();
+        using (var req = UnityWebRequest.Get(url))
+        {
+            req.timeout = RequestTimeoutSeconds;
+            yield return req.SendWebRequest();
+
+            if (req.result != UnityWebRequest.Result.Success)
+            {
+                string detail = FormatHttpError("讀取雲端排行榜失敗", req);
+                ApplyFallbackEntries(SourceMode.OfflineFallback,
+                    "離線模式 · 顯示上次快取與本機玩家紀錄",
+                    detail);
+                isFetching = false;
+                NotifyUpdated();
+                yield break;
+            }
+
+            List<LeaderboardEntry> parsed;
+            try
+            {
+                parsed = ParseFirebaseCollection(req.downloadHandler.text);
+            }
+            catch (Exception ex)
+            {
+                ApplyFallbackEntries(SourceMode.OfflineFallback,
+                    "解析雲端排行榜資料失敗，暫時顯示快取紀錄",
+                    ex.Message);
+                isFetching = false;
+                NotifyUpdated();
+                yield break;
+            }
+
+            LeaderboardEntry current = BuildCurrentPlayerEntry();
+            bool shouldIncludeSelf = ShouldPublishEntry(current);
+            if (shouldIncludeSelf)
+            {
+                LeaderboardEntry existing = parsed.FirstOrDefault(e => e.playerId == current.playerId);
+                if (existing == null)
+                {
+                    parsed.Add(current);
+                }
+                else
+                {
+                    // 若本次上傳失敗但本機分數較新，於畫面中優先顯示本機最新分數
+                    if (current.correctCount > existing.correctCount ||
+                        (current.correctCount == existing.correctCount && current.answeredCount >= existing.answeredCount))
+                    {
+                        existing.correctCount = current.correctCount;
+                        existing.answeredCount = current.answeredCount;
+                    }
+                    if (!string.IsNullOrWhiteSpace(PlayerNickname.Current))
+                        existing.nickname = current.nickname;
+                }
+            }
+
+            SaveLocalCache(parsed);
+            ApplyRankedEntries(parsed, current);
+
+            sourceMode = SourceMode.CloudSynced;
+            statusMessage = $"雲端排行榜已更新 · 共 {entries.Count} 位玩家";
+            errorMessage = string.IsNullOrWhiteSpace(uploadWarning) ? "" : uploadWarning;
+            isFetching = false;
+            NotifyUpdated();
+        }
+    }
+
+    IEnumerator UploadCurrentPlayerCoroutine(bool force, Action<string> onComplete)
+    {
+        if (isUploading)
+        {
+            onComplete?.Invoke(null);
+            yield break;
+        }
+
+        LeaderboardConfig config = LeaderboardConfig.Load();
+        if (!config.IsConfigured(out _))
+        {
+            hasPendingUpload = false;
+            onComplete?.Invoke(null);
+            yield break;
+        }
+
+        LeaderboardEntry current = BuildCurrentPlayerEntry();
+        if (!ShouldPublishEntry(current))
+        {
+            hasPendingUpload = false;
+            onComplete?.Invoke(null);
+            yield break;
+        }
+
+        string signature = $"{current.playerId}|{current.nickname}|{current.correctCount}|{current.answeredCount}";
+        if (!force && signature == lastUploadedSignature)
+        {
+            hasPendingUpload = false;
+            onComplete?.Invoke(null);
+            yield break;
+        }
+
+        isUploading = true;
+        string url = config.BuildPlayerUrl(current.playerId);
+        string payload = JsonConvert.SerializeObject(new
+        {
+            playerId = current.playerId,
+            nickname = current.nickname,
+            correctCount = current.correctCount,
+            answeredCount = current.answeredCount,
+            updatedUtcMs = current.updatedUtcMs
+        });
+
+        byte[] body = Encoding.UTF8.GetBytes(payload);
+        using (var req = new UnityWebRequest(url, UnityWebRequest.kHttpVerbPUT))
+        {
+            req.timeout = RequestTimeoutSeconds;
+            req.uploadHandler = new UploadHandlerRaw(body);
+            req.downloadHandler = new DownloadHandlerBuffer();
+            req.SetRequestHeader("Content-Type", "application/json; charset=UTF-8");
+            yield return req.SendWebRequest();
+
+            isUploading = false;
+            if (req.result == UnityWebRequest.Result.Success)
+            {
+                lastUploadedSignature = signature;
+                hasPendingUpload = false;
+                onComplete?.Invoke(null);
+            }
+            else
+            {
+                string err = FormatHttpError("上傳個人成績失敗", req);
+                Debug.LogWarning("[Leaderboard] " + err);
+                onComplete?.Invoke(err);
+            }
+        }
+    }
+
+    static bool ShouldPublishEntry(LeaderboardEntry entry)
+    {
+        if (entry == null || string.IsNullOrWhiteSpace(entry.playerId)) return false;
+        bool hasCustomNickname = !string.IsNullOrWhiteSpace(PlayerNickname.Current);
+        bool hasProgress = entry.correctCount > 0 || entry.answeredCount > 0;
+        if (GoogleAccountManager.IsSignedIn)
+            return hasCustomNickname || hasProgress;
+        return hasCustomNickname || hasProgress;
+    }
+
+    // ───────────── 資料解析、合併與排序 ─────────────
+
+    static List<LeaderboardEntry> ParseFirebaseCollection(string jsonText)
+    {
+        var list = new List<LeaderboardEntry>();
+        if (string.IsNullOrWhiteSpace(jsonText)) return list;
+        string trimmed = jsonText.Trim();
+        if (trimmed == "null" || trimmed == "{}") return list;
+
+        JToken token = JToken.Parse(trimmed);
+        if (!(token is JObject root)) return list;
+
+        foreach (JProperty prop in root.Properties())
+        {
+            if (!(prop.Value is JObject obj)) continue;
+            string pid = obj["playerId"]?.ToString();
+            if (string.IsNullOrWhiteSpace(pid)) pid = prop.Name;
+            string nick = PlayerNickname.Normalize(obj["nickname"]?.ToString());
+            if (string.IsNullOrWhiteSpace(nick)) nick = "未命名玩家";
+
+            int correct = Mathf.Max(0, obj["correctCount"]?.Value<int>() ?? 0);
+            int answered = Mathf.Max(correct, obj["answeredCount"]?.Value<int>() ?? correct);
+            long updated = obj["updatedUtcMs"]?.Value<long>() ?? 0L;
+
+            list.Add(new LeaderboardEntry
+            {
+                playerId = pid,
+                nickname = nick,
+                correctCount = correct,
+                answeredCount = answered,
+                updatedUtcMs = updated
+            });
+        }
+        return list;
+    }
+
+    void RebuildLocalPreview()
+    {
+        LeaderboardEntry current = BuildCurrentPlayerEntry();
+        var merged = CollectFallbackEntries(current);
+        ApplyRankedEntries(merged, current);
+        if (sourceMode == SourceMode.Idle)
+        {
+            LeaderboardConfig config = LeaderboardConfig.Load();
+            sourceMode = config.IsConfigured(out _) ? SourceMode.OfflineFallback : SourceMode.LocalOnly;
+        }
+    }
+
+    void ApplyFallbackEntries(SourceMode mode, string status, string error)
+    {
+        LeaderboardEntry current = BuildCurrentPlayerEntry();
+        List<LeaderboardEntry> merged = CollectFallbackEntries(current);
+        ApplyRankedEntries(merged, current);
+        sourceMode = mode;
+        statusMessage = status;
+        errorMessage = error ?? "";
+    }
+
+    List<LeaderboardEntry> CollectFallbackEntries(LeaderboardEntry current)
+    {
+        var byId = new Dictionary<string, LeaderboardEntry>(StringComparer.Ordinal);
+
+        // 1. 先放入上次從雲端抓到的快取紀錄
+        foreach (LeaderboardEntry cached in LoadLocalCache())
+        {
+            if (cached == null || string.IsNullOrWhiteSpace(cached.playerId)) continue;
+            byId[cached.playerId] = CloneEntry(cached);
+        }
+
+        // 2. 掃描此裝置曾登入過的 Google 帳號本機快取
+        foreach (GoogleAccountManager.CloudSaveEnvelope env in GoogleAccountManager.LoadAllLocalProfileCaches())
+        {
+            if (env == null || env.data == null || string.IsNullOrWhiteSpace(env.googleSub)) continue;
+            string pid = BuildGooglePlayerId(env.googleSub);
+            questionHistory.CountFromHistoryString(env.data.history, out int histCorrect, out int histAnswered);
+            int correct = Mathf.Max(Mathf.Max(0, env.data.totalCorrect), histCorrect);
+            int answered = Mathf.Max(Mathf.Max(0, env.data.totalAnswered), Mathf.Max(histAnswered, correct));
+            string nick = PlayerNickname.Normalize(env.data.nickname);
+            if (string.IsNullOrWhiteSpace(nick)) nick = "未命名玩家";
+            long updatedMs = env.updatedUtcTicks > 0
+                ? new DateTimeOffset(new DateTime(env.updatedUtcTicks, DateTimeKind.Utc)).ToUnixTimeMilliseconds()
+                : 0L;
+
+            if (byId.TryGetValue(pid, out LeaderboardEntry existing))
+            {
+                if (correct >= existing.correctCount)
+                {
+                    existing.correctCount = correct;
+                    existing.answeredCount = Mathf.Max(answered, correct);
+                    existing.nickname = nick;
+                    if (updatedMs > existing.updatedUtcMs) existing.updatedUtcMs = updatedMs;
+                }
+            }
+            else
+            {
+                byId[pid] = new LeaderboardEntry
+                {
+                    playerId = pid,
+                    nickname = nick,
+                    correctCount = correct,
+                    answeredCount = answered,
+                    updatedUtcMs = updatedMs
+                };
+            }
+        }
+
+        // 3. 放入目前正在遊玩的玩家即時成績
+        if (current != null && !string.IsNullOrWhiteSpace(current.playerId))
+        {
+            byId[current.playerId] = CloneEntry(current);
+        }
+
+        return byId.Values.ToList();
+    }
+
+    void ApplyRankedEntries(List<LeaderboardEntry> source, LeaderboardEntry current)
+    {
+        string myId = current != null ? current.playerId : GetCurrentPlayerId();
+        var sorted = source
+            .Where(e => e != null && !string.IsNullOrWhiteSpace(e.playerId))
+            .OrderByDescending(e => e.correctCount)
+            .ThenByDescending(e => e.AccuracyPercent)
+            .ThenByDescending(e => e.answeredCount)
+            .ThenBy(e => e.updatedUtcMs <= 0 ? long.MaxValue : e.updatedUtcMs)
+            .ThenBy(e => e.nickname ?? "", StringComparer.Ordinal)
+            .ToList();
+
+        entries.Clear();
+        localEntry = null;
+
+        for (int i = 0; i < sorted.Count; i++)
+        {
+            LeaderboardEntry e = sorted[i];
+            e.rank = i + 1;
+            e.isLocalPlayer = string.Equals(e.playerId, myId, StringComparison.Ordinal);
+            if (e.isLocalPlayer) localEntry = e;
+            if (i < MaxDisplayedEntries)
+                entries.Add(e);
+        }
+
+        if (localEntry == null && current != null)
+        {
+            localEntry = CloneEntry(current);
+            localEntry.isLocalPlayer = true;
+            localEntry.rank = 0;
+        }
+    }
+
+    static LeaderboardEntry CloneEntry(LeaderboardEntry src)
+    {
+        return new LeaderboardEntry
+        {
+            playerId = src.playerId,
+            nickname = string.IsNullOrWhiteSpace(src.nickname) ? "未命名玩家" : src.nickname,
+            correctCount = Mathf.Max(0, src.correctCount),
+            answeredCount = Mathf.Max(Mathf.Max(0, src.correctCount), src.answeredCount),
+            updatedUtcMs = src.updatedUtcMs
+        };
+    }
+
+    // ───────────── 本機快取讀寫 ─────────────
+
+    static string CacheFilePath => Path.Combine(Application.persistentDataPath, "leaderboard_cache.json");
+
+    static void SaveLocalCache(List<LeaderboardEntry> list)
+    {
+        try
+        {
+            var envelope = new LocalCacheEnvelope
+            {
+                fetchedUtcMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+                entries = list ?? new List<LeaderboardEntry>()
+            };
+            string json = JsonConvert.SerializeObject(envelope);
+#if UNITY_WEBGL && !UNITY_EDITOR
+            PlayerPrefs.SetString(WebCachePrefsKey, json);
+            PlayerPrefs.Save();
+#else
+            File.WriteAllText(CacheFilePath, json, new UTF8Encoding(false));
+#endif
+        }
+        catch (Exception ex)
+        {
+            Debug.LogWarning("[Leaderboard] 儲存本機排行榜快取失敗：" + ex.Message);
+        }
+    }
+
+    static List<LeaderboardEntry> LoadLocalCache()
+    {
+        try
+        {
+            string json;
+#if UNITY_WEBGL && !UNITY_EDITOR
+            json = PlayerPrefs.GetString(WebCachePrefsKey, "");
+#else
+            if (!File.Exists(CacheFilePath)) return new List<LeaderboardEntry>();
+            json = File.ReadAllText(CacheFilePath, Encoding.UTF8);
+#endif
+            if (string.IsNullOrWhiteSpace(json)) return new List<LeaderboardEntry>();
+            LocalCacheEnvelope env = JsonConvert.DeserializeObject<LocalCacheEnvelope>(json);
+            return env != null && env.entries != null ? env.entries : new List<LeaderboardEntry>();
+        }
+        catch
+        {
+            return new List<LeaderboardEntry>();
+        }
+    }
+
+    // ───────────── 工具方法 ─────────────
+
+    static string ShortHash(string value)
+    {
+        using (var sha = SHA256.Create())
+        {
+            byte[] hash = sha.ComputeHash(Encoding.UTF8.GetBytes(value ?? ""));
+            var sb = new StringBuilder(16);
+            for (int i = 0; i < 8; i++) sb.Append(hash[i].ToString("x2"));
+            return sb.ToString();
+        }
+    }
+
+    static string FormatHttpError(string prefix, UnityWebRequest req)
+    {
+        string detail = "";
+        try
+        {
+            string body = req.downloadHandler?.text;
+            if (!string.IsNullOrWhiteSpace(body))
+            {
+                JObject obj = JObject.Parse(body);
+                detail = obj["error"]?.ToString() ?? "";
+            }
+        }
+        catch { }
+
+        if (req.responseCode == 401 || req.responseCode == 403)
+            return $"{prefix}（權限不足 HTTP {req.responseCode}）：請檢查 Firebase Realtime Database 的安全性規則是否允許讀寫排行榜節點。";
+
+        if (req.responseCode == 404)
+            return $"{prefix}（HTTP 404）：找不到 Firebase 資料庫，請確認網址是否正確。";
+
+        if (!string.IsNullOrWhiteSpace(detail))
+            return $"{prefix}（HTTP {req.responseCode}）：{detail}";
+
+        return $"{prefix}：{req.error}";
+    }
+
+    static void NotifyUpdated()
+    {
+        Updated?.Invoke();
+    }
+}

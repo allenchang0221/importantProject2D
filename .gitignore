@@ -89,3 +89,10 @@ google_auth.local.json
 /[Aa]ssets/[Rr]esources/google_auth_cfg.bytes.meta
 # Encrypted Google OAuth config is intentionally versioned for cross-device sync.
 !google_auth.enc
+
+# Leaderboard plaintext overrides & transient build-time bundle (never commit)
+leaderboard_config.local.json
+/[Aa]ssets/[Rr]esources/leaderboard_cfg.bytes
+/[Aa]ssets/[Rr]esources/leaderboard_cfg.bytes.meta
+# Encrypted Leaderboard config is intentionally versioned for cross-device sync.
+!leaderboard_config.enc

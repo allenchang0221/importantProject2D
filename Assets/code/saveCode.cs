@@ -27,7 +27,7 @@ public class saveCode : MonoBehaviour, IJoyConBackHandler
     [Serializable]
     public class SaveData
     {
-        public int version = 3;
+        public int version = 4;
         public string created;     // 產生代碼的時間
         public string nickname;    // 舊代碼無此欄位，還原時保留本機暱稱
         public string dex;         // 圖鑑：怪物名稱以 | 分隔
@@ -35,6 +35,8 @@ public class saveCode : MonoBehaviour, IJoyConBackHandler
         public string backpack;    // 背包：怪物名稱以 | 分隔
         public string pet;         // 跟隨寵物：怪物圖檔名
         public int coins;          // 無限刷題金幣
+        public int totalCorrect;   // 累計答對題數（排行榜與統計用）
+        public int totalAnswered;  // 累計已作答題數
         public string customQuestions; // 裝置匯入的自訂題庫 JSON
         public string subjectSelection; // 科目／自訂題庫篩選
         public string legacySubjectSelection;
@@ -56,6 +58,8 @@ public class saveCode : MonoBehaviour, IJoyConBackHandler
             backpack = PlayerPrefs.GetString(KeyBackpack, ""),
             pet = PlayerPrefs.GetString(KeyPet, ""),
             coins = InfinitePracticeMode.Coins,
+            totalCorrect = questionHistory.TotalCorrectCount,
+            totalAnswered = questionHistory.TotalAnsweredCount,
             customQuestions = customQuestions,
             subjectSelection = PlayerPrefs.HasKey(KeySubjectSelection)
                 ? PlayerPrefs.GetString(KeySubjectSelection, "")
@@ -95,6 +99,11 @@ public class saveCode : MonoBehaviour, IJoyConBackHandler
         }
         PlayerPrefs.SetString(KeyDex, d.dex ?? "");
         PlayerPrefs.SetString(KeyHistory, d.history ?? "");
+        questionHistory.CountFromHistoryString(d.history ?? "", out int historyCorrect, out int historyAnswered);
+        int restoredCorrect = Mathf.Max(Mathf.Max(0, d.totalCorrect), historyCorrect);
+        int restoredAnswered = Mathf.Max(Mathf.Max(0, d.totalAnswered), Mathf.Max(historyAnswered, restoredCorrect));
+        PlayerPrefs.SetInt(questionHistory.TotalCorrectSaveKey, restoredCorrect);
+        PlayerPrefs.SetInt(questionHistory.TotalAnsweredSaveKey, restoredAnswered);
         PlayerPrefs.SetString(KeyBackpack, d.backpack ?? "");
         PlayerPrefs.SetString(KeyPet, d.pet ?? "");
         if (!string.IsNullOrWhiteSpace(d.nickname)) PlayerNickname.TrySave(d.nickname, out _);
