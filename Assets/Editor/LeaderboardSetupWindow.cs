@@ -133,7 +133,8 @@ public sealed class LeaderboardSetupWindow : EditorWindow
 
         EditorGUILayout.Space(12);
         EditorGUILayout.LabelField("建議的 Firebase Realtime Database 安全性規則", EditorStyles.boldLabel);
-        EditorGUILayout.TextArea(RecommendedRulesJson, GUILayout.Height(210));
+        var wrapAreaStyle = new GUIStyle(EditorStyles.textArea) { wordWrap = true };
+        EditorGUILayout.TextArea(RecommendedRulesJson, wrapAreaStyle, GUILayout.Height(230), GUILayout.ExpandWidth(true));
 
         EditorGUILayout.EndScrollView();
         EditorGUIUtility.labelWidth = oldLabelWidth;
