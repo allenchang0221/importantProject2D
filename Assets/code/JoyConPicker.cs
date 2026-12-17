@@ -173,10 +173,17 @@ public class JoyConPicker : MonoBehaviour, IJoyConBackHandler
 
         int leftCount = 0;
         int rightCount = 0;
+        int selectedCount = 0;
+        InputDevice singleSelected = null;
         foreach (InputDevice device in devices)
         {
             if (JoyConSupport.GetSide(device) == JoyConSupport.Side.Left) leftCount++;
             else if (JoyConSupport.GetSide(device) == JoyConSupport.Side.Right) rightCount++;
+            if (JoyConSupport.IsSelected(device))
+            {
+                selectedCount++;
+                singleSelected = device;
+            }
         }
         string configuration = devices.Count == 1
             ? "單側（" + JoyConSupport.GetSideLabel(devices[0]) + "）"
@@ -185,8 +192,21 @@ public class JoyConPicker : MonoBehaviour, IJoyConBackHandler
                 : devices.Count == 2
                     ? "兩個單側手把（左右辨識不完整）"
                     : "多個手把";
-        statusText.text = "已偵測 " + devices.Count + " 個 Joy-Con：" + configuration +
-            "\n右側手把：A 下一個、Y 上一個、B 返回、X 確認；選取項目會顯示金框。點選裝置可啟用或停用。";
+        string controlHint;
+        if (selectedCount == 0)
+        {
+            controlHint = "目前已停用所有 Joy-Con，點選下方裝置可重新啟用。";
+        }
+        else if (selectedCount == 1)
+        {
+            controlHint = "單側橫握（" + JoyConSupport.GetSideLabel(singleSelected) +
+                "，SL/SR 朝上）：搖桿控制方向；右／左／下／上鍵＝下一個／上一個／返回／確認。";
+        }
+        else
+        {
+            controlHint = "左側手把控制方向；右側手把：A 下一個、Y 上一個、B 返回、X 確認（選取顯示金框）。";
+        }
+        statusText.text = "已偵測 " + devices.Count + " 個 Joy-Con：" + configuration + "\n" + controlHint;
         for (int i = 0; i < devices.Count; i++)
         {
             InputDevice device = devices[i];

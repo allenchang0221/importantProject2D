@@ -19,7 +19,8 @@ public static class JoyConSupport
 
     static readonly HashSet<int> selectedDeviceIds = new HashSet<int>();
     static readonly HashSet<int> deselectedDeviceIds = new HashSet<int>();
-    static bool leftDirectionHeld, rightDirectionHeld, upDirectionHeld, downDirectionHeld;
+    static readonly List<InputDevice> selectedDevicesBuffer = new List<InputDevice>();
+    static bool nextButtonHeld, prevButtonHeld, confirmButtonHeld, backButtonHeld;
     static GameObject focusFrame;
     static Selectable framedSelectable;
     static readonly Color FocusGold = new Color32(255, 198, 55, 255);
@@ -30,17 +31,17 @@ public static class JoyConSupport
         public int productId;
     }
 
-    /// <summary>Edge-triggered Joy-Con direction actions used by UI navigation.</summary>
-    public static bool LeftPressedThisFrame { get; private set; }
-    public static bool RightPressedThisFrame { get; private set; }
-    public static bool UpPressedThisFrame { get; private set; }
-    public static bool DownPressedThisFrame { get; private set; }
+    /// <summary>Edge-triggered Joy-Con UI button actions.</summary>
+    public static bool TabPressedThisFrame { get; private set; }
+    public static bool PreviousTabPressedThisFrame { get; private set; }
+    public static bool ConfirmPressedThisFrame { get; private set; }
+    public static bool BackPressedThisFrame { get; private set; }
 
-    // Keep the former action names as read-only aliases for any existing scripts.
-    public static bool TabPressedThisFrame => RightPressedThisFrame;
-    public static bool PreviousTabPressedThisFrame => LeftPressedThisFrame;
-    public static bool ConfirmPressedThisFrame => UpPressedThisFrame;
-    public static bool BackPressedThisFrame => DownPressedThisFrame;
+    // Keep direction action aliases for any existing scripts.
+    public static bool RightPressedThisFrame => TabPressedThisFrame;
+    public static bool LeftPressedThisFrame => PreviousTabPressedThisFrame;
+    public static bool UpPressedThisFrame => ConfirmPressedThisFrame;
+    public static bool DownPressedThisFrame => BackPressedThisFrame;
     static JoyConSupport()
     {
         InputSystem.onDeviceChange += OnDeviceChange;
@@ -126,57 +127,142 @@ public static class JoyConSupport
         }
     }
 
-    /// <summary>Use the Joy-Con direction controls to navigate the focused UI.</summary>
+    /// <summary>
+    /// 讀取 Joy-Con 選單控制：
+    /// 雙側：右側手把 A 下一個、Y 上一個、B 返回、X 確認。
+    /// 單側（SL/SR 朝上橫握）：四顆按鈕依橫握方位當作右側手把（右：下一個、左：上一個、下：返回、上：確認）。
+    /// </summary>
     public static void UpdateButtonMappings()
     {
+        CollectSelectedJoyCons(selectedDevicesBuffer);
+        bool nextPressed = false;
+        bool prevPressed = false;
+        bool confirmPressed = false;
+        bool backPressed = false;
+
+        if (selectedDevicesBuffer.Count == 1)
+        {
+            ReadSingleHorizontalButtons(selectedDevicesBuffer[0],
+                ref nextPressed, ref prevPressed, ref confirmPressed, ref backPressed);
+        }
+        else if (selectedDevicesBuffer.Count > 1)
+        {
+            bool hasRight = HasSide(selectedDevicesBuffer, Side.Right);
+            for (int i = 0; i < selectedDevicesBuffer.Count; i++)
+            {
+                InputDevice device = selectedDevicesBuffer[i];
+                if (hasRight && GetSide(device) != Side.Right) continue;
+                ReadVerticalRightButtons(device,
+                    ref nextPressed, ref prevPressed, ref confirmPressed, ref backPressed);
+            }
+        }
+
+        TabPressedThisFrame = nextPressed && !nextButtonHeld;
+        PreviousTabPressedThisFrame = prevPressed && !prevButtonHeld;
+        ConfirmPressedThisFrame = confirmPressed && !confirmButtonHeld;
+        BackPressedThisFrame = backPressed && !backButtonHeld;
+
+        if (PreviousTabPressedThisFrame) MoveUISelection(-1);
+        else if (TabPressedThisFrame) MoveUISelection(1);
+        if (ConfirmPressedThisFrame) SubmitUISelection();
+        if (BackPressedThisFrame) CloseTopPopup();
+
+        nextButtonHeld = nextPressed;
+        prevButtonHeld = prevPressed;
+        confirmButtonHeld = confirmPressed;
+        backButtonHeld = backPressed;
+        RefreshFocusFrame();
+    }
+
+    static void CollectSelectedJoyCons(List<InputDevice> result)
+    {
+        result.Clear();
         SelectConnectedJoyCons();
-        Vector2 direction = ReadMoveDirection();
-        InputDevice singleDevice = null;
-        int selectedCount = 0;
         foreach (InputDevice device in InputSystem.devices)
         {
-            if (!selectedDeviceIds.Contains(device.deviceId) || !IsJoyConDevice(device)) continue;
-            selectedCount++;
-            singleDevice = device;
+            if (selectedDeviceIds.Contains(device.deviceId) && IsJoyConDevice(device))
+                result.Add(device);
         }
+    }
 
-        // A single horizontal Joy-Con is held with its console rail facing up.
-        // The left and right halves have rails on opposite sides, so rotate each axis accordingly.
-        if (selectedCount == 1)
+    static bool HasSide(List<InputDevice> devices, Side side)
+    {
+        for (int i = 0; i < devices.Count; i++)
+            if (GetSide(devices[i]) == side) return true;
+        return false;
+    }
+
+    static void ReadVerticalRightButtons(InputDevice device,
+        ref bool nextPressed, ref bool prevPressed, ref bool confirmPressed, ref bool backPressed)
+    {
+        foreach (InputControl control in device.allControls)
         {
-            if (GetSide(singleDevice) == Side.Left)
-                direction = new Vector2(-direction.y, direction.x);
-            else if (GetSide(singleDevice) == Side.Right)
-                direction = new Vector2(direction.y, -direction.x);
+            if (!(control is ButtonControl button) || !button.isPressed) continue;
+            string name = control.name ?? "";
+            string displayName = control.displayName ?? "";
+            if (MatchesButton(name, displayName, "buttonEast", "A")) nextPressed = true;
+            else if (MatchesButton(name, displayName, "buttonWest", "Y")) prevPressed = true;
+            else if (MatchesButton(name, displayName, "buttonSouth", "B")) backPressed = true;
+            else if (MatchesButton(name, displayName, "buttonNorth", "X")) confirmPressed = true;
         }
+    }
 
-        bool leftPressed = false, rightPressed = false, upPressed = false, downPressed = false;
-        if (Mathf.Abs(direction.x) > Mathf.Abs(direction.y))
+    static void ReadSingleHorizontalButtons(InputDevice device,
+        ref bool nextPressed, ref bool prevPressed, ref bool confirmPressed, ref bool backPressed)
+    {
+        Side side = GetSide(device);
+        if (side == Side.Left)
         {
-            leftPressed = direction.x < -0.55f;
-            rightPressed = direction.x > 0.55f;
+            // 左 Joy-Con 逆時針旋轉 90°（SL/SR 朝上、搖桿在左手、四顆方向鍵在右手）：
+            // 右(▼ dpad/down)=下一個、左(▲ dpad/up)=上一個、上(▶ dpad/right)=確認、下(◀ dpad/left)=返回
+            foreach (InputControl control in device.allControls)
+            {
+                if (!(control is ButtonControl button) || !button.isPressed) continue;
+                if (control.path.IndexOf("dpad", StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    string dpadName = (control.name ?? "").ToLowerInvariant();
+                    if (dpadName == "down" || dpadName == "south") nextPressed = true;
+                    else if (dpadName == "up" || dpadName == "north") prevPressed = true;
+                    else if (dpadName == "right" || dpadName == "east") confirmPressed = true;
+                    else if (dpadName == "left" || dpadName == "west") backPressed = true;
+                    continue;
+                }
+
+                // 若系統驅動已將單側左 Joy-Con 橫握按鈕映射為標準 buttonEast/West/South/North，直接對應。
+                string name = control.name ?? "";
+                string displayName = control.displayName ?? "";
+                if (MatchesButton(name, displayName, "buttonEast", "A")) nextPressed = true;
+                else if (MatchesButton(name, displayName, "buttonWest", "Y")) prevPressed = true;
+                else if (MatchesButton(name, displayName, "buttonSouth", "B")) backPressed = true;
+                else if (MatchesButton(name, displayName, "buttonNorth", "X")) confirmPressed = true;
+            }
+            return;
         }
-        else
+
+        if (side == Side.Right)
         {
-            upPressed = direction.y > 0.55f;
-            downPressed = direction.y < -0.55f;
+            // 右 Joy-Con 順時針旋轉 90°（SL/SR 朝上、搖桿在左手、A/B/X/Y 在右手）：
+            // 右(X buttonNorth)=下一個、左(B buttonSouth)=上一個、上(Y buttonWest)=確認、下(A buttonEast)=返回
+            foreach (InputControl control in device.allControls)
+            {
+                if (!(control is ButtonControl button) || !button.isPressed) continue;
+                string name = control.name ?? "";
+                string displayName = control.displayName ?? "";
+                if (MatchesButton(name, displayName, "buttonNorth", "X")) nextPressed = true;
+                else if (MatchesButton(name, displayName, "buttonSouth", "B")) prevPressed = true;
+                else if (MatchesButton(name, displayName, "buttonWest", "Y")) confirmPressed = true;
+                else if (MatchesButton(name, displayName, "buttonEast", "A")) backPressed = true;
+            }
+            return;
         }
 
-        LeftPressedThisFrame = leftPressed && !leftDirectionHeld;
-        RightPressedThisFrame = rightPressed && !rightDirectionHeld;
-        UpPressedThisFrame = upPressed && !upDirectionHeld;
-        DownPressedThisFrame = downPressed && !downDirectionHeld;
+        ReadVerticalRightButtons(device, ref nextPressed, ref prevPressed, ref confirmPressed, ref backPressed);
+    }
 
-        if (LeftPressedThisFrame) MoveUISelection(-1);
-        else if (RightPressedThisFrame) MoveUISelection(1);
-        if (UpPressedThisFrame) SubmitUISelection();
-        if (DownPressedThisFrame) CloseTopPopup();
-
-        leftDirectionHeld = leftPressed;
-        rightDirectionHeld = rightPressed;
-        upDirectionHeld = upPressed;
-        downDirectionHeld = downPressed;
-        RefreshFocusFrame();
+    static bool MatchesButton(string controlName, string displayName, string expectedControlName, string expectedLabel)
+    {
+        return controlName.Equals(expectedControlName, StringComparison.OrdinalIgnoreCase) ||
+            displayName.Equals(expectedLabel, StringComparison.OrdinalIgnoreCase);
     }
     static List<Selectable> GetTopCanvasSelectables()
     {
@@ -394,33 +480,33 @@ public static class JoyConSupport
 
     public static Vector2 ReadMoveDirection()
     {
-        SelectConnectedJoyCons();
-        Vector2 strongest = Vector2.zero;
-        foreach (InputDevice device in InputSystem.devices)
+        CollectSelectedJoyCons(selectedDevicesBuffer);
+        if (selectedDevicesBuffer.Count == 0) return Vector2.zero;
+
+        if (selectedDevicesBuffer.Count == 1)
         {
-            if (!selectedDeviceIds.Contains(device.deviceId)) continue;
+            // 單側橫握（SL/SR 朝上）：僅由搖桿控制方向，四顆按鈕改作為右側手把的選單鍵。
+            InputDevice singleDevice = selectedDevicesBuffer[0];
+            Vector2 direction = ReadStickDirection(singleDevice);
+            Side side = GetSide(singleDevice);
+            if (side == Side.Left)
+                direction = new Vector2(-direction.y, direction.x);
+            else if (side == Side.Right)
+                direction = new Vector2(direction.y, -direction.x);
 
-            Vector2 direction = Vector2.zero;
-            if (device is Gamepad gamepad)
-            {
-                direction = gamepad.leftStick.ReadValue();
-                Vector2 rightStick = gamepad.rightStick.ReadValue();
-                if (rightStick.sqrMagnitude > direction.sqrMagnitude) direction = rightStick;
-            }
-            else if (device is Joystick joystick)
-            {
-                direction = joystick.stick.ReadValue();
-            }
+            if (direction.magnitude < 0.18f) return Vector2.zero;
+            return Vector2.ClampMagnitude(direction, 1f);
+        }
 
-            // Joy-Con custom layouts and generated HID layouts may expose a named stick
-            // even when Unity doesn't classify the device as a Gamepad or Joystick.
-            foreach (InputControl control in device.allControls)
-            {
-                if (!(control is StickControl stick)) continue;
-                Vector2 stickValue = stick.ReadValue();
-                if (stickValue.sqrMagnitude > direction.sqrMagnitude) direction = stickValue;
-            }
+        // 雙側模式：左側手把控制方向（搖桿與方向鍵皆可用，不旋轉）。
+        bool hasLeft = HasSide(selectedDevicesBuffer, Side.Left);
+        Vector2 strongest = Vector2.zero;
+        for (int i = 0; i < selectedDevicesBuffer.Count; i++)
+        {
+            InputDevice device = selectedDevicesBuffer[i];
+            if (hasLeft && GetSide(device) != Side.Left) continue;
 
+            Vector2 direction = ReadStickDirection(device);
             Vector2 dpadDirection = ReadDpad(device);
             if (dpadDirection.sqrMagnitude > direction.sqrMagnitude)
                 direction = dpadDirection;
@@ -430,6 +516,31 @@ public static class JoyConSupport
 
         if (strongest.magnitude < 0.18f) return Vector2.zero;
         return Vector2.ClampMagnitude(strongest, 1f);
+    }
+
+    static Vector2 ReadStickDirection(InputDevice device)
+    {
+        Vector2 direction = Vector2.zero;
+        if (device is Gamepad gamepad)
+        {
+            direction = gamepad.leftStick.ReadValue();
+            Vector2 rightStick = gamepad.rightStick.ReadValue();
+            if (rightStick.sqrMagnitude > direction.sqrMagnitude) direction = rightStick;
+        }
+        else if (device is Joystick joystick)
+        {
+            direction = joystick.stick.ReadValue();
+        }
+
+        // Joy-Con custom layouts and generated HID layouts may expose a named stick
+        // even when Unity doesn't classify the device as a Gamepad or Joystick.
+        foreach (InputControl control in device.allControls)
+        {
+            if (!(control is StickControl stick)) continue;
+            Vector2 stickValue = stick.ReadValue();
+            if (stickValue.sqrMagnitude > direction.sqrMagnitude) direction = stickValue;
+        }
+        return direction;
     }
 
     static Vector2 ReadDpad(InputDevice device)
