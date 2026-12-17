@@ -12,5 +12,6 @@
                 <data android:scheme="com.googleusercontent.apps.656201551870-865oc8djfmgsod14sb73ng4a5epvq0e0" />
             </intent-filter>
         </activity>
+        <activity android:name="com.importantproject2d.googleauth.GoogleCredentialActivity" android:exported="false" android:theme="@android:style/Theme.Translucent.NoTitleBar" />
     </application>
 </manifest>

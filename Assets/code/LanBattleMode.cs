@@ -225,9 +225,9 @@ public sealed class LanBattleMode : MonoBehaviour, IJoyConBackHandler
 
     void BuildStatuePrompt()
     {
-        BuildStatuePrompt("LanBattleStatue", "區域網路對戰｜限時", "限時", () => OpenLobby(QuizMode.Timed),
+        BuildStatuePrompt("LanBattleStatue", "區域網路對戰｜限時", "限時對戰", () => OpenLobby(QuizMode.Timed),
             out statueButtonRect, out statueButtonObject, out statueHintRect, out statueHintObject);
-        BuildStatuePrompt("QuestionCountStatue", "區域網路對戰｜限答題數", "限答題數", () => OpenLobby(QuizMode.Questions),
+        BuildStatuePrompt("QuestionCountStatue", "區域網路對戰｜限答題數", "限答題數對戰", () => OpenLobby(QuizMode.Questions),
             out countStatueButtonRect, out countStatueButtonObject, out countStatueHintRect, out countStatueHintObject);
     }
 

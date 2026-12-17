@@ -405,7 +405,7 @@ public sealed class GoogleAccountManager : MonoBehaviour
         GoogleAuthStartWebGL(gameObject.name, nameof(OnWebAuthToken), nameof(OnMobileAuthError),
             config.webClientId, OAuthScopes, forceAccountChooser ? "select_account" : "");
 #elif UNITY_ANDROID && !UNITY_EDITOR
-        StartMobilePkceAuth(config.androidClientId, isIos: false, forceAccountChooser);
+        StartAndroidCredentialSignIn(config.webClientId);
 #elif UNITY_IOS && !UNITY_EDITOR
         StartMobilePkceAuth(config.iosClientId, isIos: true, forceAccountChooser);
 #else
@@ -521,6 +521,91 @@ public sealed class GoogleAccountManager : MonoBehaviour
     }
 #endif
 
+#if UNITY_ANDROID && !UNITY_EDITOR
+    void StartAndroidCredentialSignIn(string webClientId)
+    {
+        if (string.IsNullOrWhiteSpace(webClientId))
+        {
+            HandleAuthFailure("請設定 Google 網頁應用程式 Client ID，並重新打包 Android。");
+            return;
+        }
+        try
+        {
+            using (var bridge = new AndroidJavaClass("com.importantproject2d.googleauth.GoogleAuthBridge"))
+                bridge.CallStatic("startCredential", gameObject.name, nameof(OnAndroidCredential), nameof(OnMobileAuthError), webClientId, "", false);
+        }
+        catch (Exception e) { HandleAuthFailure("啟動 Google 登入失敗：" + e.Message); }
+    }
+
+    string androidRefreshPayload;
+    bool androidRefreshFinished;
+
+    public void OnAndroidCredential(string payload)
+    {
+        if (!isSigningIn) return;
+        try
+        {
+            JObject json = JObject.Parse(payload);
+            string token = json["access_token"]?.ToString();
+            string email = json["email"]?.ToString();
+            if (string.IsNullOrWhiteSpace(token) || string.IsNullOrWhiteSpace(email))
+            {
+                HandleAuthFailure("Google 登入資料不完整。");
+                return;
+            }
+            StartCoroutine(CompleteSignInWithTokenCoroutine(token, "", 3600, email));
+        }
+        catch (Exception) { HandleAuthFailure("無法解析 Google 登入資料。"); }
+    }
+
+    public void OnAndroidRefresh(string payload)
+    {
+        androidRefreshPayload = payload;
+        androidRefreshFinished = true;
+    }
+
+    public void OnAndroidRefreshError(string message)
+    {
+        androidRefreshPayload = null;
+        androidRefreshFinished = true;
+    }
+
+    IEnumerator RefreshAndroidAccessToken(Action<bool> onResult)
+    {
+        if (session == null || string.IsNullOrWhiteSpace(session.email))
+        {
+            onResult?.Invoke(false);
+            yield break;
+        }
+        androidRefreshFinished = false;
+        androidRefreshPayload = null;
+        try
+        {
+            using (var bridge = new AndroidJavaClass("com.importantproject2d.googleauth.GoogleAuthBridge"))
+                bridge.CallStatic("startCredential", gameObject.name, nameof(OnAndroidRefresh), nameof(OnAndroidRefreshError), "", session.email, true);
+        }
+        catch (Exception) { androidRefreshFinished = true; }
+        float deadline = Time.realtimeSinceStartup + 20f;
+        while (!androidRefreshFinished && Time.realtimeSinceStartup < deadline)
+            yield return null;
+        string token = null;
+        if (androidRefreshFinished && !string.IsNullOrEmpty(androidRefreshPayload))
+        {
+            try
+            {
+                JObject json = JObject.Parse(androidRefreshPayload);
+                if (string.Equals(json["email"]?.ToString(), session.email, StringComparison.OrdinalIgnoreCase))
+                    token = json["access_token"]?.ToString();
+            }
+            catch (Exception) { }
+        }
+        if (string.IsNullOrWhiteSpace(token)) { onResult?.Invoke(false); yield break; }
+        session.accessToken = token;
+        session.accessTokenExpiresUtcTicks = DateTime.UtcNow.AddMinutes(55).Ticks;
+        SaveSession(session);
+        onResult?.Invoke(true);
+    }
+#endif
     void StartMobilePkceAuth(string clientId, bool isIos, bool forceAccountChooser)
     {
         string redirectUri = GoogleAuthConfig.BuildMobileRedirectUri(clientId);
@@ -674,7 +759,7 @@ public sealed class GoogleAccountManager : MonoBehaviour
         }
     }
 
-    IEnumerator CompleteSignInWithTokenCoroutine(string accessToken, string refreshToken, int expiresInSeconds)
+    IEnumerator CompleteSignInWithTokenCoroutine(string accessToken, string refreshToken, int expiresInSeconds, string expectedEmail = null)
     {
         statusMessage = "正在取得 Google 帳號資料…";
         NotifyStateChanged();
@@ -707,6 +792,11 @@ public sealed class GoogleAccountManager : MonoBehaviour
             }
         }
 
+        if (!string.IsNullOrEmpty(expectedEmail) && !string.Equals(email, expectedEmail, StringComparison.OrdinalIgnoreCase))
+        {
+            HandleAuthFailure("Google 授權帳號與所選帳號不一致，請重新登入。");
+            yield break;
+        }
         if (string.IsNullOrWhiteSpace(sub))
         {
             HandleAuthFailure("無法取得 Google 帳號識別碼（sub）。");
@@ -1118,6 +1208,10 @@ public sealed class GoogleAccountManager : MonoBehaviour
 
     IEnumerator ForceRefreshAccessTokenCoroutine(Action<bool> onResult)
     {
+#if UNITY_ANDROID && !UNITY_EDITOR
+        yield return RefreshAndroidAccessToken(onResult);
+        yield break;
+#endif
         if (!IsSignedIn || string.IsNullOrWhiteSpace(session.refreshToken))
         {
             onResult?.Invoke(false);
@@ -1285,6 +1379,7 @@ public sealed class GoogleAccountManager : MonoBehaviour
 
     void SaveProfileSnapshotForSub(string sub)
     {
+
         if (string.IsNullOrWhiteSpace(sub)) return;
         try
         {
@@ -1398,6 +1493,7 @@ public sealed class GoogleAccountManager : MonoBehaviour
 
     CloudSaveEnvelope LoadLocalProfileCache(string sub)
     {
+
         if (string.IsNullOrWhiteSpace(sub)) return null;
         try
         {
@@ -1431,6 +1527,7 @@ public sealed class GoogleAccountManager : MonoBehaviour
     void WriteActiveOwnerSub(string sub)
     {
 #if UNITY_WEBGL && !UNITY_EDITOR
+
         if (string.IsNullOrWhiteSpace(sub)) PlayerPrefs.DeleteKey(WebOwnerPrefsKey);
         else PlayerPrefs.SetString(WebOwnerPrefsKey, sub.Trim());
         PlayerPrefs.Save();

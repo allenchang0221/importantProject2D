@@ -41,6 +41,20 @@ public final class GoogleAuthBridge {
         });
     }
 
+    public static void startCredential(String receiver, String callback, String error, String webId, String email, boolean refresh) {
+        Activity activity = getUnityActivity();
+        if (activity == null) { sendUnityMessage(receiver, error, "找不到 Android Activity。"); return; }
+        try {
+            Intent intent = new Intent(activity, GoogleCredentialActivity.class);
+            intent.putExtra("receiver", receiver);
+            intent.putExtra("callback", callback);
+            intent.putExtra("error", error);
+            intent.putExtra("webId", webId);
+            intent.putExtra("email", email);
+            intent.putExtra("refresh", refresh);
+            activity.startActivity(intent);
+        } catch (Exception e) { sendUnityMessage(receiver, error, "無法啟動 Google 登入。"); }
+    }
     static Activity getUnityActivity() {
         try {
             Class<?> unityPlayer = Class.forName("com.unity3d.player.UnityPlayer");
@@ -58,7 +72,7 @@ public final class GoogleAuthBridge {
         sendUnityMessage(receiverObject, errorCallback, message != null ? message : "Google 登入失敗。");
     }
 
-    private static void sendUnityMessage(String receiver, String method, String payload) {
+    static void sendUnityMessage(String receiver, String method, String payload) {
         if (receiver == null || receiver.isEmpty()) return;
         try {
             Class<?> unityPlayer = Class.forName("com.unity3d.player.UnityPlayer");
