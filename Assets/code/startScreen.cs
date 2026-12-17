@@ -112,13 +112,13 @@ public class startScreen : MonoBehaviour
 
         bool signedIn = GoogleAccountManager.IsSignedIn;
         bool signingIn = GoogleAccountManager.IsSigningIn;
-        bool busy = GoogleAccountManager.IsBusy;
+        bool busy = GoogleAccountManager.IsBusy || GoogleAccountManager.CurrentSyncState == GoogleAccountManager.SyncState.Syncing;
         bool resumeHunt = InfinitePracticeMode.HasPendingOutdoorHunt;
 
         if (subtitleLabel != null)
         {
             if (!signedIn)
-                subtitleLabel.text = "請使用 Google 帳號登入，跨裝置自動同步你的學習圖鑑與進度";
+                subtitleLabel.text = "請在 Google 授權頁勾選雲端硬碟的應用程式設定資料權限，才能開始遊戲。";
             else if (resumeHunt)
                 subtitleLabel.text = "偵測到未完成狩獵，開始後會接續同一題";
             else
@@ -132,7 +132,7 @@ public class startScreen : MonoBehaviour
         {
             if (googleSignInButton != null) googleSignInButton.interactable = !busy;
             if (googleSignInLabel != null)
-                googleSignInLabel.text = signingIn ? "等待瀏覽器完成 Google 登入…" : "使用 Google 帳號登入";
+                googleSignInLabel.text = signingIn ? "等待 Google 授權…" : "使用 Google 帳號登入";
             if (cancelSignInButtonGO != null) cancelSignInButtonGO.SetActive(signingIn);
         }
         else
@@ -216,7 +216,7 @@ public class startScreen : MonoBehaviour
 
     void StartGame()
     {
-        if (studyGuard.IsBlocked || GoogleAccountManager.IsBusy) return;
+        if (studyGuard.IsBlocked || GoogleAccountManager.IsBusy || GoogleAccountManager.CurrentSyncState == GoogleAccountManager.SyncState.Syncing) return;
         if (!GoogleAccountManager.IsSignedIn)
         {
             GoogleAccountManager.SignIn();
@@ -236,6 +236,18 @@ public class startScreen : MonoBehaviour
         SceneManager.LoadScene(HomeScene);
     }
 
+    CanvasGroup canvasGroup;
+
+    void Update()
+    {
+        if (canvasGroup == null) return;
+        bool blocked = GoogleAccountManager.CurrentSyncState == GoogleAccountManager.SyncState.Syncing;
+        if (canvasGroup.interactable == !blocked) return;
+        canvasGroup.interactable = !blocked;
+        canvasGroup.blocksRaycasts = !blocked;
+        if (blocked && EventSystem.current != null) EventSystem.current.SetSelectedGameObject(null);
+    }
+
     void BuildUI()
     {
         canvasGO = new GameObject("StartScreenCanvas", typeof(RectTransform));
@@ -249,6 +261,7 @@ public class startScreen : MonoBehaviour
         scaler.referenceResolution = new Vector2(1920f, 1080f);
         scaler.screenMatchMode = CanvasScaler.ScreenMatchMode.Expand;
         canvasGO.AddComponent<GraphicRaycaster>();
+        canvasGroup = canvasGO.AddComponent<CanvasGroup>();
 
         // 全螢幕背景
         var bg = NewUI("Background", canvasGO.transform);

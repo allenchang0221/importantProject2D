@@ -21,6 +21,7 @@ import org.json.JSONObject;
 
 public class GoogleCredentialActivity extends Activity {
     private static final int AUTHORIZE = 4312;
+    private static final String DRIVE_SCOPE = "https://www.googleapis.com/auth/drive.appdata";
     private String receiver, callback, error, email;
     private boolean completed;
 
@@ -67,12 +68,12 @@ public class GoogleCredentialActivity extends Activity {
         try {
             AuthorizationRequest request = AuthorizationRequest.builder()
                 .setAccount(new Account(email, "com.google"))
-                .setRequestedScopes(Collections.singletonList(new Scope("https://www.googleapis.com/auth/drive.appdata")))
+                .setRequestedScopes(Collections.singletonList(new Scope(DRIVE_SCOPE)))
                 .build();
             Identity.getAuthorizationClient(this).authorize(request)
                 .addOnSuccessListener(result -> {
                     if (result.hasResolution()) {
-                        if (!interactive) { fail("請重新登入 Google 以授權雲端存檔。"); return; }
+                        if (!interactive) { fail("drive_permission_required"); return; }
                         try { startIntentSenderForResult(result.getPendingIntent().getIntentSender(), AUTHORIZE, null, 0, 0, 0); }
                         catch (Exception e) { fail("無法開啟 Google 雲端授權。"); }
                     } else complete(result);
@@ -95,13 +96,16 @@ public class GoogleCredentialActivity extends Activity {
     }
 
     private void complete(AuthorizationResult result) {
-        if (result.getAccessToken() == null || result.getAccessToken().isEmpty() ||
-            !result.getGrantedScopes().contains("https://www.googleapis.com/auth/drive.appdata")) {
-            fail("尚未授權 Google 雲端存檔。"); return;
+        if (!result.getGrantedScopes().contains(DRIVE_SCOPE)) {
+            fail("drive_permission_required"); return;
+        }
+        if (result.getAccessToken() == null || result.getAccessToken().isEmpty()) {
+            fail("未取得 Google 存取權杖，請重新登入。"); return;
         }
         try {
             JSONObject payload = new JSONObject();
             payload.put("access_token", result.getAccessToken());
+            payload.put("scope", android.text.TextUtils.join(" ", result.getGrantedScopes()));
             payload.put("email", email);
             GoogleAuthBridge.sendUnityMessage(receiver, callback, payload.toString());
             completed = true;

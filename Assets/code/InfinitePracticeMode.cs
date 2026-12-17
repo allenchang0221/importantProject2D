@@ -47,7 +47,6 @@ public sealed class InfinitePracticeMode : MonoBehaviour, IJoyConBackHandler
     RectTransform statueCanvasRect;
     RectTransform statueButtonRect;
     GameObject statueButtonGO;
-    string lastRewardMessage;
     Font font;
 
     public static bool IsActive => active;
@@ -141,7 +140,8 @@ public sealed class InfinitePracticeMode : MonoBehaviour, IJoyConBackHandler
 
     void OnSceneLoaded(Scene scene, LoadSceneMode mode)
     {
-        if (HasPendingOutdoorHunt && !outdoorHuntSubmitted)
+        // Start 的登入與授權完成後，由 startScreen.StartGame 接續狩獵。
+        if (scene.name != "start" && HasPendingOutdoorHunt && !outdoorHuntSubmitted)
         {
             ResumeOutdoorHunt();
             if (scene.name != QuestionScene) return;
@@ -158,7 +158,6 @@ public sealed class InfinitePracticeMode : MonoBehaviour, IJoyConBackHandler
         coinHudGO.SetActive(scene.name != "start");
         practiceExitGO.SetActive(isPracticeScene);
         PositionCoinHud(scene.name);
-        if (scene.name != ResultScene) lastRewardMessage = null;
         fundsToast.gameObject.SetActive(false);
         // 只在因金幣不足被送回來時延續提示，低餘額開局或離開無限刷題都不提示。
         if (!isHome) returningForInsufficientFunds = false;
@@ -179,7 +178,6 @@ public sealed class InfinitePracticeMode : MonoBehaviour, IJoyConBackHandler
             hasPracticeReturnPosition = false;
         }
         active = true;
-        if (instance != null) instance.lastRewardMessage = null;
         backpack.pendingMonster = null;
         showImage.forceQuestion = null;
         SceneManager.LoadScene(QuestionScene);
@@ -271,11 +269,7 @@ public sealed class InfinitePracticeMode : MonoBehaviour, IJoyConBackHandler
         PlayerPrefs.SetInt(CoinSaveKey, Coins - amount);
         PlayerPrefs.Save();
         GoogleAccountManager.NotifyLocalDataChanged();
-        if (instance != null)
-        {
-            instance.lastRewardMessage = null;
-            instance.RefreshCoinLabels();
-        }
+        if (instance != null) instance.RefreshCoinLabels();
         return true;
     }
 
@@ -286,14 +280,11 @@ public sealed class InfinitePracticeMode : MonoBehaviour, IJoyConBackHandler
         PlayerPrefs.SetInt(CoinSaveKey, total > int.MaxValue ? int.MaxValue : (int)total);
         PlayerPrefs.Save();
         GoogleAccountManager.NotifyLocalDataChanged();
-        if (instance != null)
-        {
-            instance.lastRewardMessage = null;
-            instance.RefreshCoinLabels();
-        }
+        if (instance != null) instance.RefreshCoinLabels();
     }
 
-    public static void AwardAnswer(bool isCorrect, bool answered)
+    // 回傳結算後的實際增減，避免餘額觸底或達上限時顯示錯誤的金額。
+    public static int AwardAnswer(bool isCorrect)
     {
         int balance = Coins;
         int change = isCorrect ? 100 : active ? 0 : -200;
@@ -304,14 +295,11 @@ public sealed class InfinitePracticeMode : MonoBehaviour, IJoyConBackHandler
         GoogleAccountManager.NotifyLocalDataChanged();
         if (instance != null)
         {
-            string result = isCorrect ? "答對 +100"
-                : active ? answered ? "答錯 不扣金幣" : "未作答 不扣金幣"
-                : answered ? "答錯 -200" : "未作答 -200";
-            instance.lastRewardMessage = result + "　" + nextBalance.ToString("N0");
             instance.RefreshCoinLabels();
             if (!active && nextBalance < MinimumCoinsToCaptureMonster)
                 instance.ShowFundsToast(3.5f);
         }
+        return nextBalance - balance;
     }
 
     void BuildUI()
@@ -448,7 +436,7 @@ public sealed class InfinitePracticeMode : MonoBehaviour, IJoyConBackHandler
         coinHudRect = NewRect("CoinHud", root);
         coinHudRect.anchorMin = coinHudRect.anchorMax = coinHudRect.pivot = new Vector2(1f, 1f);
         coinHudRect.anchoredPosition = new Vector2(-22f, -22f);
-        coinHudRect.sizeDelta = new Vector2(260f, 58f);
+        coinHudRect.sizeDelta = new Vector2(120f, 58f);
         Image coinCardImage = coinHudRect.gameObject.AddComponent<Image>();
         coinCardImage.color = new Color32(61, 41, 26, 238);
         coinCardImage.raycastTarget = false;
@@ -460,10 +448,10 @@ public sealed class InfinitePracticeMode : MonoBehaviour, IJoyConBackHandler
         coinIcon.sprite = Resources.Load<Sprite>("coinIcon");
         coinIcon.preserveAspect = true;
         coinIcon.raycastTarget = false;
-        coinLabel = NewText(coinHudRect, "0", 22, TextAnchor.MiddleLeft, new Color32(244, 203, 128, 255));
+        coinLabel = NewText(coinHudRect, "0", 28, TextAnchor.MiddleLeft, new Color32(244, 203, 128, 255));
         Stretch(coinLabel.rectTransform);
         coinLabel.rectTransform.offsetMin = new Vector2(62f, 0f);
-        coinLabel.rectTransform.offsetMax = new Vector2(-8f, 0f);
+        coinLabel.rectTransform.offsetMax = new Vector2(-14f, 0f);
         coinHudGO = coinHudRect.gameObject;
     }
 
@@ -512,7 +500,12 @@ public sealed class InfinitePracticeMode : MonoBehaviour, IJoyConBackHandler
     {
         int balance = Coins;
         if (coinLabel != null)
-            coinLabel.text = !string.IsNullOrEmpty(lastRewardMessage) ? lastRewardMessage : balance.ToString("N0");
+        {
+            coinLabel.text = balance.ToString("N0");
+            RectTransform label = coinLabel.rectTransform;
+            float width = label.offsetMin.x + Mathf.Ceil(coinLabel.preferredWidth) - label.offsetMax.x;
+            coinHudRect.SetSizeWithCurrentAnchors(RectTransform.Axis.Horizontal, Mathf.Max(120f, width));
+        }
         if (SceneManager.GetActiveScene().name == OutdoorScene && balance < MinimumCoinsToCaptureMonster)
             ShowFundsToast();
     }

@@ -78,7 +78,7 @@ public class showIsTrue : MonoBehaviour, IJoyConBackHandler
         bool isCorrect = answered && showImage.correct == showImage.ans;
         Color accent = isCorrect ? correctColor : answered ? wrongColor : unansweredColor;
 
-        InfinitePracticeMode.AwardAnswer(isCorrect, answered);
+        int coinChange = InfinitePracticeMode.AwardAnswer(isCorrect);
 
         // 記到做題紀錄（主畫面「做題紀錄」按鈕會列出）
         questionHistory.Add(showImage.currentQuestionName, showImage.ans, showImage.correct);
@@ -101,9 +101,14 @@ public class showIsTrue : MonoBehaviour, IJoyConBackHandler
             text.enableAutoSizing = true;
             text.fontSizeMin = resultMinFontSize;
             text.fontSizeMax = resultMaxFontSize;
-            text.enableWordWrapping = true;
+            text.enableWordWrapping = false;
+            text.richText = true;
             text.color = accent;
-            text.text = isCorrect ? "答對了！" : answered ? "答錯了" : "沒有作答";
+            string result = isCorrect ? "答對了！" : answered ? "答錯了" : "沒有作答";
+            string reward = coinChange == 0
+                ? (isCorrect ? "金幣已滿" : "不扣金幣")
+                : $"{coinChange:+0;-0} 金幣";
+            text.text = $"{result} <size=75%><color=#F4CB80>{reward}</color></size>";
         }
         if (resultSubText != null)
         {

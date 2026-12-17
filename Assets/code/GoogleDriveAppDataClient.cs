@@ -20,6 +20,7 @@ public static class GoogleDriveAppDataClient
     {
         public bool ok;
         public bool unauthorized;
+        public bool insufficientScope;
         public long statusCode;
         public string error;
         public T value;
@@ -46,7 +47,7 @@ public static class GoogleDriveAppDataClient
             }
             if (req.result != UnityWebRequest.Result.Success)
             {
-                res.error = FormatError("查詢雲端存檔失敗", req);
+                res.error = FormatError("查詢雲端存檔失敗", req, out res.insufficientScope);
                 onComplete?.Invoke(res);
                 yield break;
             }
@@ -93,7 +94,7 @@ public static class GoogleDriveAppDataClient
             }
             if (req.result != UnityWebRequest.Result.Success)
             {
-                res.error = FormatError("下載雲端存檔失敗", req);
+                res.error = FormatError("下載雲端存檔失敗", req, out res.insufficientScope);
                 onComplete?.Invoke(res);
                 yield break;
             }
@@ -140,7 +141,7 @@ public static class GoogleDriveAppDataClient
             }
             if (req.result != UnityWebRequest.Result.Success)
             {
-                res.error = FormatError("更新雲端存檔失敗", req);
+                res.error = FormatError("更新雲端存檔失敗", req, out res.insufficientScope);
                 onComplete?.Invoke(res);
                 yield break;
             }
@@ -186,7 +187,7 @@ public static class GoogleDriveAppDataClient
             }
             if (req.result != UnityWebRequest.Result.Success)
             {
-                res.error = FormatError("建立雲端存檔失敗", req);
+                res.error = FormatError("建立雲端存檔失敗", req, out res.insufficientScope);
                 onComplete?.Invoke(res);
                 yield break;
             }
@@ -211,8 +212,9 @@ public static class GoogleDriveAppDataClient
         }
     }
 
-    static string FormatError(string prefix, UnityWebRequest req)
+    static string FormatError(string prefix, UnityWebRequest req, out bool insufficientScope)
     {
+        insufficientScope = false;
         string detail = "";
         try
         {
@@ -221,12 +223,14 @@ public static class GoogleDriveAppDataClient
             {
                 JObject json = JObject.Parse(body);
                 detail = json["error"]?["message"]?.ToString() ?? "";
+                insufficientScope = req.responseCode == 403 &&
+                    (body.Contains("ACCESS_TOKEN_SCOPE_INSUFFICIENT") ||
+                     detail.IndexOf("insufficient authentication scopes", StringComparison.OrdinalIgnoreCase) >= 0);
             }
         }
         catch { }
 
-        if (req.responseCode == 403 && detail.IndexOf("insufficient authentication scopes", StringComparison.OrdinalIgnoreCase) >= 0)
-            return "登入時未勾選 Google 雲端存檔權限，請點「切換帳號」重新登入，並在 Google 授權頁面勾選「查看、建立及刪除專屬設定資料」核取方塊。";
+        if (insufficientScope) return "尚未授權 Google 雲端存檔，請重新登入。";
 
         if (!string.IsNullOrWhiteSpace(detail))
             return $"{prefix}（HTTP {req.responseCode}）：{detail}";

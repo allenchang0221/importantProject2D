@@ -17,6 +17,7 @@ public class showImage : MonoBehaviour, IJoyConBackHandler
     public static string forceQuestion;       // 測試用：指定下一題要出哪一張（用完自動清除）
 
     [Header("介面")]
+    [SerializeField] TextMeshProUGUI practiceTitle;
     public TextMeshProUGUI questionInfo;
     public Button[] optionButtons;
     public Button submitButton;
@@ -116,6 +117,7 @@ public class showImage : MonoBehaviour, IJoyConBackHandler
         // 有文字資料：題幹、選項改成文字，圖表另外顯示
         Texture2D zoomTexture = texture;
         QuestionBank.Question data = QuestionBank.Get(currentQuestionName);
+        if (practiceTitle != null) practiceTitle.text = PracticeTitle(currentQuestionName, data);
         if (data != null && !string.IsNullOrEmpty(data.answer)) correct = data.answer[0];
         bool hasTextQuestion = data != null && !string.IsNullOrWhiteSpace(data.stem);
         if (texture == null && !hasTextQuestion)
@@ -152,6 +154,14 @@ public class showImage : MonoBehaviour, IJoyConBackHandler
         char savedHuntAnswer = InfinitePracticeMode.PendingOutdoorHuntAnswer;
         if (savedHuntAnswer >= 'A' && savedHuntAnswer <= 'D') ans = savedHuntAnswer;
         RefreshSelection();
+    }
+
+    static string PracticeTitle(string questionName, QuestionBank.Question data)
+    {
+        string subject = homeSubjectSelector.GetQuestionSubject(questionName);
+        if (subject == homeSubjectSelector.AllCustomBanksKey && !string.IsNullOrWhiteSpace(data?.bankName))
+            subject = data.bankName.Trim();
+        return subject + "練習";
     }
 
     System.Collections.IEnumerator RefitQuestionImageAfterLayout()

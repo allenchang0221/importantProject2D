@@ -1,0 +1,41 @@
+pluginManagement {
+    buildscript {
+        // Unity 2022.3's AGP embeds D8 4.0, which cannot dex Google ID's Kotlin 1.9 classes.
+        // Use the D8/R8 bundled with this project's Android SDK Build Tools.
+        def props = new Properties()
+        def local = new File(settingsDir, 'local.properties')
+        if (local.isFile()) {
+            local.withInputStream { props.load(it) }
+        }
+        def sdk = props.getProperty('sdk.dir') ?: System.getenv('ANDROID_HOME') ?: System.getenv('ANDROID_SDK_ROOT')
+        def d8 = new File(sdk, 'build-tools/34.0.0/lib/d8.jar')
+        if (!d8.isFile()) {
+            throw new GradleException("Install Android SDK Build Tools 34.0.0. Missing ${d8}")
+        }
+        dependencies {
+            classpath files(d8)
+        }
+    }
+
+    repositories {
+        **ARTIFACTORYREPOSITORY**
+        gradlePluginPortal()
+        google()
+        mavenCentral()
+    }
+}
+
+include ':launcher', ':unityLibrary'
+**INCLUDES**
+
+dependencyResolutionManagement {
+    repositoriesMode.set(RepositoriesMode.PREFER_SETTINGS)
+    repositories {
+        **ARTIFACTORYREPOSITORY**
+        google()
+        mavenCentral()
+        flatDir {
+            dirs "${project(':unityLibrary').projectDir}/libs"
+        }
+    }
+}

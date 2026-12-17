@@ -20,6 +20,7 @@ mergeInto(LibraryManager.library, {
             }
             var payload = JSON.stringify({
               access_token: resp.access_token,
+              scope: resp.scope || '',
               expires_in: resp.expires_in || 3600
             });
             SendMessage(receiver, tokenCallback, payload);

@@ -836,6 +836,7 @@ MonoBehaviour:
   m_EditorClassIdentifier: 
   myRawImage: {fileID: 262141916}
   showYourAns: {fileID: 1469646274}
+  practiceTitle: {fileID: 1822377801}
   questionInfo: {fileID: 435073385}
   optionButtons:
   - {fileID: 973975733}
@@ -2929,7 +2930,7 @@ MonoBehaviour:
   m_OnCullStateChanged:
     m_PersistentCalls:
       m_Calls: []
-  m_text: "\u96FB\u5B50\u5B78\u7DF4\u7FD2"
+  m_text: "\u984C\u76EE\u7DF4\u7FD2"
   m_isRightToLeft: 0
   m_fontAsset: {fileID: 11400000, guid: a00cb68c4813f3548ac87cee684697d9, type: 2}
   m_sharedMaterial: {fileID: 1385065401091323350, guid: a00cb68c4813f3548ac87cee684697d9, type: 2}
@@ -2959,9 +2960,9 @@ MonoBehaviour:
   m_fontSize: 46
   m_fontSizeBase: 46
   m_fontWeight: 400
-  m_enableAutoSizing: 0
+  m_enableAutoSizing: 1
   m_fontSizeMin: 18
-  m_fontSizeMax: 72
+  m_fontSizeMax: 46
   m_fontStyle: 0
   m_HorizontalAlignment: 1
   m_VerticalAlignment: 4096
@@ -2974,14 +2975,14 @@ MonoBehaviour:
   m_charWidthMaxAdj: 0
   m_enableWordWrapping: 0
   m_wordWrappingRatios: 0.4
-  m_overflowMode: 0
+  m_overflowMode: 1
   m_linkedTextComponent: {fileID: 0}
   parentLinkedComponent: {fileID: 0}
   m_enableKerning: 1
   m_enableExtraPadding: 0
   checkPaddingRequired: 0
-  m_isRichText: 1
-  m_parseCtrlCharacters: 1
+  m_isRichText: 0
+  m_parseCtrlCharacters: 0
   m_isOrthographic: 1
   m_isCullingEnabled: 0
   m_horizontalMapping: 0

@@ -1,3 +1,5 @@
+using System.Collections;
+using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.SceneManagement;
@@ -13,6 +15,7 @@ public sealed class calculationPaper : MonoBehaviour, IJoyConBackHandler
     const int CanvasOrder = 180;
     const int TextureWidth = 1024;
     const int TextureHeight = 600;
+    const int HistoryLimit = 50;
 
     static readonly Color PaperColor = new Color32(250, 247, 238, 255);
     static readonly Color PencilColor = new Color32(42, 35, 29, 255);
@@ -29,10 +32,16 @@ public sealed class calculationPaper : MonoBehaviour, IJoyConBackHandler
     GameObject panelObject;
     Button pencilButton;
     Button eraserButton;
+    Button undoButton;
+    Button redoButton;
     RectTransform paperRect;
     Texture2D paperTexture;
     RawImage inkLayer;
     Color32[] pixels;
+    // 每步只記錄有變動的像素。紙上只有墨色與透明兩種狀態，復原和重做都只需反轉這些點。
+    readonly List<BitArray> history = new List<BitArray>(HistoryLimit);
+    int historyCursor;
+    BitArray currentStep;
     bool eraserSelected;
     bool mouseStrokeActive;
     bool touchStrokeActive;
@@ -137,7 +146,7 @@ public sealed class calculationPaper : MonoBehaviour, IJoyConBackHandler
         paperTexture.filterMode = FilterMode.Bilinear;
         paperTexture.wrapMode = TextureWrapMode.Clamp;
         pixels = new Color32[TextureWidth * TextureHeight];
-        ClearPaper();
+        ApplyInk();
 
         RectTransform inkRect = NewRect("Ink", paperRect);
         Stretch(inkRect);
@@ -150,7 +159,7 @@ public sealed class calculationPaper : MonoBehaviour, IJoyConBackHandler
         dragArea.anchorMin = dragArea.anchorMax = new Vector2(0f, 1f);
         dragArea.pivot = new Vector2(0f, 1f);
         dragArea.anchoredPosition = new Vector2(18f, -8f);
-        dragArea.sizeDelta = new Vector2(440f, 72f);
+        dragArea.sizeDelta = new Vector2(208f, 72f);
         dragArea.gameObject.AddComponent<Image>().color = new Color(1f, 1f, 1f, 0.01f);
         dragArea.gameObject.AddComponent<calculationPaperDragHandle>().Initialize(panel, canvas);
 
@@ -159,16 +168,22 @@ public sealed class calculationPaper : MonoBehaviour, IJoyConBackHandler
         title.rectTransform.offsetMin = new Vector2(12f, 0f);
         title.rectTransform.offsetMax = new Vector2(-12f, 0f);
 
+        Vector2 toolSize = new Vector2(132f, 54f);
         pencilButton = NewButton(panel, "\u925b\u7b46", ChoosePencil, font);
-        PlaceTopRight(pencilButton, -410f, 18f, new Vector2(148f, 54f));
+        PlaceTopRight(pencilButton, -666f, 18f, toolSize);
         eraserButton = NewButton(panel, "\u6a61\u76ae\u64e6", ChooseEraser, font);
-        PlaceTopRight(eraserButton, -250f, 18f, new Vector2(148f, 54f));
+        PlaceTopRight(eraserButton, -522f, 18f, toolSize);
+        undoButton = NewButton(panel, "上一步", Undo, font);
+        PlaceTopRight(undoButton, -378f, 18f, toolSize);
+        redoButton = NewButton(panel, "下一步", Redo, font);
+        PlaceTopRight(redoButton, -234f, 18f, toolSize);
         Button clear = NewButton(panel, "\u6e05\u9664", ClearPaper, font);
-        PlaceTopRight(clear, -90f, 18f, new Vector2(148f, 54f));
+        PlaceTopRight(clear, -90f, 18f, toolSize);
         Button close = NewButton(panel, "X", ClosePaper, font);
         PlaceTopRight(close, -26f, 18f, new Vector2(52f, 54f));
 
         RefreshTools();
+        RefreshHistoryButtons();
         panelObject.SetActive(false);
     }
 
@@ -177,9 +192,7 @@ public sealed class calculationPaper : MonoBehaviour, IJoyConBackHandler
         if (canvasObject == null || !canvasObject.activeInHierarchy ||
             panelObject == null || !panelObject.activeSelf)
         {
-            mouseStrokeActive = false;
-            touchStrokeActive = false;
-            activeFingerId = -1;
+            StopDrawing();
             return;
         }
 
@@ -306,6 +319,7 @@ public sealed class calculationPaper : MonoBehaviour, IJoyConBackHandler
 
     void BeginStroke(Vector2 point)
     {
+        currentStep = null;
         activeEraser = eraserSelected;
         activeBrushWidth = eraserSelected ? 32f : 12f;
         lastPoint = point;
@@ -337,6 +351,11 @@ public sealed class calculationPaper : MonoBehaviour, IJoyConBackHandler
             int cy = Mathf.RoundToInt(Mathf.Lerp(y0, y1, t));
             DrawBrush(cx, cy, radiusX, radiusY, color);
         }
+        ApplyInk();
+    }
+
+    void ApplyInk()
+    {
         paperTexture.SetPixels32(pixels);
         paperTexture.Apply(false, false);
     }
@@ -354,19 +373,79 @@ public sealed class calculationPaper : MonoBehaviour, IJoyConBackHandler
                 int px = centerX + x;
                 if (px < 0 || px >= TextureWidth) continue;
                 float ellipse = x * x / rx2 + y * y / ry2;
-                if (ellipse <= 1f) pixels[py * TextureWidth + px] = color;
+                if (ellipse <= 1f) SetInk(py * TextureWidth + px, color);
             }
         }
     }
 
-    void ClearPaper()
+    void StopDrawing()
     {
         mouseStrokeActive = false;
         touchStrokeActive = false;
         activeFingerId = -1;
-        System.Array.Clear(pixels, 0, pixels.Length);
-        paperTexture.SetPixels32(pixels);
-        paperTexture.Apply(false, false);
+        currentStep = null;
+    }
+
+    void ClearPaper()
+    {
+        StopDrawing();
+        for (int i = 0; i < pixels.Length; i++)
+            if (pixels[i].a != 0) SetInk(i, ClearPixel);
+        if (currentStep != null) ApplyInk();
+    }
+
+    void SetInk(int index, Color32 color)
+    {
+        if (pixels[index].a == color.a) return;
+        // 第一次真的修改到筆跡才建立新步驟，避免擦到空白處就失去重做紀錄。
+        if (currentStep == null) BeginStep();
+        currentStep[index] = true;
+        pixels[index] = color;
+    }
+
+    void BeginStep()
+    {
+        if (historyCursor < history.Count)
+            history.RemoveRange(historyCursor, history.Count - historyCursor);
+
+        if (history.Count == HistoryLimit)
+        {
+            currentStep = history[0];
+            history.RemoveAt(0);
+            currentStep.SetAll(false);
+        }
+        else
+        {
+            currentStep = new BitArray(pixels.Length);
+        }
+        history.Add(currentStep);
+        historyCursor = history.Count;
+        RefreshHistoryButtons();
+    }
+
+    void Undo()
+    {
+        if (historyCursor > 0) ToggleStep(history[--historyCursor]);
+    }
+
+    void Redo()
+    {
+        if (historyCursor < history.Count) ToggleStep(history[historyCursor++]);
+    }
+
+    void ToggleStep(BitArray step)
+    {
+        StopDrawing();
+        for (int i = 0; i < pixels.Length; i++)
+            if (step[i]) pixels[i] = pixels[i].a == 0 ? PencilPixel : ClearPixel;
+        ApplyInk();
+        RefreshHistoryButtons();
+    }
+
+    void RefreshHistoryButtons()
+    {
+        undoButton.interactable = historyCursor > 0;
+        redoButton.interactable = historyCursor < history.Count;
     }
 
     void TogglePaper() { panelObject.SetActive(!panelObject.activeSelf); }

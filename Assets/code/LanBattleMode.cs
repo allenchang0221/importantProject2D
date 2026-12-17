@@ -24,6 +24,13 @@ public sealed class LanBattleMode : MonoBehaviour, IJoyConBackHandler
     const float InteractionDistance = 2.6f;
 
     static LanBattleMode instance;
+    LanPlayerDiscovery discovery;
+    RectTransform playerListContent;
+    ScrollRect playerListScroll;
+    Text playerListStatus;
+    float nextPlayerListRefresh;
+    string playerListSignature;
+    bool lobbySettingsEnabled = true;
     static readonly Color PanelColor = new Color32(56, 37, 25, 250);
     static readonly Color AccentColor = new Color32(224, 166, 84, 255);
     static readonly Color TextColor = new Color32(255, 238, 203, 255);
@@ -147,6 +154,8 @@ public sealed class LanBattleMode : MonoBehaviour, IJoyConBackHandler
         }
         instance = this;
         DontDestroyOnLoad(gameObject);
+        discovery = new LanPlayerDiscovery();
+        discovery.Start();
         BuildUI();
         SceneManager.sceneLoaded += OnSceneLoaded;
         OnSceneLoaded(SceneManager.GetActiveScene(), LoadSceneMode.Single);
@@ -156,13 +165,18 @@ public sealed class LanBattleMode : MonoBehaviour, IJoyConBackHandler
     {
         if (instance != this) return;
         SceneManager.sceneLoaded -= OnSceneLoaded;
+        discovery?.Dispose();
         LanBattleTransport.Stop();
         images.Clear();
         QuestionBank.ClearLanQuestions();
         instance = null;
     }
 
-    void OnApplicationQuit() => LanBattleTransport.Stop();
+    void OnApplicationQuit()
+    {
+        discovery?.Dispose();
+        LanBattleTransport.Stop();
+    }
 
     void OnSceneLoaded(Scene scene, LoadSceneMode mode)
     {
@@ -196,6 +210,18 @@ public sealed class LanBattleMode : MonoBehaviour, IJoyConBackHandler
 
     void Update()
     {
+        if (discovery != null)
+        {
+            bool waiting = LanBattleTransport.IsWaitingForPeer;
+            bool busy = LanBattleTransport.IsRunning || (battlePanel != null && battlePanel.activeSelf);
+            discovery.SetPresence(PlayerNickname.Current, waiting ? "HOST" : busy ? "BUSY" : "ONLINE",
+                waiting ? ModeCode : "");
+            if (lobbyPanel != null && lobbyPanel.activeSelf && Time.unscaledTime >= nextPlayerListRefresh)
+            {
+                nextPlayerListRefresh = Time.unscaledTime + 1f;
+                RefreshPlayerList();
+            }
+        }
         if (subjectMenu.activeInHierarchy) UpdateSubjectMenu();
         if (SceneManager.GetActiveScene().name == HomeScene) UpdateStatuePrompt();
         ProcessNetworkMessages();
@@ -314,7 +340,10 @@ public sealed class LanBattleMode : MonoBehaviour, IJoyConBackHandler
 
     void BuildLobbyPanel()
     {
-        lobbyPanel = BuildDialogBase("LanBattleLobby", new Vector2(1160f, 930f), out RectTransform card);
+        lobbyPanel = BuildDialogBase("LanBattleLobby", new Vector2(1720f, 930f), out RectTransform outerCard);
+        RectTransform card = NewRect("LobbyForm", outerCard);
+        Place(card, new Vector2(.5f, .5f), new Vector2(-270f, 0f), new Vector2(1160f, 930f));
+        BuildPlayerList(outerCard);
         lobbyTitle = NewText(card, "區域網路對戰", 42, TextAnchor.MiddleCenter, TextColor);
         lobbyTitle.rectTransform.anchoredPosition = new Vector2(0f, 400f);
 
@@ -354,6 +383,86 @@ public sealed class LanBattleMode : MonoBehaviour, IJoyConBackHandler
         lobbyStatusText.rectTransform.anchoredPosition = new Vector2(0f, -374f);
         lobbyStatusText.rectTransform.sizeDelta = new Vector2(1000f, 58f);
         MakeButton(card, "關閉", new Vector2(0f, -432f), new Vector2(260f, 56f), CloseDialog);
+    }
+
+    void BuildPlayerList(RectTransform card)
+    {
+        RectTransform area = NewRect("NetworkPlayers", card);
+        Place(area, new Vector2(.5f, .5f), new Vector2(570f, 0f), new Vector2(500f, 820f));
+        area.gameObject.AddComponent<Image>().color = new Color32(43, 29, 20, 255);
+        Text heading = NewText(area, "區網玩家", 32, TextAnchor.MiddleCenter, AccentColor);
+        Place(heading.rectTransform, new Vector2(.5f, .5f), new Vector2(0f, 363f), new Vector2(460f, 58f));
+        playerListStatus = NewText(area, "搜尋中…", 22, TextAnchor.MiddleCenter, TextColor);
+        Place(playerListStatus.rectTransform, new Vector2(.5f, .5f), new Vector2(0f, -365f), new Vector2(460f, 70f));
+        playerListStatus.horizontalOverflow = HorizontalWrapMode.Wrap;
+        RectTransform viewport = NewRect("PlayerViewport", area);
+        Place(viewport, new Vector2(.5f, .5f), new Vector2(0f, 0f), new Vector2(466f, 650f));
+        viewport.gameObject.AddComponent<Image>().color = new Color32(50, 34, 23, 255);
+        viewport.gameObject.AddComponent<RectMask2D>();
+        playerListScroll = viewport.gameObject.AddComponent<ScrollRect>();
+        playerListScroll.viewport = viewport;
+        playerListScroll.horizontal = false;
+        playerListScroll.vertical = true;
+        playerListScroll.movementType = ScrollRect.MovementType.Clamped;
+        playerListScroll.scrollSensitivity = 40f;
+        playerListContent = NewRect("Players", viewport);
+        playerListContent.anchorMin = new Vector2(0f, 1f);
+        playerListContent.anchorMax = new Vector2(1f, 1f);
+        playerListContent.pivot = new Vector2(.5f, 1f);
+        playerListContent.anchoredPosition = Vector2.zero;
+        playerListContent.sizeDelta = Vector2.zero;
+        playerListScroll.content = playerListContent;
+    }
+
+    void RefreshPlayerList()
+    {
+        if (discovery == null || playerListContent == null) return;
+        LanPlayerDiscovery.Player[] players = discovery.Snapshot();
+        string signature = discovery.Available + "|" + lobbySettingsEnabled + "|" +
+            string.Join(";", players.Select(p => p.Id + ":" + p.Name + ":" + p.State + ":" + p.Mode + ":" + p.Address));
+        if (signature == playerListSignature) return;
+        playerListSignature = signature;
+        float scroll = playerListScroll.verticalNormalizedPosition;
+        for (int i = playerListContent.childCount - 1; i >= 0; i--)
+        {
+            GameObject child = playerListContent.GetChild(i).gameObject;
+            child.SetActive(false);
+            Destroy(child);
+        }
+        playerListStatus.text = !discovery.Available ? "無法搜尋，請檢查區網權限。" :
+            players.Length == 0 ? "尚未找到其他玩家" : $"找到 {players.Length} 位玩家";
+        const float rowHeight = 92f;
+        playerListContent.sizeDelta = new Vector2(0f, players.Length * rowHeight + 8f);
+        for (int i = 0; i < players.Length; i++)
+        {
+            LanPlayerDiscovery.Player p = players[i];
+            bool canJoin = lobbySettingsEnabled && p.State == "HOST" && p.Mode == ModeCode;
+            string status = p.State == "HOST" ? (p.Mode == "TIMED" ? "等待限時對戰" : "等待限答題數對戰") :
+                p.State == "BUSY" ? "對戰中" : "在線";
+            RectTransform row = NewRect("Player", playerListContent);
+            row.anchorMin = row.anchorMax = new Vector2(.5f, 1f);
+            row.pivot = new Vector2(.5f, 1f);
+            row.anchoredPosition = new Vector2(0f, -6f - i * rowHeight);
+            row.sizeDelta = new Vector2(448f, 84f);
+            Image bg = row.gameObject.AddComponent<Image>();
+            bg.color = canJoin ? new Color32(114, 70, 43, 255) : new Color32(69, 46, 30, 255);
+            Text label = NewText(row, p.Name + "\n" + status + (canJoin ? "　點選加入" : ""), 23, TextAnchor.MiddleCenter, TextColor);
+            label.supportRichText = false;
+            label.horizontalOverflow = HorizontalWrapMode.Wrap;
+            Stretch(label.rectTransform);
+            if (canJoin)
+            {
+                Button button = row.gameObject.AddComponent<Button>();
+                button.targetGraphic = bg;
+                button.onClick.AddListener(() =>
+                {
+                    if (!lobbySettingsEnabled || !lobbyPanel.activeSelf) return;
+                    addressInput.SetTextWithoutNotify(p.Address);
+                    JoinRoom();
+                });
+            }
+        }
+        playerListScroll.verticalNormalizedPosition = players.Length == 0 ? 1f : scroll;
     }
 
     void BuildSubjectSelector(RectTransform card)
@@ -581,6 +690,8 @@ public sealed class LanBattleMode : MonoBehaviour, IJoyConBackHandler
 
     void SetLobbySettingsInteractable(bool interactable)
     {
+        lobbySettingsEnabled = interactable;
+        playerListSignature = null;
         SetSubjectMenu(false);
         subjectButton.interactable = interactable;
         limitInput.interactable = interactable;
@@ -793,14 +904,16 @@ public sealed class LanBattleMode : MonoBehaviour, IJoyConBackHandler
         lobbyNickname.text = string.IsNullOrEmpty(nickname) ? "尚未設定暱稱" : "玩家暱稱　" + nickname;
         limitLabel.text = IsCountMatch ? "每人作答題數" : "比賽時間（分鐘）";
         addressInput.text = "";
-        hostAddressText.text = "同一個 Wi-Fi 的玩家可輸入房主 IP 加入";
-        lobbyStatusText.text = "雙方請選擇同一側石像。題庫由房主提供，加入者不必事先匯入。";
+        hostAddressText.text = "點選右側等待中的房主即可加入，也可手動輸入 IP。";
+        lobbyStatusText.text = "選擇右側同模式的房主，或建立房間等待玩家。題庫由房主提供。";
         RefreshSubjectChoices();
         limitInput.SetTextWithoutNotify(IsCountMatch
             ? (SelectedQuestionCount() > 0 ? questionLimit.ToString() : "")
             : (matchDurationSeconds / 60).ToString());
         SetLobbySettingsInteractable(true);
         lobbyPanel.SetActive(true);
+        playerListSignature = null;
+        RefreshPlayerList();
         uiLayoutFix.BringToFront(canvasObject, true);
     }
 
@@ -1437,9 +1550,11 @@ public sealed class LanBattleMode : MonoBehaviour, IJoyConBackHandler
         if (notifyPeer) LanBattleTransport.SendCancel();
         EndRoom();
         lobbyPanel.SetActive(true);
+        playerListSignature = null;
+        RefreshPlayerList();
         uiLayoutFix.BringToFront(canvasObject, true);
         UpdateLobbySelection();
-        hostAddressText.text = "同一個 Wi-Fi 的玩家可輸入房主 IP 加入";
+        hostAddressText.text = "點選右側等待中的房主即可加入，也可手動輸入 IP。";
         lobbyStatusText.text = message;
     }
 
@@ -1480,6 +1595,7 @@ public sealed class LanBattleMode : MonoBehaviour, IJoyConBackHandler
         const string DifferentVersion = "對戰版本不相容，請兩部裝置使用相同版本。";
 
         public static bool IsRunning { get { lock (sync) return running; } }
+        public static bool IsWaitingForPeer { get { lock (sync) return running && listener != null && writer == null; } }
 
         public static void StartHost(string nickname, int seed, string mode, string settings)
         {
