@@ -110,7 +110,7 @@ public static class CustomQuestionHtmlParser
         return match.Success ? CleanHtml(match.Groups[1].Value).Trim('【', '】', ' ', '\r', '\n', '\t') : "";
     }
 
-    static string CleanHtml(string html)
+    internal static string CleanHtml(string html)
     {
         string text = Regex.Replace(html ?? "", "(?is)<(script|style)\\b.*?</\\1>", "");
         text = Regex.Replace(text, "(?i)<br\\s*/?>", "\n");

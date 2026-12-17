@@ -13,7 +13,27 @@ public class showImage : MonoBehaviour, IJoyConBackHandler
     Texture2D texture;
     public static char correct = 'A';
     public static char ans = 'Z';
-    public static string currentQuestionName; // 結果畫面用來載入同一張題目圖給 Gemini
+    // 每次抽題只解析一次，題目、標題與結果頁共用這一筆資料。
+    internal readonly struct PracticeQuestion
+    {
+        public readonly string Id;
+        public readonly QuestionBank.Question Data;
+        public readonly string Title;
+        public readonly string Description;
+
+        public PracticeQuestion(string id)
+        {
+            Data = QuestionBank.GetLocal(id);
+            Id = Data?.id ?? id;
+            string subject = homeSubjectSelector.GetQuestionSubject(Id, Data);
+            string label = subject == homeSubjectSelector.AllCustomBanksKey && !string.IsNullOrWhiteSpace(Data?.bankName)
+                ? Data.bankName.Trim() : subject;
+            Title = label + "練習";
+            Description = DescribeQuestion(Id, Data, subject);
+        }
+    }
+
+    internal static PracticeQuestion Current { get; private set; }
     public static string forceQuestion;       // 測試用：指定下一題要出哪一張（用完自動清除）
 
     [Header("介面")]
@@ -68,7 +88,7 @@ public class showImage : MonoBehaviour, IJoyConBackHandler
         List<string> allFilesName = homeSubjectSelector.SelectedQuestionIds();
         if (onlyTextQuestions)
         {
-            var textOnly = allFilesName.Where(QuestionBank.Has).ToList();
+            var textOnly = allFilesName.Where(id => QuestionBank.GetLocal(id) != null).ToList();
             if (textOnly.Count > 0) allFilesName = textOnly;
         }
         // 依正在挑戰的怪物稀有度決定題目難度：越稀有的怪物，題目越難
@@ -82,7 +102,8 @@ public class showImage : MonoBehaviour, IJoyConBackHandler
             allFilesName.Add(forceQuestion);
         if (allFilesName.Count == 0)
         {
-            currentQuestionName = "";
+            Current = default;
+            if (practiceTitle != null) practiceTitle.text = "題目練習";
             if (myRawImage != null) myRawImage.gameObject.SetActive(false);
             if (questionInfo != null) questionInfo.text = "目前沒有勾選科目的題目，請返回主畫面調整題庫篩選。";
             if (showYourAns != null) showYourAns.text = "請返回主畫面調整題庫篩選";
@@ -93,17 +114,19 @@ public class showImage : MonoBehaviour, IJoyConBackHandler
         // 載入 Resources/electronic 資料夾裡隨機一張題目圖
         string pick = !string.IsNullOrEmpty(forceQuestion) ? forceQuestion : allFilesName[Random.Range(0, allFilesName.Count)];
         forceQuestion = null;
-        texture = Resources.Load<Texture2D>($"electronic/{pick}");
-
-        currentQuestionName = pick;
-        InfinitePracticeMode.SaveOutdoorHuntQuestion(pick);
-        if (pick.Length > 0) correct = pick[pick.Length - 1];
+        var question = new PracticeQuestion(pick);
+        Current = question;
+        QuestionBank.Question data = question.Data;
+        if (practiceTitle != null) practiceTitle.text = question.Title;
+        if (questionInfo != null) questionInfo.text = question.Description;
+        InfinitePracticeMode.SaveOutdoorHuntQuestion(question.Id);
+        texture = Resources.Load<Texture2D>($"electronic/{question.Id}");
+        correct = !string.IsNullOrEmpty(data?.answer) ? data.answer[0] : question.Id.Last();
         if (texture != null)
         {
             myRawImage.texture = texture;
             FitQuestionImage();
             StartCoroutine(RefitQuestionImageAfterLayout());
-            correct = texture.name.Last();
         }
         else if (myRawImage != null)
         {
@@ -111,14 +134,8 @@ public class showImage : MonoBehaviour, IJoyConBackHandler
             myRawImage.gameObject.SetActive(true);
         }
 
-        if (questionInfo != null)
-            questionInfo.text = DescribeQuestion(currentQuestionName);
-
         // 有文字資料：題幹、選項改成文字，圖表另外顯示
         Texture2D zoomTexture = texture;
-        QuestionBank.Question data = QuestionBank.Get(currentQuestionName);
-        if (practiceTitle != null) practiceTitle.text = PracticeTitle(currentQuestionName, data);
-        if (data != null && !string.IsNullOrEmpty(data.answer)) correct = data.answer[0];
         bool hasTextQuestion = data != null && !string.IsNullOrWhiteSpace(data.stem);
         if (texture == null && !hasTextQuestion)
         {
@@ -154,14 +171,6 @@ public class showImage : MonoBehaviour, IJoyConBackHandler
         char savedHuntAnswer = InfinitePracticeMode.PendingOutdoorHuntAnswer;
         if (savedHuntAnswer >= 'A' && savedHuntAnswer <= 'D') ans = savedHuntAnswer;
         RefreshSelection();
-    }
-
-    static string PracticeTitle(string questionName, QuestionBank.Question data)
-    {
-        string subject = homeSubjectSelector.GetQuestionSubject(questionName);
-        if (subject == homeSubjectSelector.AllCustomBanksKey && !string.IsNullOrWhiteSpace(data?.bankName))
-            subject = data.bankName.Trim();
-        return subject + "練習";
     }
 
     System.Collections.IEnumerator RefitQuestionImageAfterLayout()
@@ -500,6 +509,12 @@ public class showImage : MonoBehaviour, IJoyConBackHandler
     /// <summary>從檔名（例如「易_ch6+實習+1+A」「中_ch1_07_B」）整理出難度與章節。</summary>
     public static string DescribeQuestion(string name)
     {
+        QuestionBank.Question data = QuestionBank.GetLocal(name);
+        return DescribeQuestion(name, data, homeSubjectSelector.GetQuestionSubject(name, data));
+    }
+
+    static string DescribeQuestion(string name, QuestionBank.Question bankQuestion, string subject)
+    {
         if (string.IsNullOrEmpty(name)) return "";
         string diff = "", color = "#94A3B8";
         switch (name[0])
@@ -512,7 +527,6 @@ public class showImage : MonoBehaviour, IJoyConBackHandler
         var parts = new List<string>();
         Match m = Regex.Match(name, @"ch(\d+)");
         if (m.Success) parts.Add("第 " + int.Parse(m.Groups[1].Value) + " 章");
-        string subject = homeSubjectSelector.GetQuestionSubject(name);
         if (subject != "電子學") parts.Add(subject);
 
         string[] tokens = name.Split(new[] { '+', '_' }, System.StringSplitOptions.RemoveEmptyEntries);
@@ -521,7 +535,6 @@ public class showImage : MonoBehaviour, IJoyConBackHandler
         if (!string.IsNullOrEmpty(source)) parts.Add(source);
 
 
-        QuestionBank.Question bankQuestion = QuestionBank.Get(name);
         if (bankQuestion != null && !string.IsNullOrEmpty(bankQuestion.topic)) parts.Add(bankQuestion.topic);
         string s = diff.Length > 0 ? "<color=" + color + ">● " + diff + "</color>" : "";
         if (parts.Count > 0) s += (s.Length > 0 ? "　　" : "") + string.Join(" · ", parts);

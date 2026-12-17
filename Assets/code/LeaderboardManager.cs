@@ -445,11 +445,13 @@ public sealed class LeaderboardManager : MonoBehaviour
             nickname = current.nickname,
             correctCount = current.correctCount,
             answeredCount = current.answeredCount,
-            updatedUtcMs = current.updatedUtcMs
+            updatedUtcMs = current.updatedUtcMs,
+            accountLockOnly = false
         });
 
+        // PATCH 更新成績欄位，保留同一資料列內的 deviceLock，不中斷其他裝置的鎖定狀態。
         byte[] body = Encoding.UTF8.GetBytes(payload);
-        using (var req = new UnityWebRequest(url, UnityWebRequest.kHttpVerbPUT))
+        using (var req = new UnityWebRequest(url, "PATCH"))
         {
             req.timeout = RequestTimeoutSeconds;
             req.uploadHandler = new UploadHandlerRaw(body);
@@ -513,6 +515,7 @@ public sealed class LeaderboardManager : MonoBehaviour
         foreach (JProperty prop in root.Properties())
         {
             if (!(prop.Value is JObject obj)) continue;
+            if (obj["accountLockOnly"]?.Value<bool>() == true) continue;
             string pid = obj["playerId"]?.ToString();
             if (string.IsNullOrWhiteSpace(pid)) pid = prop.Name;
             string nick = PlayerNickname.Normalize(obj["nickname"]?.ToString());

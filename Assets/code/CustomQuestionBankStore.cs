@@ -160,19 +160,61 @@ public static class CustomQuestionBankStore
     public static bool ImportHtml(string html, string fileName, string bankName, out string bankId, out int added, out int updated, out string error)
     {
         bankId = GetBankId(bankName);
-        added = 0;
-        updated = 0;
+        added = updated = 0;
         error = "";
         try
         {
             List<QuestionBank.Question> imported = CustomQuestionHtmlParser.Parse(html, fileName, bankId, bankName);
-            if (imported.Count == 0)
+            return ImportQuestions(imported, bankName, out bankId, out added, out updated, out error);
+        }
+        catch (Exception e)
+        {
+            error = e.Message;
+            Debug.LogException(e);
+            return false;
+        }
+    }
+
+    public static bool ImportQuestions(List<QuestionBank.Question> questions, string bankName,
+        out string bankId, out int added, out int updated, out string error)
+    {
+        bankId = GetBankId(bankName);
+        added = updated = 0;
+        error = "";
+        if (string.IsNullOrWhiteSpace(bankName))
+        {
+            error = "請輸入題庫名稱。";
+            return false;
+        }
+        if (questions == null || questions.Count == 0)
+        {
+            error = "沒有找到可匯入的題目。";
+            return false;
+        }
+        try
+        {
+            string safeName = CustomQuestionHtmlParser.SafeBankId(bankName);
+            for (int i = 0; i < questions.Count; i++)
             {
-                error = "找不到可匯入的題目，請確認檔案是題庫匯出的 HTML，且每題有四個選項和答案標記。";
+                QuestionBank.Question question = questions[i];
+                if (question == null || string.IsNullOrWhiteSpace(question.stem) ||
+                    question.options == null || question.options.Length < 2 ||
+                    string.IsNullOrWhiteSpace(question.answer))
+                    continue;
+                question.id = "custom_" + safeName + "_" + (i + 1).ToString("D4");
+                question.bankId = safeName;
+                question.bankName = bankName.Trim();
+            }
+            List<QuestionBank.Question> valid = questions.Where(q => q != null &&
+                !string.IsNullOrWhiteSpace(q.id) && !string.IsNullOrWhiteSpace(q.stem) &&
+                q.options != null && q.options.Length >= 2 &&
+                !string.IsNullOrWhiteSpace(q.answer)).ToList();
+            if (valid.Count == 0)
+            {
+                error = "題目缺少題幹、選項或正確答案，沒有匯入任何資料。";
                 return false;
             }
-
-            MergeQuestions(imported, out added, out updated);
+            MergeQuestions(valid, out added, out updated);
             return true;
         }
         catch (Exception e)

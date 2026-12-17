@@ -75,6 +75,7 @@ public sealed class LanBattleMode : MonoBehaviour, IJoyConBackHandler
     Text scoreText;
     Text battleStatusText;
     Text resultText;
+    Text selectionText;
     Button submitAnswerButton;
     Image[] answerButtonBackgrounds;
     RawImage questionImage;
@@ -83,6 +84,10 @@ public sealed class LanBattleMode : MonoBehaviour, IJoyConBackHandler
     Text[] answerOptionLetters;
     Text[] answerOptionLabels;
     RawImage[] answerOptionImages;
+    Button[] answerOptionZoomButtons;
+    GameObject battleZoomOverlay;
+    RawImage battleZoomImage;
+    Texture2D currentZoomTexture;
     char currentAnswer;
     char selectedAnswer;
     Button[] answerButtons;
@@ -131,7 +136,8 @@ public sealed class LanBattleMode : MonoBehaviour, IJoyConBackHandler
     public bool HandleJoyConBack()
     {
         if (!IsBlockingPlayer) return false;
-        if (subjectMenu.activeInHierarchy) SetSubjectMenu(false);
+        if (battleZoomOverlay != null && battleZoomOverlay.activeSelf) CloseBattleZoom();
+        else if (subjectMenu.activeInHierarchy) SetSubjectMenu(false);
         else CloseDialog();
         return true;
     }
@@ -210,6 +216,11 @@ public sealed class LanBattleMode : MonoBehaviour, IJoyConBackHandler
 
     void Update()
     {
+        if (battleZoomOverlay != null && battleZoomOverlay.activeSelf &&
+            (Input.GetKeyDown(KeyCode.Escape) || Input.GetKeyDown(KeyCode.Return) ||
+             Input.GetKeyDown(KeyCode.KeypadEnter) || Input.GetKeyDown(KeyCode.Space)))
+            CloseBattleZoom();
+
         if (discovery != null)
         {
             bool waiting = LanBattleTransport.IsWaitingForPeer;
@@ -732,7 +743,7 @@ public sealed class LanBattleMode : MonoBehaviour, IJoyConBackHandler
         imageArea.offsetMax = Vector2.zero;
         Image imageBackground = imageArea.gameObject.AddComponent<Image>();
         imageBackground.color = new Color32(248, 246, 239, 255);
-        imageBackground.raycastTarget = false;
+        imageBackground.raycastTarget = true;
         RectTransform rawRect = NewRect("QuestionImage", imageArea);
         rawRect.anchorMin = Vector2.zero;
         rawRect.anchorMax = Vector2.one;
@@ -740,6 +751,10 @@ public sealed class LanBattleMode : MonoBehaviour, IJoyConBackHandler
         rawRect.offsetMax = new Vector2(-24f, -24f);
         questionImage = rawRect.gameObject.AddComponent<RawImage>();
         questionImage.raycastTarget = false;
+        Button questionZoomButton = imageArea.gameObject.AddComponent<Button>();
+        questionZoomButton.targetGraphic = imageBackground;
+        questionZoomButton.transition = Selectable.Transition.None;
+        questionZoomButton.onClick.AddListener(OpenQuestionZoom);
         questionBody = NewRect("QuestionText", imageArea).gameObject.AddComponent<TMPro.TextMeshProUGUI>();
         questionBody.color = new Color32(48, 32, 23, 255);
         questionBody.alignment = TMPro.TextAlignmentOptions.TopLeft;
@@ -762,6 +777,7 @@ public sealed class LanBattleMode : MonoBehaviour, IJoyConBackHandler
         answerOptionLetters = new Text[4];
         answerOptionLabels = new Text[4];
         answerOptionImages = new RawImage[4];
+        answerOptionZoomButtons = new Button[4];
         float[] yPositions = { 255f, 100f, -55f, -210f };
         for (int i = 0; i < 4; i++)
         {
@@ -771,12 +787,16 @@ public sealed class LanBattleMode : MonoBehaviour, IJoyConBackHandler
         }
         submitAnswerButton = MakeButton(card, "送出答案", new Vector2(440f, -365f), new Vector2(770f, 64f), SubmitSelectedAnswer);
         submitAnswerButton.interactable = false;
+        selectionText = NewText(card, "請選擇一個答案", 22, TextAnchor.MiddleCenter, TextColor);
+        Place(selectionText.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(440f, -305f), new Vector2(770f, 38f));
         resultText = NewText(card, "", 25, TextAnchor.MiddleCenter, AccentColor);
         resultText.supportRichText = false;
         resultText.rectTransform.anchorMin = new Vector2(0.04f, 0.13f);
         resultText.rectTransform.anchorMax = new Vector2(0.96f, 0.23f);
         resultText.rectTransform.offsetMin = resultText.rectTransform.offsetMax = Vector2.zero;
         MakeButton(card, "離開對戰", new Vector2(0f, -465f), new Vector2(250f, 54f), CloseDialog);
+
+        BuildBattleZoomOverlay();
     }
 
     GameObject BuildDialogBase(string name, Vector2 size, out RectTransform card)
@@ -876,9 +896,75 @@ public sealed class LanBattleMode : MonoBehaviour, IJoyConBackHandler
         imageRect.offsetMin = new Vector2(132f, 10f);
         imageRect.offsetMax = new Vector2(-22f, -10f);
         answerOptionImages[index] = imageRect.gameObject.AddComponent<RawImage>();
-        answerOptionImages[index].raycastTarget = false;
+        answerOptionImages[index].raycastTarget = true;
         answerOptionImages[index].gameObject.SetActive(false);
+        Button zoomButton = imageRect.gameObject.AddComponent<Button>();
+        zoomButton.targetGraphic = answerOptionImages[index];
+        zoomButton.transition = Selectable.Transition.None;
+        zoomButton.onClick.AddListener(() => OnAnswerImageClicked(index));
+        zoomButton.interactable = false;
+        answerOptionZoomButtons[index] = zoomButton;
         return button;
+    }
+
+    void BuildBattleZoomOverlay()
+    {
+        battleZoomOverlay = new GameObject("BattleImageZoom", typeof(RectTransform), typeof(Image), typeof(Button));
+        battleZoomOverlay.transform.SetParent(battlePanel.transform, false);
+        RectTransform overlayRect = battleZoomOverlay.GetComponent<RectTransform>();
+        Stretch(overlayRect);
+        Image backdrop = battleZoomOverlay.GetComponent<Image>();
+        backdrop.color = new Color(0.04f, 0.03f, 0.02f, 0.96f);
+        Button closeButton = battleZoomOverlay.GetComponent<Button>();
+        closeButton.targetGraphic = backdrop;
+        closeButton.transition = Selectable.Transition.None;
+        closeButton.onClick.AddListener(CloseBattleZoom);
+
+        RectTransform imageArea = NewRect("ZoomImageArea", battleZoomOverlay.transform);
+        Stretch(imageArea);
+        imageArea.offsetMin = new Vector2(80f, 118f);
+        imageArea.offsetMax = new Vector2(-80f, -64f);
+        battleZoomImage = NewRect("ZoomImage", imageArea).gameObject.AddComponent<RawImage>();
+        battleZoomImage.raycastTarget = false;
+
+        Text hint = NewText(battleZoomOverlay.transform, "點任意處或按 Esc 關閉放大", 24,
+            TextAnchor.MiddleCenter, TextColor);
+        RectTransform hintRect = hint.rectTransform;
+        hintRect.anchorMin = new Vector2(0.5f, 0f);
+        hintRect.anchorMax = new Vector2(0.5f, 0f);
+        hintRect.pivot = new Vector2(0.5f, 0f);
+        hintRect.anchoredPosition = new Vector2(0f, 30f);
+        hintRect.sizeDelta = new Vector2(620f, 48f);
+        battleZoomOverlay.SetActive(false);
+    }
+
+    void OpenQuestionZoom()
+    {
+        OpenBattleZoom(currentZoomTexture);
+    }
+
+    void OnAnswerImageClicked(int index)
+    {
+        if (index < 0 || index >= answerOptionImages.Length) return;
+        Texture2D texture = answerOptionImages[index].texture as Texture2D;
+        if (texture == null) return;
+        SelectAnswer((char)('A' + index));
+        OpenBattleZoom(texture);
+    }
+
+    void OpenBattleZoom(Texture2D texture)
+    {
+        if (texture == null || battleZoomImage == null || battlePanel == null || !battlePanel.activeSelf) return;
+        battleZoomImage.texture = texture;
+        battleZoomOverlay.SetActive(true);
+        Canvas.ForceUpdateCanvases();
+        UIFit.FitRawImage(battleZoomImage, texture, 2.2f);
+    }
+
+    void CloseBattleZoom()
+    {
+        if (battleZoomOverlay != null) battleZoomOverlay.SetActive(false);
+        if (battleZoomImage != null) battleZoomImage.texture = null;
     }
 
     Text NewText(Transform parent, string value, int size, TextAnchor alignment, Color color)
@@ -1324,6 +1410,7 @@ public sealed class LanBattleMode : MonoBehaviour, IJoyConBackHandler
             {
                 questionImage.gameObject.SetActive(true);
                 questionImage.texture = texture;
+                currentZoomTexture = texture;
                 Canvas.ForceUpdateCanvases();
                 UIFit.FitRawImage(questionImage, texture, 1.4f);
             }
@@ -1337,8 +1424,10 @@ public sealed class LanBattleMode : MonoBehaviour, IJoyConBackHandler
     {
         currentAnswer = '\0';
         selectedAnswer = '\0';
+        currentZoomTexture = null;
         currentQuestionName = null;
         currentQuestionRecorded = false;
+        CloseBattleZoom();
         questionImage.texture = null;
         questionImage.gameObject.SetActive(false);
         questionBody.text = "";
@@ -1355,8 +1444,10 @@ public sealed class LanBattleMode : MonoBehaviour, IJoyConBackHandler
             answerOptionLabels[i].gameObject.SetActive(true);
             answerOptionImages[i].texture = null;
             answerOptionImages[i].gameObject.SetActive(false);
+            answerOptionZoomButtons[i].interactable = false;
         }
         submitAnswerButton.interactable = false;
+        if (selectionText != null) selectionText.text = "請選擇一個答案";
     }
 
     static string OptionAt(string[] values, int index)
@@ -1392,6 +1483,12 @@ public sealed class LanBattleMode : MonoBehaviour, IJoyConBackHandler
     {
         image.texture = texture;
         image.gameObject.SetActive(true);
+        if (image == questionFigure) currentZoomTexture = texture;
+        else
+        {
+            int index = System.Array.IndexOf(answerOptionImages, image);
+            if (index >= 0) answerOptionZoomButtons[index].interactable = texture != null;
+        }
         StartCoroutine(FitImageAfterLayout(image, texture, 1.5f));
     }
 
@@ -1411,6 +1508,7 @@ public sealed class LanBattleMode : MonoBehaviour, IJoyConBackHandler
             answerButtonBackgrounds[i].color = answer == (char)('A' + i)
                 ? new Color32(168, 82, 46, 255)
                 : new Color32(77, 51, 31, 255);
+        selectionText.text = "你的答案：" + answer;
         submitAnswerButton.interactable = true;
     }
 
@@ -1470,7 +1568,9 @@ public sealed class LanBattleMode : MonoBehaviour, IJoyConBackHandler
         battlePlaying = false;
         localFinished = true;
         submitAnswerButton.interactable = false;
+        selectionText.text = "";
         foreach (Button button in answerButtons) button.interactable = false;
+        foreach (Button button in answerOptionZoomButtons) button.interactable = false;
         LanBattleTransport.SendDone(localScore);
         if (host)
         {
@@ -1528,6 +1628,7 @@ public sealed class LanBattleMode : MonoBehaviour, IJoyConBackHandler
     {
         LanBattleTransport.Stop();
         battlePlaying = matchStarted = roomReady = false;
+        CloseBattleZoom();
         ClearQuestion();
         pendingImages.Clear();
         images.Clear();

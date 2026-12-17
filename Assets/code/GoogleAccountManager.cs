@@ -96,7 +96,7 @@ public sealed class GoogleAccountManager : MonoBehaviour
     public static GoogleAccountManager Instance => EnsureInstance();
 
     static bool HasLocalSession => instance != null && instance.session != null && !string.IsNullOrWhiteSpace(instance.session.sub);
-    public static bool IsSignedIn => HasLocalSession && instance.session.driveAppDataGranted;
+    public static bool IsSignedIn => HasLocalSession && instance.session.driveAppDataGranted && instance.accountLockHeld && GoogleAccountDeviceLock.UtcNowMilliseconds() < instance.accountLockLocalExpiresUtcMs;
     public static bool IsBusy => instance != null && (instance.isSigningIn || instance.isSigningOut);
     public static bool IsSigningIn => instance != null && instance.isSigningIn;
     public static SyncState CurrentSyncState => instance != null ? instance.syncState : SyncState.Idle;
@@ -132,6 +132,15 @@ public sealed class GoogleAccountManager : MonoBehaviour
     bool isSigningOut;
     bool isApplyingCloudData;
     bool isSyncingNow;
+    string accountLockDeviceId;
+    string accountLockSessionId;
+    string accountLockSub;
+    long accountLockLocalExpiresUtcMs;
+    float nextAccountLockRenewalTime = -1f;
+    bool accountLockHeld;
+    bool accountLockRequestInProgress;
+    bool accountLockReleasePending;
+    bool lockLostNoticePending;
     bool hasPendingUpload;
     int localChangeVersion;
     bool quitRequested, quitFailed, allowQuit;
@@ -179,6 +188,8 @@ public sealed class GoogleAccountManager : MonoBehaviour
         instance = this;
         DontDestroyOnLoad(gameObject);
 
+        accountLockDeviceId = GoogleAccountDeviceLock.GetOrCreateDeviceId();
+        accountLockSessionId = Guid.NewGuid().ToString("N");
         SceneManager.sceneLoaded += OnSceneLoaded;
         Application.wantsToQuit += HandleWantsToQuit;
         RestoreSavedSession();
@@ -203,6 +214,8 @@ public sealed class GoogleAccountManager : MonoBehaviour
 
     void OnApplicationPause(bool paused)
     {
+        if (!paused && accountLockHeld && !accountLockRequestInProgress && !accountLockReleasePending)
+            StartCoroutine(RenewAccountLockCoroutine());
         if (!IsSignedIn || !hasPendingUpload) return;
         if (paused)
         {
@@ -226,8 +239,7 @@ public sealed class GoogleAccountManager : MonoBehaviour
 
     bool HandleWantsToQuit()
     {
-        if (allowQuit || !IsSignedIn || (!hasPendingUpload && !isSyncingNow && syncState != SyncState.Syncing))
-            return true;
+        if (allowQuit || !IsSignedIn) return true;
         if (!quitRequested)
         {
             quitRequested = true;
@@ -253,8 +265,11 @@ public sealed class GoogleAccountManager : MonoBehaviour
         if (IsSignedIn && hasPendingUpload)
             yield return SyncWithCloudCoroutine(uploadOnlyIfDirty: true);
 
-        if (!IsSignedIn || (!hasPendingUpload && !isSyncingNow && syncState != SyncState.Syncing))
+        bool syncFinished = !IsSignedIn || (!hasPendingUpload && !isSyncingNow && syncState != SyncState.Syncing);
+        if (syncFinished)
         {
+            if (accountLockHeld)
+                yield return ReleaseAccountLockCoroutine();
             allowQuit = true;
             Application.Quit();
         }
@@ -263,6 +278,127 @@ public sealed class GoogleAccountManager : MonoBehaviour
             SaveCurrentAccountLocalCache();
             quitFailed = true;
         }
+    }
+
+    void AdoptAccountLock(string sub, string sessionId, long leaseRemainingMs)
+    {
+        accountLockSub = sub;
+        accountLockSessionId = sessionId;
+        accountLockLocalExpiresUtcMs = GoogleAccountDeviceLock.UtcNowMilliseconds() + Math.Max(1000L, leaseRemainingMs);
+        accountLockHeld = true;
+        accountLockReleasePending = false;
+        lockLostNoticePending = false;
+        nextAccountLockRenewalTime = Time.realtimeSinceStartup + GoogleAccountDeviceLock.RenewalIntervalSeconds;
+    }
+
+    IEnumerator RenewAccountLockCoroutine()
+    {
+        if (!accountLockHeld || accountLockRequestInProgress || accountLockReleasePending) yield break;
+        if (session == null || !string.Equals(session.sub, accountLockSub, StringComparison.Ordinal))
+        {
+            DropSessionAfterAccountLockLoss("此帳號的裝置登入權已失效，請重新登入。");
+            yield break;
+        }
+
+        string renewSub = accountLockSub;
+        string renewSessionId = accountLockSessionId;
+        accountLockRequestInProgress = true;
+        GoogleAccountDeviceLock.Result result = null;
+        yield return GoogleAccountDeviceLock.Renew(renewSub, accountLockDeviceId, renewSessionId,
+            value => result = value);
+        accountLockRequestInProgress = false;
+
+        if (!accountLockHeld || accountLockReleasePending ||
+            !string.Equals(accountLockSessionId, renewSessionId, StringComparison.Ordinal))
+            yield break;
+
+        if (result != null && result.success)
+        {
+            accountLockLocalExpiresUtcMs = GoogleAccountDeviceLock.UtcNowMilliseconds() + Math.Max(1000L, result.leaseRemainingMs);
+            nextAccountLockRenewalTime = Time.realtimeSinceStartup + GoogleAccountDeviceLock.RenewalIntervalSeconds;
+            yield break;
+        }
+
+        if (result != null && result.lockLost)
+        {
+            DropSessionAfterAccountLockLoss(!string.IsNullOrWhiteSpace(result.error)
+                ? result.error
+                : "此帳號已在其他裝置登入，已自動登出此裝置。");
+            yield break;
+        }
+
+        nextAccountLockRenewalTime = Time.realtimeSinceStartup + 5f;
+        if (GoogleAccountDeviceLock.UtcNowMilliseconds() >= accountLockLocalExpiresUtcMs)
+            DropSessionAfterAccountLockLoss("帳號裝置登入鎖已逾期，為避免同一帳號在多台裝置同時使用，已登出此裝置。請重新登入。" +
+                (result != null && !string.IsNullOrWhiteSpace(result.error) ? " " + result.error : ""));
+    }
+
+    IEnumerator ReleaseAccountLockCoroutine(Action<bool> onComplete = null)
+    {
+        if (!accountLockHeld)
+        {
+            while (accountLockReleasePending) yield return null;
+            onComplete?.Invoke(true);
+            yield break;
+        }
+
+        string sub = accountLockSub;
+        string deviceId = accountLockDeviceId;
+        string sessionId = accountLockSessionId;
+        accountLockReleasePending = true;
+        accountLockHeld = false;
+        accountLockSub = null;
+        accountLockLocalExpiresUtcMs = 0;
+        nextAccountLockRenewalTime = -1f;
+
+        while (accountLockRequestInProgress) yield return null;
+
+        accountLockRequestInProgress = true;
+        GoogleAccountDeviceLock.Result result = null;
+        yield return GoogleAccountDeviceLock.Release(sub, deviceId, sessionId, value => result = value);
+        accountLockRequestInProgress = false;
+        accountLockReleasePending = false;
+        onComplete?.Invoke(result != null && result.success);
+    }
+
+    void DropSessionAfterAccountLockLoss(string message)
+    {
+        if (HasLocalSession)
+        {
+            string sub = session.sub;
+            SaveCurrentAccountLocalCache();
+            session = null;
+            DeleteSavedSession();
+            // 保留目前畫面與本機進度，登出鎖失效不應清除玩家資料。
+            if (hasPendingUpload) PlayerPrefs.SetInt(PendingKey(sub), 1);
+            PlayerPrefs.Save();
+        }
+        accountLockHeld = false;
+        accountLockReleasePending = false;
+        accountLockSub = null;
+        accountLockLocalExpiresUtcMs = 0;
+        nextAccountLockRenewalTime = -1f;
+        accountLockRequestInProgress = false;
+        isSyncingNow = false;
+        syncState = SyncState.Error;
+        statusMessage = "";
+        errorMessage = message;
+        lockLostNoticePending = !isSigningOut && SceneManager.GetActiveScene().name != "start";
+        NotifyStateChanged();
+    }
+
+    void GoToStartAfterLockLoss()
+    {
+        lockLostNoticePending = false;
+        if (syncOverlay != null) syncOverlay.Hide();
+        if (SceneManager.GetActiveScene().name != "start")
+            SceneManager.LoadScene("start");
+    }
+
+    void DismissLockLossNotice()
+    {
+        lockLostNoticePending = false;
+        if (syncOverlay != null) syncOverlay.Hide();
     }
 
     void RetryQuitSync()
@@ -279,8 +415,11 @@ public sealed class GoogleAccountManager : MonoBehaviour
 
     void LateUpdate()
     {
-        bool startSync = SceneManager.GetActiveScene().name == "start" && syncState == SyncState.Syncing;
-        if (!quitRequested && !startSync)
+        bool inStart = SceneManager.GetActiveScene().name == "start";
+        if (inStart && lockLostNoticePending) lockLostNoticePending = false;
+
+        bool startSync = inStart && syncState == SyncState.Syncing;
+        if (!quitRequested && !startSync && !lockLostNoticePending)
         {
             if (syncOverlay != null) syncOverlay.Hide();
             return;
@@ -288,8 +427,17 @@ public sealed class GoogleAccountManager : MonoBehaviour
         if (syncOverlay == null) syncOverlay = CloudSyncOverlay.Create(transform);
         if (quitRequested && quitFailed)
             syncOverlay.Show("雲端同步尚未完成", "進度已保留在本機。請確認網路後重試。", RetryQuitSync, CancelQuitSync);
-        else
+        else if (quitRequested || startSync)
             syncOverlay.Show(quitRequested ? "正在同步後離開…" : "正在同步雲端…", "請稍候，完成後即可繼續。");
+        else if (lockLostNoticePending)
+            syncOverlay.Show(
+                "Google 帳號已登出",
+                (string.IsNullOrWhiteSpace(errorMessage) ? "此帳號的裝置登入權已失效。" : errorMessage) +
+                "\n目前本機進度已保留，請返回登入畫面重新登入。",
+                GoToStartAfterLockLoss,
+                DismissLockLossNotice,
+                "返回登入畫面",
+                "留在此畫面");
     }
 
     void OnApplicationQuit()
@@ -297,10 +445,30 @@ public sealed class GoogleAccountManager : MonoBehaviour
         StopLoopbackListener();
         if (IsSignedIn && hasPendingUpload)
             SaveCurrentAccountLocalCache();
+#if UNITY_EDITOR || UNITY_STANDALONE
+        if (accountLockHeld)
+        {
+            string sub = accountLockSub;
+            string deviceId = accountLockDeviceId;
+            string sessionId = accountLockSessionId;
+            accountLockHeld = false;
+            accountLockSub = null;
+            accountLockLocalExpiresUtcMs = 0;
+            GoogleAccountDeviceLock.ReleaseSyncBestEffort(sub, deviceId, sessionId);
+        }
+#endif
     }
 
     void Update()
     {
+        if (accountLockHeld && !accountLockReleasePending && !accountLockRequestInProgress)
+        {
+            if (GoogleAccountDeviceLock.UtcNowMilliseconds() >= accountLockLocalExpiresUtcMs)
+                DropSessionAfterAccountLockLoss("帳號裝置登入鎖已逾期，為避免同一帳號在多台裝置同時使用，已登出此裝置。請重新登入。");
+            else if (nextAccountLockRenewalTime > 0f && Time.realtimeSinceStartup >= nextAccountLockRenewalTime)
+                StartCoroutine(RenewAccountLockCoroutine());
+        }
+
         string redirectUrl = null;
         string redirectError = null;
         lock (callbackLock)
@@ -381,8 +549,7 @@ public sealed class GoogleAccountManager : MonoBehaviour
     /// <summary>當本機遊戲資料變更（圖鑑、背包、紀錄、金幣、題庫、暱稱）時呼叫，觸發自動備份與雲端同步。</summary>
     public static void NotifyLocalDataChanged(bool immediate = false)
     {
-        if (instance == null || instance.isApplyingCloudData || !HasLocalSession) return;
-        if (!IsSignedIn && instance.ReadActiveOwnerSub() != instance.session.sub) return;
+        if (instance == null || instance.isApplyingCloudData || !IsSignedIn) return;
 
         instance.localUpdatedUtcTicks = Math.Max(DateTime.UtcNow.Ticks, instance.localUpdatedUtcTicks + 1);
         instance.localChangeVersion++;
@@ -398,6 +565,8 @@ public sealed class GoogleAccountManager : MonoBehaviour
     public static void OnLocalRecordsClearedBySaveCode()
     {
         if (instance == null) return;
+        if (instance.accountLockHeld)
+            instance.StartCoroutine(instance.ReleaseAccountLockCoroutine());
         instance.StopLoopbackListener();
         instance.ClearQueuedCallbacks();
         instance.ClearPendingAuth();
@@ -469,38 +638,97 @@ public sealed class GoogleAccountManager : MonoBehaviour
 
         bool tokenReady = false;
         yield return EnsureValidAccessTokenCoroutine(ok => tokenReady = ok);
-        if (!HasLocalSession) yield break;
-
-        // 舊版登入紀錄未保存授權範圍。先用唯讀查詢確認，不必重設玩家資料。
-        if (!IsSignedIn)
+        if (!HasLocalSession || isSigningIn) yield break;
+        if (!tokenReady)
         {
-            GoogleDriveAppDataClient.DriveResult<string> check = null;
-            if (tokenReady)
-                yield return GoogleDriveAppDataClient.FindSaveFile(session.accessToken, result => check = result);
-            if (check == null || !check.ok)
+            session = null;
+            syncState = SyncState.Error;
+            statusMessage = "";
+            errorMessage = "目前無法連線確認 Google 帳號與裝置登入狀態，請連線後重新登入。";
+            NotifyStateChanged();
+            yield break;
+        }
+
+        string startupSub = session.sub;
+        string verifiedSub = null;
+        using (var req = UnityWebRequest.Get(UserInfoEndpoint))
+        {
+            req.timeout = 15;
+            req.SetRequestHeader("Authorization", "Bearer " + session.accessToken);
+            yield return req.SendWebRequest();
+            if (!HasLocalSession || isSigningIn || !string.Equals(session.sub, startupSub, StringComparison.Ordinal))
+                yield break;
+            if (req.result != UnityWebRequest.Result.Success)
             {
+                session = null;
                 syncState = SyncState.Error;
                 statusMessage = "";
-                if (string.IsNullOrEmpty(errorMessage))
-                    errorMessage = check != null && check.insufficientScope ? DrivePermissionHint :
-                        "尚未確認雲端存檔權限，請連線後重新登入 Google。";
+                errorMessage = "無法確認已儲存 Google 帳號的身分，請連線後重新登入。";
+                NotifyStateChanged();
+                yield break;
+            }
+            try { verifiedSub = JObject.Parse(req.downloadHandler.text)["sub"]?.ToString(); }
+            catch (Exception) { }
+        }
+
+        if (!string.Equals(verifiedSub, startupSub, StringComparison.Ordinal))
+        {
+            session = null;
+            DeleteSavedSession();
+            syncState = SyncState.Error;
+            statusMessage = "";
+            errorMessage = "已儲存的 Google 登入資料與目前帳號不符，請重新登入。";
+            NotifyStateChanged();
+            yield break;
+        }
+
+        statusMessage = "正在確認此帳號是否已在其他裝置登入…";
+        syncState = SyncState.Syncing;
+        errorMessage = "";
+        NotifyStateChanged();
+        string acquireSessionId = Guid.NewGuid().ToString("N");
+        GoogleAccountDeviceLock.Result lockResult = null;
+        yield return GoogleAccountDeviceLock.Acquire(startupSub, accountLockDeviceId, acquireSessionId,
+            result => lockResult = result);
+        if (!HasLocalSession || isSigningIn || !string.Equals(session.sub, startupSub, StringComparison.Ordinal))
+        {
+            if (lockResult != null && lockResult.success)
+                StartCoroutine(GoogleAccountDeviceLock.Release(startupSub, accountLockDeviceId, acquireSessionId, null));
+            yield break;
+        }
+        if (lockResult == null || !lockResult.success)
+        {
+            session = null;
+            syncState = SyncState.Error;
+            statusMessage = "";
+            errorMessage = lockResult != null ? lockResult.error : "無法確認此帳號的裝置登入狀態。";
+            NotifyStateChanged();
+            yield break;
+        }
+        AdoptAccountLock(startupSub, acquireSessionId, lockResult.leaseRemainingMs);
+
+        // 舊版登入紀錄未保存授權範圍。先用唯讀查詢確認，不必重設玩家資料。
+        if (!session.driveAppDataGranted)
+        {
+            GoogleDriveAppDataClient.DriveResult<string> check = null;
+            yield return GoogleDriveAppDataClient.FindSaveFile(session.accessToken, result => check = result);
+            if (check == null || !check.ok)
+            {
+                yield return ReleaseAccountLockCoroutine();
+                session = null;
+                syncState = SyncState.Error;
+                statusMessage = "";
+                errorMessage = check != null && check.insufficientScope ? DrivePermissionHint :
+                    "尚未確認雲端存檔權限，請連線後重新登入 Google。";
                 NotifyStateChanged();
                 yield break;
             }
             session.driveAppDataGranted = true;
             session.driveFileId = check.value ?? "";
             SaveSession(session);
-            RestoreSessionProfile();
         }
 
-        if (!tokenReady)
-        {
-            syncState = SyncState.OfflinePending;
-            statusMessage = "目前為離線或授權已逾期，將使用本機存檔，重新登入或連線後即可同步。";
-            NotifyStateChanged();
-            yield break;
-        }
-
+        RestoreSessionProfile();
         yield return SyncWithCloudCoroutine(uploadOnlyIfDirty: false);
     }
 
@@ -896,11 +1124,13 @@ public sealed class GoogleAccountManager : MonoBehaviour
 
     void RequireDrivePermission()
     {
-        if (IsSignedIn)
+        if (HasLocalSession)
         {
             session.driveAppDataGranted = false;
             SaveSession(session);
         }
+        if (accountLockHeld)
+            StartCoroutine(ReleaseAccountLockCoroutine());
         statusMessage = "";
         errorMessage = DrivePermissionHint;
         syncState = SyncState.Error;
@@ -979,6 +1209,26 @@ public sealed class GoogleAccountManager : MonoBehaviour
             HandleAuthFailure("無法取得 Google 帳號識別碼（sub）。");
             yield break;
         }
+
+        statusMessage = "正在確認此帳號是否已在其他裝置登入…";
+        errorMessage = "";
+        NotifyStateChanged();
+        string acquireSessionId = Guid.NewGuid().ToString("N");
+        GoogleAccountDeviceLock.Result lockResult = null;
+        yield return GoogleAccountDeviceLock.Acquire(sub, accountLockDeviceId, acquireSessionId,
+            result => lockResult = result);
+        if (!isSigningIn)
+        {
+            if (lockResult != null && lockResult.success)
+                StartCoroutine(GoogleAccountDeviceLock.Release(sub, accountLockDeviceId, acquireSessionId, null));
+            yield break;
+        }
+        if (lockResult == null || !lockResult.success)
+        {
+            HandleAuthFailure(lockResult != null ? lockResult.error : "無法確認此帳號的裝置登入狀態。");
+            yield break;
+        }
+        AdoptAccountLock(sub, acquireSessionId, lockResult.leaseRemainingMs);
 
         // 若原本已有其他 Google 帳號正在使用，先保留其本機快取並清理工作區
         string previousOwner = ReadActiveOwnerSub();
@@ -1347,6 +1597,7 @@ public sealed class GoogleAccountManager : MonoBehaviour
     IEnumerator SignOutCoroutine(bool reSignInAfter)
     {
         isSigningOut = true;
+        bool accountLockReleased = true;
         statusMessage = "正在儲存並登出…";
         errorMessage = "";
         NotifyStateChanged();
@@ -1362,12 +1613,15 @@ public sealed class GoogleAccountManager : MonoBehaviour
                     yield return UploadLiveToCloudCoroutine();
             }
 
-            string tokenToRevoke = session.accessToken;
+            string tokenToRevoke = session != null ? session.accessToken : null;
 #if UNITY_WEBGL && !UNITY_EDITOR
             if (!string.IsNullOrWhiteSpace(tokenToRevoke))
                 GoogleAuthRevokeWebGL(tokenToRevoke);
 #endif
         }
+
+        if (accountLockHeld)
+            yield return ReleaseAccountLockCoroutine(ok => accountLockReleased = ok);
 
         hasPendingUpload = false;
         nextAutoSyncTime = -1f;
@@ -1378,8 +1632,9 @@ public sealed class GoogleAccountManager : MonoBehaviour
 
         isSigningOut = false;
         syncState = SyncState.Idle;
-        statusMessage = reSignInAfter ? "準備切換 Google 帳號…" : "已登出 Google 帳號。";
-        errorMessage = "";
+        statusMessage = reSignInAfter ? "準備切換 Google 帳號…" :
+            accountLockReleased ? "已登出 Google 帳號。" : "已登出 Google 帳號，裝置登入鎖將在 90 秒內自動解除。";
+        errorMessage = accountLockReleased ? "" : "目前無法連線解除雲端裝置登入鎖，其他裝置可能需稍後再試。";
         NotifyStateChanged();
 
         if (reSignInAfter)

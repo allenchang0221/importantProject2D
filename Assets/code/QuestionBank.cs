@@ -22,6 +22,7 @@ public static class QuestionBank
         public string figure;          // 題目的圖表：Resources/electronicFig/<figure>.png，沒有就空字串
         public string[] optionFigures; // 選項是圖時：A~D 各自的圖檔名（Resources/electronicFig），沒有就空陣列
         public string source;          // Source label
+        public string subject;         // 內建文字題的科目，舊題與圖片題沿用檔名
         public string topic;
         public string answer;
         public string figureUrl;          // 匯入 HTML 題庫的題目圖片網址
@@ -57,7 +58,7 @@ public static class QuestionBank
                 try
                 {
                     string custom = CustomQuestionBankStore.ReadPersistentDataJson();
-                    if (!string.IsNullOrWhiteSpace(custom)) AddJson(custom, "玩家自訂題庫");
+                    if (!string.IsNullOrWhiteSpace(custom)) AddJson(custom, "玩家自訂題庫", customOnly: true);
                 }
                 catch (System.Exception e)
                 {
@@ -68,14 +69,18 @@ public static class QuestionBank
         }
     }
 
-    static void AddJson(string json, string sourceName)
+    static void AddJson(string json, string sourceName, bool customOnly = false)
     {
         try
         {
             Wrapper w = JsonUtility.FromJson<Wrapper>(json);
             if (w != null && w.questions != null)
                 foreach (Question q in w.questions)
-                    if (q != null && !string.IsNullOrEmpty(q.id)) map[q.id] = q;
+                {
+                    if (q == null || string.IsNullOrEmpty(q.id)) continue;
+                    if (customOnly && !q.id.StartsWith("custom_", StringComparison.OrdinalIgnoreCase)) continue;
+                    map[q.id] = q;
+                }
         }
         catch (System.Exception e)
         {
@@ -111,8 +116,12 @@ public static class QuestionBank
         if (string.IsNullOrEmpty(id)) return null;
         Question q;
         if (lanQuestions != null && lanQuestions.TryGetValue(id, out q)) return q;
-        return Map.TryGetValue(id, out q) ? q : null;
+        return GetLocal(id);
     }
+
+    // 個人練習不使用房主傳來的同編號題目。
+    public static Question GetLocal(string id) =>
+        !string.IsNullOrEmpty(id) && Map.TryGetValue(id, out Question q) ? q : null;
 
     public static string FormatForDisplay(Question q)
     {

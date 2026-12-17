@@ -54,8 +54,10 @@ public sealed class homeSubjectSelector : MonoBehaviour, IJoyConBackHandler
     enum NameTarget { Nickname, QuestionBank }
     NameTarget nameTarget;
     IMECompositionMode previousImeMode;
-    string pendingHtml;
+    List<QuestionBank.Question> pendingQuestions;
     string pendingFileName;
+    string pendingImportFormat;
+    string pendingImportSource;
     Font font;
     readonly List<Toggle> subjectToggles = new List<Toggle>();
     readonly List<Text> choiceLabels = new List<Text>();
@@ -212,13 +214,19 @@ public sealed class homeSubjectSelector : MonoBehaviour, IJoyConBackHandler
         GoogleAccountManager.NotifyLocalDataChanged();
     }
 
-    /// <summary>讀取題目名稱中的科目標籤；未標記的舊題歸入電子學。</summary>
-    public static string GetQuestionSubject(string questionName)
+    /// <summary>篩選與顯示共用題目本身的科目；圖片題和舊題沿用檔名。</summary>
+    public static string GetQuestionSubject(string questionName) =>
+        GetQuestionSubject(questionName, QuestionBank.GetLocal(questionName));
+
+    internal static string GetQuestionSubject(string questionName, QuestionBank.Question question)
     {
         if (string.IsNullOrEmpty(questionName)) return DefaultSubject;
 
         string id = Path.GetFileNameWithoutExtension(questionName);
         if (id.StartsWith("custom_", StringComparison.OrdinalIgnoreCase)) return "自訂題庫";
+        if (!string.IsNullOrEmpty(question?.subject) && question.subject != AllCustomBanksKey &&
+            Array.IndexOf(SubjectNames, question.subject) >= 0)
+            return question.subject;
         string[] tokens = id.Split(new[] { '_', '+' }, StringSplitOptions.RemoveEmptyEntries);
         foreach (string token in tokens)
             foreach (string subject in SubjectNames)
@@ -704,54 +712,56 @@ public sealed class homeSubjectSelector : MonoBehaviour, IJoyConBackHandler
         CustomQuestionFilePicker.Open(gameObject.name);
     }
 
-    public void OnQuestionHtmlSelected(string path)
+    public void OnQuestionHtmlSelected(string path) => OnQuestionFileSelected(path);
+
+    public void OnQuestionFileSelected(string path)
     {
         if (string.IsNullOrEmpty(path)) return;
         try
         {
-            string extension = Path.GetExtension(path).ToLowerInvariant();
-            if (extension != ".html" && extension != ".htm")
-            {
-                ShowFeedback("請選擇 .html 或 .htm 檔案。", true);
-                return;
-            }
-            string html = File.ReadAllText(path, Encoding.UTF8);
-            BeginBankName(html, Path.GetFileNameWithoutExtension(path));
+            string fileName = Path.GetFileName(path);
+            CustomQuestionImportResult result = CustomQuestionImportParser.Parse(File.ReadAllBytes(path), fileName);
+            BeginQuestionImport(result, fileName);
         }
-        catch (Exception e) { ShowFeedback("讀取題庫失敗：" + e.Message, true); }
+        catch (Exception e) { ShowFeedback("匯入題庫失敗：" + e.Message, true); }
     }
 
-    public void OnQuestionHtmlContentSelected(string payload)
+    public void OnQuestionHtmlContentSelected(string payload) => OnQuestionFileContentSelected(payload);
+
+    public void OnQuestionFileContentSelected(string payload)
     {
         if (string.IsNullOrEmpty(payload)) return;
         int split = payload.IndexOf('\n');
-        if (split < 0) { ShowFeedback("無法讀取所選 HTML 檔案。", true); return; }
+        if (split < 0) { ShowFeedback("無法讀取所選檔案。", true); return; }
         try
         {
             string fileName = payload.Substring(0, split);
-            string html = Encoding.UTF8.GetString(Convert.FromBase64String(payload.Substring(split + 1)));
-            BeginBankName(html, Path.GetFileNameWithoutExtension(fileName));
+            byte[] bytes = Convert.FromBase64String(payload.Substring(split + 1));
+            CustomQuestionImportResult result = CustomQuestionImportParser.Parse(bytes, fileName);
+            BeginQuestionImport(result, fileName);
         }
         catch (Exception e) { ShowFeedback("匯入題庫失敗：" + e.Message, true); }
+    }
+
+    void BeginQuestionImport(CustomQuestionImportResult result, string fileName)
+    {
+        if (result == null || result.questions == null || result.questions.Count == 0)
+        {
+            ShowFeedback("找不到包含正確答案的選擇題，請確認匯出資料含有答案。", true);
+            return;
+        }
+        pendingQuestions = result.questions;
+        pendingFileName = Path.GetFileNameWithoutExtension(fileName);
+        pendingImportFormat = result.format ?? "自動偵測格式";
+        pendingImportSource = result.source ?? "自訂題庫";
+        string suggestedName = result.suggestedName;
+        if (string.IsNullOrWhiteSpace(suggestedName)) suggestedName = pendingFileName;
+        OpenNameDialog(NameTarget.QuestionBank, suggestedName);
     }
 
     public void OnQuestionPickerError(string message)
     {
         if (!string.IsNullOrEmpty(message)) ShowFeedback("開啟檔案選擇器失敗：" + message, true);
-    }
-
-    void BeginBankName(string html, string fileName)
-    {
-        List<QuestionBank.Question> parsed = CustomQuestionHtmlParser.Parse(html, fileName);
-        if (parsed.Count == 0)
-        {
-            ShowFeedback("找不到可匯入的題目，請確認每題有四個選項和答案標記。", true);
-            return;
-        }
-
-        pendingHtml = html;
-        pendingFileName = fileName;
-        OpenNameDialog(NameTarget.QuestionBank, fileName);
     }
 
     void OpenNameDialog(NameTarget target, string currentName)
@@ -886,17 +896,20 @@ public sealed class homeSubjectSelector : MonoBehaviour, IJoyConBackHandler
 
         int added, updated;
         string error;
-        if (!CustomQuestionBankStore.ImportHtml(pendingHtml, pendingFileName, name, out bankId, out added, out updated, out error))
+        if (!CustomQuestionBankStore.ImportQuestions(pendingQuestions, name, out bankId, out added, out updated, out error))
         {
             nameError.text = error;
             return;
         }
 
+        string detectedSource = pendingImportSource ?? "自訂題庫";
+        string detectedFormat = pendingImportFormat ?? "題庫檔案";
         CloseNameDialog();
         SaveSelectedSubjects(new HashSet<string> { BankKeyPrefix + bankId });
         RefreshChoiceCounts();
         UpdateButtonLabel();
-        ShowFeedback("題庫匯入完成：新增 " + added + " 題、更新 " + updated + " 題。", false);
+        ShowFeedback($"已自動辨識「{detectedSource}」{detectedFormat}：新增 " + added + " 題、更新 " + updated + " 題。", false);
+        pendingQuestions = null;
     }
 
     void CloseNameDialog()
@@ -906,8 +919,10 @@ public sealed class homeSubjectSelector : MonoBehaviour, IJoyConBackHandler
         UpdateCanvasOrder();
         header.interactable = true;
         Input.imeCompositionMode = previousImeMode;
-        pendingHtml = null;
+        pendingQuestions = null;
         pendingFileName = null;
+        pendingImportFormat = null;
+        pendingImportSource = null;
     }
 
     void ShowFeedback(string message, bool isError)

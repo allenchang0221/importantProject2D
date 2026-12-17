@@ -12,7 +12,7 @@ import java.io.FileOutputStream;
 import java.io.InputStream;
 
 public final class QuestionFilePickerActivity extends Activity {
-    private static final int PICK_HTML = 48173;
+    private static final int PICK_QUESTION_BANK = 48173;
     private String receiver;
     private String pathCallback;
     private String errorCallback;
@@ -26,13 +26,14 @@ public final class QuestionFilePickerActivity extends Activity {
 
         Intent picker = new Intent(Intent.ACTION_OPEN_DOCUMENT);
         picker.addCategory(Intent.CATEGORY_OPENABLE);
-        picker.setType("text/html");
+        picker.setType("*/*");
         picker.putExtra(Intent.EXTRA_MIME_TYPES, new String[] {
-                "text/html", "application/xhtml+xml", "application/octet-stream"
+                "text/html", "application/xhtml+xml", "application/json", "application/xml",
+                "text/xml", "text/plain", "text/csv", "application/pdf", "application/octet-stream"
         });
         picker.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
         try {
-            startActivityForResult(picker, PICK_HTML);
+            startActivityForResult(picker, PICK_QUESTION_BANK);
         } catch (Exception e) {
             sendError("無法開啟檔案總管：" + e.getMessage());
             finish();
@@ -42,7 +43,7 @@ public final class QuestionFilePickerActivity extends Activity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
-        if (requestCode != PICK_HTML) return;
+        if (requestCode != PICK_QUESTION_BANK) return;
         if (resultCode != RESULT_OK || data == null || data.getData() == null) {
             sendPath("");
             finish();
@@ -52,9 +53,8 @@ public final class QuestionFilePickerActivity extends Activity {
         try {
             Uri uri = data.getData();
             String name = displayName(uri);
-            String lower = name.toLowerCase(java.util.Locale.ROOT);
-            if (!lower.endsWith(".html") && !lower.endsWith(".htm")) {
-                sendError("請選擇 .html 或 .htm 檔案。");
+            if (!isSupported(name)) {
+                sendError("檔案格式不支援，請選擇 HTML、JSON、Moodle XML、GIFT/TXT、XHTML、CSV 或 PDF。");
                 finish();
                 return;
             }
@@ -72,6 +72,13 @@ public final class QuestionFilePickerActivity extends Activity {
             sendError("讀取檔案失敗：" + e.getMessage());
         }
         finish();
+    }
+
+    private boolean isSupported(String name) {
+        String lower = name.toLowerCase(java.util.Locale.ROOT);
+        return lower.endsWith(".html") || lower.endsWith(".htm") || lower.endsWith(".xhtml") ||
+                lower.endsWith(".json") || lower.endsWith(".xml") || lower.endsWith(".txt") ||
+                lower.endsWith(".gift") || lower.endsWith(".csv") || lower.endsWith(".pdf");
     }
 
     private String displayName(Uri uri) {

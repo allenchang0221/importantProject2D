@@ -74,8 +74,9 @@ public sealed class LeaderboardSetupWindow : EditorWindow
         EditorGUILayout.LabelField("Firebase Realtime Database 跨玩家答題排行榜設定", EditorStyles.boldLabel);
         EditorGUILayout.HelpBox(
             "排行榜透過 Firebase Realtime Database REST API 同步各玩家的「累計答對題數」，無需安裝任何第三方 SDK。\n" +
-            "設定會比照 google_auth.enc 以 AES 加密存為專案根目錄的 leaderboard_config.enc（可安全推送 Git），打包時自動嵌入所有平台。\n" +
-            "若尚未設定或玩家處於離線狀態，遊戲會自動退回顯示快取與本機帳號排行。",
+            "同一 Google 帳號的裝置鎖保存在既有排行榜玩家資料列，不需新增 Firebase 規則；鎖定欄位會隨公開排行榜資料讀取。\n" +
+            "設定會比照 google_auth.enc 以 AES 加密存為專案根目錄的 leaderboard_config.enc，打包時自動嵌入所有平台。\n" +
+            "若尚未設定資料庫或玩家處於離線狀態，遊戲會拒絕 Google 登入以避免無法確認裝置鎖。",
             MessageType.Info);
 
         EditorGUILayout.Space(8);

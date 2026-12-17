@@ -5,7 +5,7 @@ mergeInto(LibraryManager.library, {
     var errorCallback = UTF8ToString(errorCallbackPtr);
     var input = document.createElement('input');
     input.type = 'file';
-    input.accept = '.html,.htm,text/html';
+    input.accept = '.html,.htm,.xhtml,.json,.xml,.txt,.gift,.csv,.pdf,text/html,application/json,application/xml,application/pdf,text/plain';
     input.style.display = 'none';
     document.body.appendChild(input);
     input.onchange = function () {
@@ -23,12 +23,12 @@ mergeInto(LibraryManager.library, {
             binary += String.fromCharCode.apply(null, bytes.subarray(i, i + 32768));
           SendMessage(receiver, contentCallback, file.name + '\n' + btoa(binary));
         } catch (error) {
-          SendMessage(receiver, errorCallback, '讀取 HTML 檔案失敗。');
+          SendMessage(receiver, errorCallback, '讀取題庫檔案失敗。');
         }
         document.body.removeChild(input);
       };
       reader.onerror = function () {
-        SendMessage(receiver, errorCallback, '讀取 HTML 檔案失敗。');
+        SendMessage(receiver, errorCallback, '讀取題庫檔案失敗。');
         document.body.removeChild(input);
       };
       reader.readAsArrayBuffer(file);

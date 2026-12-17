@@ -5,6 +5,7 @@ using UnityEngine.UI;
 public sealed class CloudSyncOverlay : MonoBehaviour
 {
     Text title, detail;
+    Text retryLabel, cancelLabel;
     GameObject actions;
     Action onRetry, onCancel;
 
@@ -47,14 +48,15 @@ public sealed class CloudSyncOverlay : MonoBehaviour
         return text;
     }
 
-    static Button MakeButton(string name, Transform parent, Vector2 min, Vector2 max, string caption)
+    static Button MakeButton(string name, Transform parent, Vector2 min, Vector2 max, string caption, out Text label)
     {
         var obj = Rect(name, parent, min, max).gameObject;
         var image = obj.AddComponent<Image>();
         image.color = new Color(.56f, .27f, .15f);
         var button = obj.AddComponent<Button>();
         button.targetGraphic = image;
-        Label("Label", obj.transform, Vector2.zero, Vector2.one, 27).text = caption;
+        label = Label("Label", obj.transform, Vector2.zero, Vector2.one, 27);
+        label.text = caption;
         return button;
     }
 
@@ -67,17 +69,20 @@ public sealed class CloudSyncOverlay : MonoBehaviour
         title = Label("Title", panel, new Vector2(.04f, .65f), new Vector2(.96f, .94f), 42);
         detail = Label("Detail", panel, new Vector2(.04f, .36f), new Vector2(.96f, .65f), 28);
         actions = Rect("Actions", panel, new Vector2(.12f, .06f), new Vector2(.88f, .34f)).gameObject;
-        var retry = MakeButton("Retry", actions.transform, new Vector2(0, .08f), new Vector2(.47f, .92f), "重試");
-        var cancel = MakeButton("Cancel", actions.transform, new Vector2(.53f, .08f), new Vector2(1, .92f), "返回遊戲");
+        var retry = MakeButton("Retry", actions.transform, new Vector2(0, .08f), new Vector2(.47f, .92f), "重試", out retryLabel);
+        var cancel = MakeButton("Cancel", actions.transform, new Vector2(.53f, .08f), new Vector2(1, .92f), "返回遊戲", out cancelLabel);
         retry.onClick.AddListener(() => onRetry?.Invoke());
         cancel.onClick.AddListener(() => onCancel?.Invoke());
     }
 
-    public void Show(string heading, string message, Action retryAction = null, Action cancelAction = null)
+    public void Show(string heading, string message, Action retryAction = null, Action cancelAction = null,
+        string primaryCaption = "重試", string secondaryCaption = "返回遊戲")
     {
         if (!gameObject.activeSelf) gameObject.SetActive(true);
         title.text = heading;
         detail.text = message;
+        if (retryLabel != null) retryLabel.text = primaryCaption;
+        if (cancelLabel != null) cancelLabel.text = secondaryCaption;
         onRetry = retryAction;
         onCancel = cancelAction;
         actions.SetActive(retryAction != null && cancelAction != null);

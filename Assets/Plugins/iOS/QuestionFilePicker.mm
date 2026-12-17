@@ -20,8 +20,9 @@ static char kQuestionPickerDelegateKey;
     }
 
     NSString *extension = source.pathExtension.lowercaseString;
-    if (![extension isEqualToString:@"html"] && ![extension isEqualToString:@"htm"]) {
-        UnitySendMessage(self.receiver.UTF8String, self.errorCallback.UTF8String, "請選擇 .html 或 .htm 檔案。");
+    NSSet *supported = [NSSet setWithArray:@[@"html", @"htm", @"xhtml", @"json", @"xml", @"txt", @"gift", @"csv", @"pdf"]];
+    if (![supported containsObject:extension]) {
+        UnitySendMessage(self.receiver.UTF8String, self.errorCallback.UTF8String, "檔案格式不支援，請選擇 HTML、JSON、Moodle XML、GIFT/TXT、XHTML、CSV 或 PDF。");
         return;
     }
 
@@ -65,7 +66,7 @@ extern "C" void QuestionFilePickerOpen(const char *receiver, const char *pathCal
         delegate.errorCallback = [NSString stringWithUTF8String:errorCallback ?: ""];
 
         UIDocumentPickerViewController *picker = [[UIDocumentPickerViewController alloc]
-            initWithDocumentTypes:@[@"public.html"]
+            initWithDocumentTypes:@[@"public.item"]
             inMode:UIDocumentPickerModeImport];
         picker.delegate = delegate;
         picker.allowsMultipleSelection = NO;

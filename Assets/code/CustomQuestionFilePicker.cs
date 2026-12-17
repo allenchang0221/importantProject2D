@@ -6,34 +6,34 @@ using UnityEngine;
 using UnityEditor;
 #endif
 
-/// <summary>開啟各平台原生檔案選擇器，選取 HTML 題庫後回呼 homeSubjectSelector。</summary>
+/// <summary>開啟各平台原生檔案選擇器，選取題庫檔案後回呼 homeSubjectSelector。</summary>
 public static class CustomQuestionFilePicker
 {
     public static void Open(string receiver)
     {
 #if UNITY_EDITOR
         string downloads = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads");
-        string path = EditorUtility.OpenFilePanel("選擇個人題庫 HTML", Directory.Exists(downloads) ? downloads : Application.dataPath, "html");
+        string path = EditorUtility.OpenFilePanel("選擇題庫檔案", Directory.Exists(downloads) ? downloads : Application.dataPath, "html,htm,xhtml,json,xml,txt,gift,csv,pdf");
         SendPath(receiver, path);
 #elif UNITY_STANDALONE_WIN
         SendPath(receiver, PickWindows());
 #elif UNITY_STANDALONE_OSX
-        PickWithProcess(receiver, "osascript", "-e \"POSIX path of (choose file of type {\\\"public.html\\\"} with prompt \\\"選擇題庫 HTML\\\")\"");
+        PickWithProcess(receiver, "osascript", "-e \"POSIX path of (choose file of type {\\\"public.item\\\"} with prompt \\\"選擇題庫檔案\\\")\"");
 #elif UNITY_STANDALONE_LINUX
         PickLinux(receiver);
 #elif UNITY_ANDROID
         try
         {
             using (var picker = new AndroidJavaClass("com.importantproject2d.filepicker.QuestionFilePicker"))
-                picker.CallStatic("pick", receiver, "OnQuestionHtmlSelected", "OnQuestionPickerError");
+                picker.CallStatic("pick", receiver, "OnQuestionFileSelected", "OnQuestionPickerError");
         }
         catch (Exception e) { SendError(receiver, e.Message); }
 #elif UNITY_IOS
-        QuestionFilePickerOpen(receiver, "OnQuestionHtmlSelected", "OnQuestionPickerError");
+        QuestionFilePickerOpen(receiver, "OnQuestionFileSelected", "OnQuestionPickerError");
 #elif UNITY_WEBGL
-        QuestionFilePickerOpen(receiver, "OnQuestionHtmlContentSelected", "OnQuestionPickerError");
+        QuestionFilePickerOpen(receiver, "OnQuestionFileContentSelected", "OnQuestionPickerError");
 #else
-        SendError(receiver, "這個平台目前沒有可用的 HTML 檔案選擇器。");
+        SendError(receiver, "這個平台目前沒有可用的題庫檔案選擇器。");
 #endif
     }
 
@@ -72,9 +72,9 @@ public static class CustomQuestionFilePicker
     static string PickWindows()
     {
         IntPtr buffer = Marshal.AllocHGlobal(32768);
-        IntPtr filter = Marshal.StringToHGlobalUni("HTML 題庫 (*.html;*.htm)\0*.html;*.htm\0所有檔案 (*.*)\0*.*\0\0");
+        IntPtr filter = Marshal.StringToHGlobalUni("題庫檔案 (*.html;*.htm;*.xhtml;*.json;*.xml;*.txt;*.gift;*.csv;*.pdf)\0*.html;*.htm;*.xhtml;*.json;*.xml;*.txt;*.gift;*.csv;*.pdf\0所有檔案 (*.*)\0*.*\0\0");
         IntPtr initial = Marshal.StringToHGlobalUni(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads"));
-        IntPtr titlePtr = Marshal.StringToHGlobalUni("選擇個人題庫 HTML");
+        IntPtr titlePtr = Marshal.StringToHGlobalUni("選擇題庫檔案");
         try
         {
             for (int i = 0; i < 16384; i++) Marshal.WriteInt16(buffer, i * 2, 0);
@@ -128,10 +128,10 @@ public static class CustomQuestionFilePicker
 #if UNITY_STANDALONE_LINUX && !UNITY_EDITOR
     static void PickLinux(string receiver)
     {
-        try { SendPath(receiver, RunPickerProcess("zenity", "--file-selection --title=\"選擇個人題庫 HTML\" --file-filter=\"HTML | *.html *.htm\"")); }
+        try { SendPath(receiver, RunPickerProcess("zenity", "--file-selection --title=\"選擇題庫檔案\" --file-filter=\"題庫 | *.html *.htm *.xhtml *.json *.xml *.txt *.gift *.csv *.pdf\"")); }
         catch
         {
-            try { SendPath(receiver, RunPickerProcess("kdialog", "--getopenfilename . \"HTML 題庫 (*.html *.htm)\"")); }
+            try { SendPath(receiver, RunPickerProcess("kdialog", "--getopenfilename . \"題庫檔案 (*.html *.htm *.xhtml *.json *.xml *.txt *.gift *.csv *.pdf)\"")); }
             catch (Exception e) { SendError(receiver, "找不到系統檔案選擇器（zenity 或 kdialog）。" + e.Message); }
         }
     }
@@ -146,7 +146,7 @@ public static class CustomQuestionFilePicker
     static void SendPath(string receiver, string path)
     {
         GameObject target = GameObject.Find(receiver);
-        if (target != null) target.SendMessage("OnQuestionHtmlSelected", path ?? "", SendMessageOptions.DontRequireReceiver);
+        if (target != null) target.SendMessage("OnQuestionFileSelected", path ?? "", SendMessageOptions.DontRequireReceiver);
     }
 
     static void SendError(string receiver, string message)

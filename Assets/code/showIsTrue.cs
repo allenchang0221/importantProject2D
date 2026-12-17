@@ -50,6 +50,7 @@ public class showIsTrue : MonoBehaviour, IJoyConBackHandler
     public int MaxBackpackItems = 6;
     public string homeScene = "home";
 
+    showImage.PracticeQuestion question;
     bool leaving;
     Button explanationButton;
     LayoutElement explanationAction;
@@ -74,6 +75,7 @@ public class showIsTrue : MonoBehaviour, IJoyConBackHandler
 
     void Start()
     {
+        question = showImage.Current;
         bool answered = showImage.ans != 'Z';
         bool isCorrect = answered && showImage.correct == showImage.ans;
         Color accent = isCorrect ? correctColor : answered ? wrongColor : unansweredColor;
@@ -81,7 +83,7 @@ public class showIsTrue : MonoBehaviour, IJoyConBackHandler
         int coinChange = InfinitePracticeMode.AwardAnswer(isCorrect);
 
         // 記到做題紀錄（主畫面「做題紀錄」按鈕會列出）
-        questionHistory.Add(showImage.currentQuestionName, showImage.ans, showImage.correct);
+        questionHistory.Add(question.Id, showImage.ans, showImage.correct);
         InfinitePracticeMode.ClearOutdoorHunt();
 
         // 答對：把剛才挑戰的怪獸放進背包
@@ -122,9 +124,9 @@ public class showIsTrue : MonoBehaviour, IJoyConBackHandler
 
         // 題目圖（讓學生一邊看題目一邊看解析）
         Texture2D tex = null;
-        if (!string.IsNullOrEmpty(showImage.currentQuestionName))
-            tex = Resources.Load<Texture2D>("electronic/" + showImage.currentQuestionName);
-        QuestionBank.Question textQuestion = QuestionBank.Get(showImage.currentQuestionName);
+        if (!string.IsNullOrEmpty(question.Id))
+            tex = Resources.Load<Texture2D>("electronic/" + question.Id);
+        QuestionBank.Question textQuestion = question.Data;
         Texture2D textFigure = textQuestion == null ? null :
             (QuestionBank.LoadFigure(textQuestion) ?? QuestionBank.LoadCachedRemoteFigure(textQuestion.figureUrl));
         if (questionImage != null && tex != null)
@@ -146,7 +148,7 @@ public class showIsTrue : MonoBehaviour, IJoyConBackHandler
         if (questionInfo != null)
             questionInfo.text = tex == null && textQuestion == null
                 ? "題目圖片無法載入，請更新題庫後再試。"
-                : showImage.DescribeQuestion(showImage.currentQuestionName);
+                : question.Description;
 
         // 點題目卡片放大，點任何地方關閉
         if (zoomImage != null) zoomImage.texture = tex != null ? tex : textFigure;
@@ -335,7 +337,7 @@ public class showIsTrue : MonoBehaviour, IJoyConBackHandler
         ShowStatus("<color=#94A3B8>Gemini 解析中…</color>");
         yield return null; // 讓畫面先顯示出來
 
-        QuestionBank.Question textQuestion = QuestionBank.Get(showImage.currentQuestionName);
+        QuestionBank.Question textQuestion = question.Data;
         Texture2D promptFigure = tex;
         if (promptFigure == null && textQuestion != null)
             promptFigure = QuestionBank.LoadFigure(textQuestion) ?? QuestionBank.LoadCachedRemoteFigure(textQuestion.figureUrl);
@@ -358,7 +360,7 @@ public class showIsTrue : MonoBehaviour, IJoyConBackHandler
 
     string BuildPrompt(bool isCorrect, bool answered)
     {
-        QuestionBank.Question textQuestion = QuestionBank.Get(showImage.currentQuestionName);
+        QuestionBank.Question textQuestion = question.Data;
         return BuildExplanationPrompt(
             textQuestion != null ? QuestionBank.FormatForDisplay(textQuestion) : "",
             answered ? showImage.ans : 'Z',
@@ -422,7 +424,7 @@ public class showIsTrue : MonoBehaviour, IJoyConBackHandler
 
     void ShowExplanation(string markdown)
     {
-        questionHistory.CacheExplanation(showImage.currentQuestionName, showImage.ans, showImage.correct, markdown);
+        questionHistory.CacheExplanation(question.Id, showImage.ans, showImage.correct, markdown);
         ClearBlocks();
         if (explanationText == null) return;
 
