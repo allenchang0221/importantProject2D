@@ -90,6 +90,8 @@ public sealed class LeaderboardManager : MonoBehaviour
     bool hasPendingUpload;
     float nextUploadTime = -1f;
     string lastUploadedSignature = "";
+    string lastKnownSignedInSub = "";
+    bool cleanedDeviceLocalInCloud;
 
     void Awake()
     {
@@ -101,12 +103,18 @@ public sealed class LeaderboardManager : MonoBehaviour
         instance = this;
         DontDestroyOnLoad(gameObject);
 
+        GoogleAccountManager.EnsureInstance();
+
         questionHistory.StatsChanged += OnLocalPlayerStatsOrProfileChanged;
         PlayerNickname.Changed += OnNicknameChanged;
         GoogleAccountManager.StateChanged += OnGoogleAccountStateChanged;
 
+        if (GoogleAccountManager.IsSignedIn)
+            lastKnownSignedInSub = GoogleAccountManager.CurrentSub;
+
         RebuildLocalPreview();
-        ScheduleUpload(immediate: false);
+        if (CanUploadCurrentPlayer())
+            ScheduleUpload(immediate: false);
     }
 
     void OnDestroy()
@@ -120,13 +128,15 @@ public sealed class LeaderboardManager : MonoBehaviour
 
     void OnApplicationPause(bool paused)
     {
-        if (paused && hasPendingUpload && !isUploading)
+        if (paused && hasPendingUpload && !isUploading && CanUploadCurrentPlayer())
             StartCoroutine(UploadCurrentPlayerCoroutine(force: false, onComplete: null));
     }
 
     void Update()
     {
-        if (hasPendingUpload && !isUploading && !isFetching && nextUploadTime > 0f && Time.unscaledTime >= nextUploadTime)
+        if (hasPendingUpload && !isUploading && !isFetching &&
+            nextUploadTime > 0f && Time.unscaledTime >= nextUploadTime &&
+            CanUploadCurrentPlayer())
         {
             nextUploadTime = -1f;
             StartCoroutine(UploadCurrentPlayerCoroutine(force: false, onComplete: null));
@@ -149,12 +159,35 @@ public sealed class LeaderboardManager : MonoBehaviour
     {
         if (GoogleAccountManager.IsSignedIn && !string.IsNullOrWhiteSpace(GoogleAccountManager.CurrentSub))
             return BuildGooglePlayerId(GoogleAccountManager.CurrentSub);
+        return GetDeviceLocalPlayerId();
+    }
+
+    public static string GetDeviceLocalPlayerId()
+    {
         return "local_" + ShortHash(SystemInfo.deviceUniqueIdentifier);
     }
 
     public static string BuildGooglePlayerId(string googleSub)
     {
-        return "g_" + ShortHash(googleSub ?? "");
+        return "g_" + ShortHash((googleSub ?? "").Trim());
+    }
+
+    static bool IsGooglePlayerId(string playerId)
+    {
+        return !string.IsNullOrWhiteSpace(playerId) && playerId.StartsWith("g_", StringComparison.Ordinal);
+    }
+
+    static bool IsLocalPlayerId(string playerId)
+    {
+        return !string.IsNullOrWhiteSpace(playerId) && playerId.StartsWith("local_", StringComparison.Ordinal);
+    }
+
+    static bool CanUploadCurrentPlayer()
+    {
+        return GoogleAccountManager.IsSignedIn &&
+               !string.IsNullOrWhiteSpace(GoogleAccountManager.CurrentSub) &&
+               !GoogleAccountManager.IsBusy &&
+               GoogleAccountManager.CurrentSyncState != GoogleAccountManager.SyncState.Syncing;
     }
 
     public static LeaderboardEntry BuildCurrentPlayerEntry()
@@ -188,23 +221,69 @@ public sealed class LeaderboardManager : MonoBehaviour
 
     void OnGoogleAccountStateChanged()
     {
-        if (GoogleAccountManager.IsBusy) return;
-        if (GoogleAccountManager.IsSignedIn &&
+        if (GoogleAccountManager.IsBusy ||
+            GoogleAccountManager.CurrentSyncState == GoogleAccountManager.SyncState.Syncing)
+            return;
+
+        if (!GoogleAccountManager.IsSignedIn || string.IsNullOrWhiteSpace(GoogleAccountManager.CurrentSub))
+        {
+            lastKnownSignedInSub = "";
+            lastUploadedSignature = "";
+            hasPendingUpload = false;
+            nextUploadTime = -1f;
+            RebuildLocalPreview();
+            return;
+        }
+
+        string currentSub = GoogleAccountManager.CurrentSub;
+        bool accountChanged = !string.Equals(lastKnownSignedInSub, currentSub, StringComparison.Ordinal);
+        if (accountChanged)
+        {
+            lastKnownSignedInSub = currentSub;
+            lastUploadedSignature = "";
+        }
+
+        if (accountChanged ||
+            hasPendingUpload ||
             GoogleAccountManager.CurrentSyncState == GoogleAccountManager.SyncState.Synced)
         {
-            OnLocalPlayerStatsOrProfileChanged();
+            RebuildLocalPreview();
+            ScheduleUpload(immediate: false);
         }
     }
 
     void OnLocalPlayerStatsOrProfileChanged()
     {
+        if (GoogleAccountManager.IsBusy ||
+            GoogleAccountManager.CurrentSyncState == GoogleAccountManager.SyncState.Syncing)
+        {
+            hasPendingUpload = true;
+            nextUploadTime = -1f;
+            return;
+        }
+
         RebuildLocalPreview();
-        ScheduleUpload(immediate: false);
+        if (CanUploadCurrentPlayer())
+            ScheduleUpload(immediate: false);
     }
 
     void ScheduleUpload(bool immediate)
     {
+        if (!GoogleAccountManager.IsSignedIn || string.IsNullOrWhiteSpace(GoogleAccountManager.CurrentSub))
+        {
+            hasPendingUpload = false;
+            nextUploadTime = -1f;
+            return;
+        }
+
         hasPendingUpload = true;
+        if (GoogleAccountManager.IsBusy ||
+            GoogleAccountManager.CurrentSyncState == GoogleAccountManager.SyncState.Syncing)
+        {
+            nextUploadTime = -1f;
+            return;
+        }
+
         nextUploadTime = Time.unscaledTime + (immediate ? 0.2f : AutoUploadDebounceSeconds);
     }
 
@@ -274,8 +353,18 @@ public sealed class LeaderboardManager : MonoBehaviour
                 yield break;
             }
 
+            string deviceLocalId = GetDeviceLocalPlayerId();
+            bool hasDeviceLocalInCloud = parsed.Any(e => e != null && string.Equals(e.playerId, deviceLocalId, StringComparison.Ordinal));
+            if (hasDeviceLocalInCloud && CanUploadCurrentPlayer())
+            {
+                yield return DeleteLegacyLocalEntryCoroutine(config);
+            }
+
+            // 雲端排行榜只保留已綁定 Google 帳號（g_*）的紀錄，避免舊版未登入裝置產生的 local_* 重複列上榜
+            parsed.RemoveAll(e => e == null || IsLocalPlayerId(e.playerId));
+
             LeaderboardEntry current = BuildCurrentPlayerEntry();
-            bool shouldIncludeSelf = ShouldPublishEntry(current);
+            bool shouldIncludeSelf = CanUploadCurrentPlayer() && ShouldPublishEntry(current);
             if (shouldIncludeSelf)
             {
                 LeaderboardEntry existing = parsed.FirstOrDefault(e => e.playerId == current.playerId);
@@ -312,6 +401,14 @@ public sealed class LeaderboardManager : MonoBehaviour
     {
         if (isUploading)
         {
+            onComplete?.Invoke(null);
+            yield break;
+        }
+
+        if (!CanUploadCurrentPlayer())
+        {
+            if (!GoogleAccountManager.IsSignedIn || string.IsNullOrWhiteSpace(GoogleAccountManager.CurrentSub))
+                hasPendingUpload = false;
             onComplete?.Invoke(null);
             yield break;
         }
@@ -360,15 +457,18 @@ public sealed class LeaderboardManager : MonoBehaviour
             req.SetRequestHeader("Content-Type", "application/json; charset=UTF-8");
             yield return req.SendWebRequest();
 
-            isUploading = false;
             if (req.result == UnityWebRequest.Result.Success)
             {
                 lastUploadedSignature = signature;
                 hasPendingUpload = false;
+                if (!cleanedDeviceLocalInCloud)
+                    yield return DeleteLegacyLocalEntryCoroutine(config);
+                isUploading = false;
                 onComplete?.Invoke(null);
             }
             else
             {
+                isUploading = false;
                 string err = FormatHttpError("上傳個人成績失敗", req);
                 Debug.LogWarning("[Leaderboard] " + err);
                 onComplete?.Invoke(err);
@@ -376,13 +476,25 @@ public sealed class LeaderboardManager : MonoBehaviour
         }
     }
 
+    IEnumerator DeleteLegacyLocalEntryCoroutine(LeaderboardConfig config)
+    {
+        if (config == null || !config.IsConfigured(out _)) yield break;
+        string localId = GetDeviceLocalPlayerId();
+        string url = config.BuildPlayerUrl(localId);
+        using (var delReq = UnityWebRequest.Delete(url))
+        {
+            delReq.timeout = RequestTimeoutSeconds;
+            yield return delReq.SendWebRequest();
+            if (delReq.result == UnityWebRequest.Result.Success || delReq.responseCode == 404)
+                cleanedDeviceLocalInCloud = true;
+        }
+    }
+
     static bool ShouldPublishEntry(LeaderboardEntry entry)
     {
-        if (entry == null || string.IsNullOrWhiteSpace(entry.playerId)) return false;
+        if (entry == null || !IsGooglePlayerId(entry.playerId)) return false;
         bool hasCustomNickname = !string.IsNullOrWhiteSpace(PlayerNickname.Current);
         bool hasProgress = entry.correctCount > 0 || entry.answeredCount > 0;
-        if (GoogleAccountManager.IsSignedIn)
-            return hasCustomNickname || hasProgress;
         return hasCustomNickname || hasProgress;
     }
 
@@ -448,10 +560,11 @@ public sealed class LeaderboardManager : MonoBehaviour
     {
         var byId = new Dictionary<string, LeaderboardEntry>(StringComparer.Ordinal);
 
-        // 1. 先放入上次從雲端抓到的快取紀錄
+        // 1. 先放入上次從雲端抓到的快取紀錄（略過舊版未登入裝置的 local_* 重複項）
         foreach (LeaderboardEntry cached in LoadLocalCache())
         {
             if (cached == null || string.IsNullOrWhiteSpace(cached.playerId)) continue;
+            if (IsLocalPlayerId(cached.playerId)) continue;
             byId[cached.playerId] = CloneEntry(cached);
         }
 
@@ -492,10 +605,11 @@ public sealed class LeaderboardManager : MonoBehaviour
             }
         }
 
-        // 3. 放入目前正在遊玩的玩家即時成績
+        // 3. 放入目前正在遊玩的玩家即時成績（僅限已登入的 Google 帳號，或無任何帳號快取時的本機預覽）
         if (current != null && !string.IsNullOrWhiteSpace(current.playerId))
         {
-            byId[current.playerId] = CloneEntry(current);
+            if (IsGooglePlayerId(current.playerId) || byId.Count == 0)
+                byId[current.playerId] = CloneEntry(current);
         }
 
         return byId.Values.ToList();
@@ -504,8 +618,24 @@ public sealed class LeaderboardManager : MonoBehaviour
     void ApplyRankedEntries(List<LeaderboardEntry> source, LeaderboardEntry current)
     {
         string myId = current != null ? current.playerId : GetCurrentPlayerId();
-        var sorted = source
-            .Where(e => e != null && !string.IsNullOrWhiteSpace(e.playerId))
+        var deduped = new Dictionary<string, LeaderboardEntry>(StringComparer.Ordinal);
+        foreach (LeaderboardEntry item in source)
+        {
+            if (item == null || string.IsNullOrWhiteSpace(item.playerId)) continue;
+            if (deduped.TryGetValue(item.playerId, out LeaderboardEntry existing))
+            {
+                bool takeNew = item.correctCount > existing.correctCount ||
+                               (item.correctCount == existing.correctCount && item.answeredCount > existing.answeredCount) ||
+                               (item.correctCount == existing.correctCount && item.answeredCount == existing.answeredCount && item.updatedUtcMs >= existing.updatedUtcMs);
+                if (takeNew) deduped[item.playerId] = item;
+            }
+            else
+            {
+                deduped[item.playerId] = item;
+            }
+        }
+
+        var sorted = deduped.Values
             .OrderByDescending(e => e.correctCount)
             .ThenByDescending(e => e.AccuracyPercent)
             .ThenByDescending(e => e.answeredCount)
