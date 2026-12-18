@@ -183,8 +183,7 @@ public class petSystem : MonoBehaviour, IJoyConBackHandler
         ClosePanel();
         bool showButton = buttonScenes.Contains(scene.name);
         canvasGO.SetActive(showButton);
-        if (showButton && FindObjectOfType<EventSystem>() == null)
-            new GameObject("EventSystem", typeof(EventSystem), typeof(StandaloneInputModule));
+        if (showButton) GameInput.EnsureEventSystem();
 
         ClearFollowerReferences();
         needsInitialSnap = true;
@@ -195,7 +194,7 @@ public class petSystem : MonoBehaviour, IJoyConBackHandler
     {
         if (canvasGO != null && canvasGO.activeSelf && panelGO != null && panelGO.activeSelf)
         {
-            if (Input.GetKeyDown(KeyCode.Escape))
+            if (GameInput.GetKeyDown(KeyCode.Escape))
                 ClosePanel();
         }
     }

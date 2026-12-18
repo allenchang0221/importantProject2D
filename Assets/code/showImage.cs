@@ -203,7 +203,7 @@ public class showImage : MonoBehaviour, IJoyConBackHandler
     {
         // 放大中：Esc / Enter / 空白鍵關掉放大畫面
         if (zoomOverlay != null && zoomOverlay.activeSelf &&
-            (Input.GetKeyDown(KeyCode.Escape) || Input.GetKeyDown(KeyCode.Return) || Input.GetKeyDown(KeyCode.KeypadEnter) || Input.GetKeyDown(KeyCode.Space)))
+            (GameInput.GetKeyDown(KeyCode.Escape) || GameInput.GetKeyDown(KeyCode.Return) || GameInput.GetKeyDown(KeyCode.KeypadEnter) || GameInput.GetKeyDown(KeyCode.Space)))
             SetZoom(false);
     }
 

@@ -164,24 +164,11 @@ public class studyGuard : MonoBehaviour
 
     bool DetectActivity()
     {
-        if (Input.anyKeyDown || Input.anyKey) return true;
-        if (Input.touchCount > 0) return true;
-        if (Input.GetMouseButtonDown(0) || Input.GetMouseButton(0) ||
-            Input.GetMouseButtonDown(1) || Input.GetMouseButtonDown(2)) return true;
-        if (Input.mouseScrollDelta.sqrMagnitude > 0.001f) return true;
+        if (GameInput.AnyKeyboardKeyDown || GameInput.AnyKeyboardKey) return true;
+        if (GameInput.HasActiveTouch) return true;
+        if (GameInput.HasMouseActivity(ref lastMousePos, ref hasMousePos)) return true;
+        if (GameInput.HasGamepadActivity()) return true;
         if (touchJoystick.Direction.sqrMagnitude > 0.001f) return true;
-
-        Vector3 mp = Input.mousePosition;
-        if (!hasMousePos)
-        {
-            lastMousePos = mp;
-            hasMousePos = true;
-        }
-        else if ((mp - lastMousePos).sqrMagnitude > 9f)
-        {
-            lastMousePos = mp;
-            return true;
-        }
         return false;
     }
 
@@ -304,8 +291,7 @@ public class studyGuard : MonoBehaviour
         instance.isResting = false;
         instance.restUntilTicks = 0;
         instance.blockUntilFrame = -1;
-        instance.lastMousePos = Input.mousePosition;
-        instance.hasMousePos = true;
+        instance.hasMousePos = false;
         instance.nextSaveTime = Time.unscaledTime + 10f;
         instance.SyncPanels();
     }

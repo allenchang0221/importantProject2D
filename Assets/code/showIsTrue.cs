@@ -267,7 +267,7 @@ public class showIsTrue : MonoBehaviour, IJoyConBackHandler
         // 放大中：Esc / Enter / 空白鍵先關掉放大畫面
         if (zoomOverlay != null && zoomOverlay.activeSelf)
         {
-            if (Input.GetKeyDown(KeyCode.Escape) || Input.GetKeyDown(KeyCode.Return) || Input.GetKeyDown(KeyCode.KeypadEnter) || Input.GetKeyDown(KeyCode.Space))
+            if (GameInput.GetKeyDown(KeyCode.Escape) || GameInput.GetKeyDown(KeyCode.Return) || GameInput.GetKeyDown(KeyCode.KeypadEnter) || GameInput.GetKeyDown(KeyCode.Space))
                 SetZoom(false);
             return;
         }
@@ -277,10 +277,10 @@ public class showIsTrue : MonoBehaviour, IJoyConBackHandler
             EventSystem.current.currentSelectedGameObject == explanationButton.gameObject) return;
 
         // 鍵盤快捷鍵：Enter / 空白鍵 = 繼續
-        if (Input.GetKeyDown(KeyCode.Return) || Input.GetKeyDown(KeyCode.KeypadEnter) || Input.GetKeyDown(KeyCode.Space))
+        if (GameInput.GetKeyDown(KeyCode.Return) || GameInput.GetKeyDown(KeyCode.KeypadEnter) || GameInput.GetKeyDown(KeyCode.Space))
             Continue();
         // 場景裡還沒放「繼續」按鈕時，沿用舊的「點一下回到戶外」
-        if (continueButton == null && Input.GetMouseButtonUp(0))
+        if (continueButton == null && GameInput.PrimaryPointerReleasedThisFrame)
             Continue();
     }
 

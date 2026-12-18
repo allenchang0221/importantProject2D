@@ -51,10 +51,9 @@ public class touchJoystick : MonoBehaviour, IPointerDownHandler, IDragHandler, I
     {
         Release();
         bool hasPlayer = FindObjectOfType<playerControl>() != null;
-        bool wanted = showOnDesktop || Application.isMobilePlatform || Input.touchSupported;
+        bool wanted = showOnDesktop || Application.isMobilePlatform || GameInput.TouchSupported;
         canvasGO.SetActive(hasPlayer && wanted);
-        if (canvasGO.activeSelf && FindObjectOfType<EventSystem>() == null)
-            new GameObject("EventSystem", typeof(EventSystem), typeof(StandaloneInputModule));
+        if (canvasGO.activeSelf) GameInput.EnsureEventSystem();
     }
 
     void OnApplicationFocus(bool focus) { if (!focus) Release(); }

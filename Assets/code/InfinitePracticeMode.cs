@@ -131,7 +131,7 @@ public sealed class InfinitePracticeMode : MonoBehaviour, IJoyConBackHandler
         }
 
         if (active && SceneManager.GetActiveScene().name == QuestionScene &&
-            (Input.GetKeyDown(KeyCode.Escape) || Input.GetKeyDown(KeyCode.JoystickButton7)))
+            (GameInput.GetKeyDown(KeyCode.Escape) || GameInput.GetKeyDown(KeyCode.JoystickButton7)))
             ExitToHome();
 
         if (SceneManager.GetActiveScene().name == HomeScene)
@@ -494,6 +494,11 @@ public sealed class InfinitePracticeMode : MonoBehaviour, IJoyConBackHandler
         fundsToastUntil = Time.unscaledTime + seconds;
         fundsToast.alpha = 1f;
         fundsToast.gameObject.SetActive(true);
+    }
+
+    public static void ReloadFromPrefs()
+    {
+        if (instance != null) instance.RefreshCoinLabels();
     }
 
     void RefreshCoinLabels()

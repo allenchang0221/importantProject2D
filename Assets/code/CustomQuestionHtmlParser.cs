@@ -5,12 +5,6 @@ using System.Text.RegularExpressions;
 /// <summary>讀取題庫匯出的 HTML，只將題目內容轉成資料，不執行其中的標記或指令。</summary>
 public static class CustomQuestionHtmlParser
 {
-    public static List<QuestionBank.Question> Parse(string html, string fileName)
-    {
-        string bankId = SafeBankId(fileName);
-        return Parse(html, fileName, bankId, fileName);
-    }
-
     public static List<QuestionBank.Question> Parse(string html, string fileName, string bankId, string bankName)
     {
         var result = new List<QuestionBank.Question>();

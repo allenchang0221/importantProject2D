@@ -90,10 +90,9 @@ public class startScreen : MonoBehaviour
         if (canvasGO != null) canvasGO.SetActive(active);
         if (!active) return;
 
-        if (FindObjectOfType<EventSystem>() == null)
-            new GameObject("EventSystem", typeof(EventSystem), typeof(StandaloneInputModule));
+        GameInput.EnsureEventSystem();
 
-        Input.imeCompositionMode = IMECompositionMode.Auto;
+        GameInput.SetImeEnabled(true);
         if (nicknameInput != null) nicknameInput.text = "";
         if (nicknameError != null) nicknameError.text = "";
         RefreshUI();

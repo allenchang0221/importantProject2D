@@ -4,10 +4,8 @@ using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.SceneManagement;
 using UnityEngine.UI;
-#if ENABLE_INPUT_SYSTEM
 using Mouse = UnityEngine.InputSystem.Mouse;
 using Touchscreen = UnityEngine.InputSystem.Touchscreen;
-#endif
 
 /// <summary>A shared calculation sheet for the question and explanation scenes.</summary>
 public sealed class calculationPaper : MonoBehaviour, IJoyConBackHandler
@@ -45,7 +43,6 @@ public sealed class calculationPaper : MonoBehaviour, IJoyConBackHandler
     bool eraserSelected;
     bool mouseStrokeActive;
     bool touchStrokeActive;
-    int activeFingerId = -1;
     Vector2 lastPoint;
     float activeBrushWidth;
     bool activeEraser;
@@ -93,8 +90,7 @@ public sealed class calculationPaper : MonoBehaviour, IJoyConBackHandler
     {
         bool visible = scene.name == "question" || scene.name == "showIsTrue";
         if (canvasObject != null) canvasObject.SetActive(visible);
-        if (visible && FindObjectOfType<EventSystem>() == null)
-            new GameObject("EventSystem", typeof(EventSystem), typeof(StandaloneInputModule));
+        if (visible) GameInput.EnsureEventSystem();
     }
 
     void BuildUI()
@@ -196,7 +192,6 @@ public sealed class calculationPaper : MonoBehaviour, IJoyConBackHandler
             return;
         }
 
-#if ENABLE_INPUT_SYSTEM
         Touchscreen touchscreen = Touchscreen.current;
         if (touchscreen != null)
         {
@@ -239,64 +234,6 @@ public sealed class calculationPaper : MonoBehaviour, IJoyConBackHandler
             else if (mouse.leftButton.wasReleasedThisFrame)
             {
                 mouseStrokeActive = false;
-            }
-            return;
-        }
-#endif
-
-#if ENABLE_LEGACY_INPUT_MANAGER
-        if (Input.touchCount > 0)
-        {
-            HandleTouches();
-            return;
-        }
-
-        touchStrokeActive = false;
-        activeFingerId = -1;
-        if (Input.GetMouseButtonDown(0))
-        {
-            Vector2 point;
-            mouseStrokeActive = TryGetPaperPoint(Input.mousePosition, true, out point);
-            if (mouseStrokeActive) BeginStroke(point);
-        }
-        else if (Input.GetMouseButton(0) && mouseStrokeActive)
-        {
-            Vector2 point;
-            if (TryGetPaperPoint(Input.mousePosition, false, out point)) ExtendStroke(point);
-        }
-        else if (Input.GetMouseButtonUp(0))
-        {
-            mouseStrokeActive = false;
-        }
-#endif
-    }
-    void HandleTouches()
-    {
-        for (int i = 0; i < Input.touchCount; i++)
-        {
-            Touch touch = Input.GetTouch(i);
-            if (!touchStrokeActive && touch.phase == TouchPhase.Began)
-            {
-                Vector2 point;
-                if (TryGetPaperPoint(touch.position, true, out point))
-                {
-                    activeFingerId = touch.fingerId;
-                    touchStrokeActive = true;
-                    BeginStroke(point);
-                }
-            }
-            else if (touchStrokeActive && touch.fingerId == activeFingerId)
-            {
-                if (touch.phase == TouchPhase.Moved || touch.phase == TouchPhase.Stationary)
-                {
-                    Vector2 point;
-                    if (TryGetPaperPoint(touch.position, false, out point)) ExtendStroke(point);
-                }
-                else if (touch.phase == TouchPhase.Ended || touch.phase == TouchPhase.Canceled)
-                {
-                    touchStrokeActive = false;
-                    activeFingerId = -1;
-                }
             }
         }
     }
@@ -382,7 +319,6 @@ public sealed class calculationPaper : MonoBehaviour, IJoyConBackHandler
     {
         mouseStrokeActive = false;
         touchStrokeActive = false;
-        activeFingerId = -1;
         currentStep = null;
     }
 

@@ -165,17 +165,14 @@ public class backpack : MonoBehaviour, IJoyConBackHandler
         }
 
         // UI 按鈕需要 EventSystem，場景裡沒有就補一個
-        if (visible && FindObjectOfType<EventSystem>() == null)
-        {
-            new GameObject("EventSystem", typeof(EventSystem), typeof(StandaloneInputModule));
-        }
+        if (visible) GameInput.EnsureEventSystem();
     }
 
     void Update()
     {
         if (studyGuard.IsBlocked || !canvasGO.activeSelf || homeSubjectSelector.IsNameDialogOpen || monsterBook.IsStamping || petSystem.IsPanelOpen) return;
-        if (Input.GetKeyDown(KeyCode.B)) TogglePanel();
-        if (Input.GetKeyDown(KeyCode.Escape))
+        if (GameInput.GetKeyDown(KeyCode.B)) TogglePanel();
+        if (GameInput.GetKeyDown(KeyCode.Escape))
         {
             if (previewGO.activeSelf) previewGO.SetActive(false);
             else ClosePanel();

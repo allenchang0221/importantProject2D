@@ -1,6 +1,3 @@
-using System.Collections;
-using System.Collections.Generic;
-using System.Linq;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 
@@ -11,11 +8,9 @@ public class gotoQuestion : MonoBehaviour
     void Start()
     {
         button = GameObject.Find("hunt");
-        monsters = GameObject.FindGameObjectsWithTag("monster").ToList();
         if (button != null) button.SetActive(false);   // 靠近怪物才顯示（用顯示/隱藏，不再搬到畫面外，任何解析度都正確）
     }
     int beHunted = 0;
-    List<GameObject> monsters;
     // Update is called once per frame
     void Update()
     {

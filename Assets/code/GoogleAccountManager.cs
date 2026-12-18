@@ -45,16 +45,29 @@ public sealed class GoogleAccountManager : MonoBehaviour
         public string refreshToken;
         public long accessTokenExpiresUtcTicks;
         public string driveFileId;
+        public long driveFileVersion;
         public bool driveAppDataGranted;
+    }
+
+    [Serializable]
+    public sealed class FieldTimestamps
+    {
+        public long nicknameTicks;
+        public long petTicks;
+        public long subjectTicks;
     }
 
     [Serializable]
     public sealed class CloudSaveEnvelope
     {
-        public int schemaVersion = 1;
+        public int schemaVersion = 2;
         public string googleSub;
+        public long revision;
+        public string lastWriterDeviceId;
+        public string writeToken;
         public long updatedUtcTicks;
         public string updatedIso;
+        public FieldTimestamps fieldTimestamps;
         public saveCode.SaveData data;
     }
 
@@ -69,7 +82,9 @@ public sealed class GoogleAccountManager : MonoBehaviour
     const string WebSessionPrefsKey = "google_auth_session_enc_v1";
     const string WebOwnerPrefsKey = "google_auth_active_owner_v1";
     const string WebProfilePrefix = "google_auth_profile_v1_";
-    const float AutoSyncDebounceSeconds = 3.0f;
+    const string WebBasePrefix = "google_auth_base_v1_";
+    const float AutoSyncDebounceSeconds = 2.0f;
+    const float BackgroundPollIntervalSeconds = 12.0f;
 
     static readonly string[] LiveGamePrefKeys =
     {
@@ -96,7 +111,7 @@ public sealed class GoogleAccountManager : MonoBehaviour
     public static GoogleAccountManager Instance => EnsureInstance();
 
     static bool HasLocalSession => instance != null && instance.session != null && !string.IsNullOrWhiteSpace(instance.session.sub);
-    public static bool IsSignedIn => HasLocalSession && instance.session.driveAppDataGranted && instance.accountLockHeld && GoogleAccountDeviceLock.UtcNowMilliseconds() < instance.accountLockLocalExpiresUtcMs;
+    public static bool IsSignedIn => HasLocalSession && instance.session.driveAppDataGranted;
     public static bool IsBusy => instance != null && (instance.isSigningIn || instance.isSigningOut);
     public static bool IsSigningIn => instance != null && instance.isSigningIn;
     public static SyncState CurrentSyncState => instance != null ? instance.syncState : SyncState.Idle;
@@ -130,22 +145,21 @@ public sealed class GoogleAccountManager : MonoBehaviour
     string errorMessage = "";
     bool isSigningIn;
     bool isSigningOut;
+    bool isStartingUp;
     bool isApplyingCloudData;
     bool isSyncingNow;
-    string accountLockDeviceId;
-    string accountLockSessionId;
-    string accountLockSub;
-    long accountLockLocalExpiresUtcMs;
-    float nextAccountLockRenewalTime = -1f;
-    bool accountLockHeld;
-    bool accountLockRequestInProgress;
-    bool accountLockReleasePending;
-    bool lockLostNoticePending;
+    string deviceId;
+    CloudSaveEnvelope lastSyncedBase;
+    FieldTimestamps localFieldTimestamps = new FieldTimestamps();
+    string lastObservedNickname = "";
+    string lastObservedPet = "";
+    string lastObservedSubject = "";
     bool hasPendingUpload;
     int localChangeVersion;
     bool quitRequested, quitFailed, allowQuit;
     CloudSyncOverlay syncOverlay;
     float nextAutoSyncTime = -1f;
+    float nextBackgroundPollTime = -1f;
     long localUpdatedUtcTicks;
 
     // 進行中的 OAuth PKCE 狀態
@@ -188,8 +202,7 @@ public sealed class GoogleAccountManager : MonoBehaviour
         instance = this;
         DontDestroyOnLoad(gameObject);
 
-        accountLockDeviceId = GoogleAccountDeviceLock.GetOrCreateDeviceId();
-        accountLockSessionId = Guid.NewGuid().ToString("N");
+        deviceId = GoogleAccountDeviceLock.GetOrCreateDeviceId();
         SceneManager.sceneLoaded += OnSceneLoaded;
         Application.wantsToQuit += HandleWantsToQuit;
         RestoreSavedSession();
@@ -208,23 +221,30 @@ public sealed class GoogleAccountManager : MonoBehaviour
 
     void OnSceneLoaded(Scene scene, LoadSceneMode mode)
     {
-        if (IsSignedIn && syncState != SyncState.Syncing && hasPendingUpload && !isSyncingNow && !isSigningIn && !isSigningOut)
-            StartCoroutine(SyncWithCloudCoroutine(uploadOnlyIfDirty: true));
+        if (IsSignedIn && !isStartingUp && !isSyncingNow && !isSigningIn && !isSigningOut)
+            StartCoroutine(SyncWithCloudCoroutine(preserveActiveGameplayState: scene.name != "start", silentWhenUnchanged: !hasPendingUpload, forceFullFetch: false));
+    }
+
+    void OnApplicationFocus(bool hasFocus)
+    {
+        if (hasFocus && IsSignedIn && !isSyncingNow && !isSigningIn && !isSigningOut)
+            nextBackgroundPollTime = Time.unscaledTime + 0.35f;
     }
 
     void OnApplicationPause(bool paused)
     {
-        if (!paused && accountLockHeld && !accountLockRequestInProgress && !accountLockReleasePending)
-            StartCoroutine(RenewAccountLockCoroutine());
-        if (!IsSignedIn || !hasPendingUpload) return;
+        if (!IsSignedIn) return;
         if (paused)
         {
-            SaveCurrentAccountLocalCache();
-            if (syncState != SyncState.Syncing && !isSyncingNow && !isSigningIn && !isSigningOut)
-                StartCoroutine(SyncWithCloudCoroutine(uploadOnlyIfDirty: true));
+            if (hasPendingUpload) SaveCurrentAccountLocalCache();
+            if (hasPendingUpload && !isSyncingNow && !isSigningIn && !isSigningOut)
+                StartCoroutine(SyncWithCloudCoroutine(preserveActiveGameplayState: true, silentWhenUnchanged: false, forceFullFetch: true));
         }
         else if (!isSyncingNow && !isSigningIn && !isSigningOut)
-            nextAutoSyncTime = Time.unscaledTime + 0.25f;
+        {
+            if (hasPendingUpload) nextAutoSyncTime = Time.unscaledTime + 0.25f;
+            nextBackgroundPollTime = Time.unscaledTime + 0.35f;
+        }
     }
 
     static string PendingKey(string sub) => "google_cloud_pending_v1_" + ShortHash(sub);
@@ -240,6 +260,8 @@ public sealed class GoogleAccountManager : MonoBehaviour
     bool HandleWantsToQuit()
     {
         if (allowQuit || !IsSignedIn) return true;
+        if (!hasPendingUpload && !isSyncingNow && syncState != SyncState.Syncing)
+            return true;
         if (!quitRequested)
         {
             quitRequested = true;
@@ -263,13 +285,11 @@ public sealed class GoogleAccountManager : MonoBehaviour
             yield return null;
         }
         if (IsSignedIn && hasPendingUpload)
-            yield return SyncWithCloudCoroutine(uploadOnlyIfDirty: true);
+            yield return SyncWithCloudCoroutine(preserveActiveGameplayState: true, silentWhenUnchanged: false, forceFullFetch: true);
 
         bool syncFinished = !IsSignedIn || (!hasPendingUpload && !isSyncingNow && syncState != SyncState.Syncing);
         if (syncFinished)
         {
-            if (accountLockHeld)
-                yield return ReleaseAccountLockCoroutine();
             allowQuit = true;
             Application.Quit();
         }
@@ -278,127 +298,6 @@ public sealed class GoogleAccountManager : MonoBehaviour
             SaveCurrentAccountLocalCache();
             quitFailed = true;
         }
-    }
-
-    void AdoptAccountLock(string sub, string sessionId, long leaseRemainingMs)
-    {
-        accountLockSub = sub;
-        accountLockSessionId = sessionId;
-        accountLockLocalExpiresUtcMs = GoogleAccountDeviceLock.UtcNowMilliseconds() + Math.Max(1000L, leaseRemainingMs);
-        accountLockHeld = true;
-        accountLockReleasePending = false;
-        lockLostNoticePending = false;
-        nextAccountLockRenewalTime = Time.realtimeSinceStartup + GoogleAccountDeviceLock.RenewalIntervalSeconds;
-    }
-
-    IEnumerator RenewAccountLockCoroutine()
-    {
-        if (!accountLockHeld || accountLockRequestInProgress || accountLockReleasePending) yield break;
-        if (session == null || !string.Equals(session.sub, accountLockSub, StringComparison.Ordinal))
-        {
-            DropSessionAfterAccountLockLoss("此帳號的裝置登入權已失效，請重新登入。");
-            yield break;
-        }
-
-        string renewSub = accountLockSub;
-        string renewSessionId = accountLockSessionId;
-        accountLockRequestInProgress = true;
-        GoogleAccountDeviceLock.Result result = null;
-        yield return GoogleAccountDeviceLock.Renew(renewSub, accountLockDeviceId, renewSessionId,
-            value => result = value);
-        accountLockRequestInProgress = false;
-
-        if (!accountLockHeld || accountLockReleasePending ||
-            !string.Equals(accountLockSessionId, renewSessionId, StringComparison.Ordinal))
-            yield break;
-
-        if (result != null && result.success)
-        {
-            accountLockLocalExpiresUtcMs = GoogleAccountDeviceLock.UtcNowMilliseconds() + Math.Max(1000L, result.leaseRemainingMs);
-            nextAccountLockRenewalTime = Time.realtimeSinceStartup + GoogleAccountDeviceLock.RenewalIntervalSeconds;
-            yield break;
-        }
-
-        if (result != null && result.lockLost)
-        {
-            DropSessionAfterAccountLockLoss(!string.IsNullOrWhiteSpace(result.error)
-                ? result.error
-                : "此帳號已在其他裝置登入，已自動登出此裝置。");
-            yield break;
-        }
-
-        nextAccountLockRenewalTime = Time.realtimeSinceStartup + 5f;
-        if (GoogleAccountDeviceLock.UtcNowMilliseconds() >= accountLockLocalExpiresUtcMs)
-            DropSessionAfterAccountLockLoss("帳號裝置登入鎖已逾期，為避免同一帳號在多台裝置同時使用，已登出此裝置。請重新登入。" +
-                (result != null && !string.IsNullOrWhiteSpace(result.error) ? " " + result.error : ""));
-    }
-
-    IEnumerator ReleaseAccountLockCoroutine(Action<bool> onComplete = null)
-    {
-        if (!accountLockHeld)
-        {
-            while (accountLockReleasePending) yield return null;
-            onComplete?.Invoke(true);
-            yield break;
-        }
-
-        string sub = accountLockSub;
-        string deviceId = accountLockDeviceId;
-        string sessionId = accountLockSessionId;
-        accountLockReleasePending = true;
-        accountLockHeld = false;
-        accountLockSub = null;
-        accountLockLocalExpiresUtcMs = 0;
-        nextAccountLockRenewalTime = -1f;
-
-        while (accountLockRequestInProgress) yield return null;
-
-        accountLockRequestInProgress = true;
-        GoogleAccountDeviceLock.Result result = null;
-        yield return GoogleAccountDeviceLock.Release(sub, deviceId, sessionId, value => result = value);
-        accountLockRequestInProgress = false;
-        accountLockReleasePending = false;
-        onComplete?.Invoke(result != null && result.success);
-    }
-
-    void DropSessionAfterAccountLockLoss(string message)
-    {
-        if (HasLocalSession)
-        {
-            string sub = session.sub;
-            SaveCurrentAccountLocalCache();
-            session = null;
-            DeleteSavedSession();
-            // 保留目前畫面與本機進度，登出鎖失效不應清除玩家資料。
-            if (hasPendingUpload) PlayerPrefs.SetInt(PendingKey(sub), 1);
-            PlayerPrefs.Save();
-        }
-        accountLockHeld = false;
-        accountLockReleasePending = false;
-        accountLockSub = null;
-        accountLockLocalExpiresUtcMs = 0;
-        nextAccountLockRenewalTime = -1f;
-        accountLockRequestInProgress = false;
-        isSyncingNow = false;
-        syncState = SyncState.Error;
-        statusMessage = "";
-        errorMessage = message;
-        lockLostNoticePending = !isSigningOut && SceneManager.GetActiveScene().name != "start";
-        NotifyStateChanged();
-    }
-
-    void GoToStartAfterLockLoss()
-    {
-        lockLostNoticePending = false;
-        if (syncOverlay != null) syncOverlay.Hide();
-        if (SceneManager.GetActiveScene().name != "start")
-            SceneManager.LoadScene("start");
-    }
-
-    void DismissLockLossNotice()
-    {
-        lockLostNoticePending = false;
-        if (syncOverlay != null) syncOverlay.Hide();
     }
 
     void RetryQuitSync()
@@ -416,10 +315,8 @@ public sealed class GoogleAccountManager : MonoBehaviour
     void LateUpdate()
     {
         bool inStart = SceneManager.GetActiveScene().name == "start";
-        if (inStart && lockLostNoticePending) lockLostNoticePending = false;
-
         bool startSync = inStart && syncState == SyncState.Syncing;
-        if (!quitRequested && !startSync && !lockLostNoticePending)
+        if (!quitRequested && !startSync)
         {
             if (syncOverlay != null) syncOverlay.Hide();
             return;
@@ -427,17 +324,8 @@ public sealed class GoogleAccountManager : MonoBehaviour
         if (syncOverlay == null) syncOverlay = CloudSyncOverlay.Create(transform);
         if (quitRequested && quitFailed)
             syncOverlay.Show("雲端同步尚未完成", "進度已保留在本機。請確認網路後重試。", RetryQuitSync, CancelQuitSync);
-        else if (quitRequested || startSync)
+        else
             syncOverlay.Show(quitRequested ? "正在同步後離開…" : "正在同步雲端…", "請稍候，完成後即可繼續。");
-        else if (lockLostNoticePending)
-            syncOverlay.Show(
-                "Google 帳號已登出",
-                (string.IsNullOrWhiteSpace(errorMessage) ? "此帳號的裝置登入權已失效。" : errorMessage) +
-                "\n目前本機進度已保留，請返回登入畫面重新登入。",
-                GoToStartAfterLockLoss,
-                DismissLockLossNotice,
-                "返回登入畫面",
-                "留在此畫面");
     }
 
     void OnApplicationQuit()
@@ -445,30 +333,10 @@ public sealed class GoogleAccountManager : MonoBehaviour
         StopLoopbackListener();
         if (IsSignedIn && hasPendingUpload)
             SaveCurrentAccountLocalCache();
-#if UNITY_EDITOR || UNITY_STANDALONE
-        if (accountLockHeld)
-        {
-            string sub = accountLockSub;
-            string deviceId = accountLockDeviceId;
-            string sessionId = accountLockSessionId;
-            accountLockHeld = false;
-            accountLockSub = null;
-            accountLockLocalExpiresUtcMs = 0;
-            GoogleAccountDeviceLock.ReleaseSyncBestEffort(sub, deviceId, sessionId);
-        }
-#endif
     }
 
     void Update()
     {
-        if (accountLockHeld && !accountLockReleasePending && !accountLockRequestInProgress)
-        {
-            if (GoogleAccountDeviceLock.UtcNowMilliseconds() >= accountLockLocalExpiresUtcMs)
-                DropSessionAfterAccountLockLoss("帳號裝置登入鎖已逾期，為避免同一帳號在多台裝置同時使用，已登出此裝置。請重新登入。");
-            else if (nextAccountLockRenewalTime > 0f && Time.realtimeSinceStartup >= nextAccountLockRenewalTime)
-                StartCoroutine(RenewAccountLockCoroutine());
-        }
-
         string redirectUrl = null;
         string redirectError = null;
         lock (callbackLock)
@@ -490,15 +358,27 @@ public sealed class GoogleAccountManager : MonoBehaviour
         else if (redirectUrl != null)
             HandleRedirectCallbackUrl(redirectUrl);
 
-        if (IsSignedIn && hasPendingUpload && !isSyncingNow && !isSigningIn && !isSigningOut &&
-            nextAutoSyncTime < 0f && (syncState == SyncState.OfflinePending || syncState == SyncState.Error))
-            nextAutoSyncTime = Time.unscaledTime + 20f;
-
-        if (IsSignedIn && hasPendingUpload && !isSyncingNow && !isSigningIn && !isSigningOut &&
-            nextAutoSyncTime > 0f && Time.unscaledTime >= nextAutoSyncTime)
+        if (IsSignedIn && !isStartingUp && !isSyncingNow && !isSigningIn && !isSigningOut)
         {
-            nextAutoSyncTime = -1f;
-            StartCoroutine(SyncWithCloudCoroutine(uploadOnlyIfDirty: true));
+            if (hasPendingUpload && nextAutoSyncTime < 0f &&
+                (syncState == SyncState.OfflinePending || syncState == SyncState.Error))
+                nextAutoSyncTime = Time.unscaledTime + 15f;
+
+            if (hasPendingUpload && nextAutoSyncTime > 0f && Time.unscaledTime >= nextAutoSyncTime)
+            {
+                nextAutoSyncTime = -1f;
+                StartCoroutine(SyncWithCloudCoroutine(preserveActiveGameplayState: true, silentWhenUnchanged: false, forceFullFetch: true));
+            }
+            else if (!hasPendingUpload && nextBackgroundPollTime > 0f && Time.unscaledTime >= nextBackgroundPollTime)
+            {
+                nextBackgroundPollTime = Time.unscaledTime + BackgroundPollIntervalSeconds;
+                bool preserve = SceneManager.GetActiveScene().name != "start";
+                StartCoroutine(SyncWithCloudCoroutine(preserveActiveGameplayState: preserve, silentWhenUnchanged: true, forceFullFetch: false));
+            }
+            else if (nextBackgroundPollTime < 0f)
+            {
+                nextBackgroundPollTime = Time.unscaledTime + BackgroundPollIntervalSeconds;
+            }
         }
     }
 
@@ -543,7 +423,8 @@ public sealed class GoogleAccountManager : MonoBehaviour
     public static void SyncNow()
     {
         if (instance == null || !IsSignedIn || instance.isSigningIn || instance.isSigningOut || instance.isSyncingNow) return;
-        instance.StartCoroutine(instance.SyncWithCloudCoroutine(uploadOnlyIfDirty: false));
+        bool preserve = SceneManager.GetActiveScene().name != "start";
+        instance.StartCoroutine(instance.SyncWithCloudCoroutine(preserveActiveGameplayState: preserve, silentWhenUnchanged: false, forceFullFetch: true));
     }
 
     /// <summary>當本機遊戲資料變更（圖鑑、背包、紀錄、金幣、題庫、暱稱）時呼叫，觸發自動備份與雲端同步。</summary>
@@ -551,7 +432,9 @@ public sealed class GoogleAccountManager : MonoBehaviour
     {
         if (instance == null || instance.isApplyingCloudData || !IsSignedIn) return;
 
-        instance.localUpdatedUtcTicks = Math.Max(DateTime.UtcNow.Ticks, instance.localUpdatedUtcTicks + 1);
+        long nowTicks = Math.Max(DateTime.UtcNow.Ticks, instance.localUpdatedUtcTicks + 1);
+        instance.localUpdatedUtcTicks = nowTicks;
+        instance.UpdateChangedFieldTimestamps(nowTicks);
         instance.localChangeVersion++;
         instance.SetPendingUpload(true);
         instance.SaveCurrentAccountLocalCache();
@@ -565,8 +448,6 @@ public sealed class GoogleAccountManager : MonoBehaviour
     public static void OnLocalRecordsClearedBySaveCode()
     {
         if (instance == null) return;
-        if (instance.accountLockHeld)
-            instance.StartCoroutine(instance.ReleaseAccountLockCoroutine());
         instance.StopLoopbackListener();
         instance.ClearQueuedCallbacks();
         instance.ClearPendingAuth();
@@ -574,7 +455,13 @@ public sealed class GoogleAccountManager : MonoBehaviour
         instance.isSigningOut = false;
         instance.isSyncingNow = false;
         instance.hasPendingUpload = false;
+        instance.lastSyncedBase = null;
+        instance.localFieldTimestamps = new FieldTimestamps();
+        instance.lastObservedNickname = "";
+        instance.lastObservedPet = "";
+        instance.lastObservedSubject = "";
         instance.nextAutoSyncTime = -1f;
+        instance.nextBackgroundPollTime = -1f;
         instance.session = null;
         instance.syncState = SyncState.Idle;
         instance.statusMessage = "已清除本機紀錄並登出本機帳號（雲端既有備份不受影響）。";
@@ -590,7 +477,7 @@ public sealed class GoogleAccountManager : MonoBehaviour
         switch (CurrentSyncState)
         {
             case SyncState.Syncing: return "雲端同步中…";
-            case SyncState.Synced: return "雲端已同步";
+            case SyncState.Synced: return "雲端已同步（支援多裝置）";
             case SyncState.OfflinePending: return "待同步至雲端";
             case SyncState.Error: return "雲端同步異常";
             default: return "Google 帳號已登入";
@@ -607,7 +494,7 @@ public sealed class GoogleAccountManager : MonoBehaviour
 
         session = loaded;
         if (IsSignedIn) RestoreSessionProfile();
-        statusMessage = "正在確認 Google 雲端存檔權限…";
+        statusMessage = "正在確認 Google 雲端存檔…";
         syncState = SyncState.Syncing;
         NotifyStateChanged();
         StartCoroutine(StartupRefreshAndSyncCoroutine());
@@ -617,6 +504,10 @@ public sealed class GoogleAccountManager : MonoBehaviour
     {
         hasPendingUpload = PlayerPrefs.GetInt(PendingKey(session.sub), 0) == 1;
         CloudSaveEnvelope cached = LoadLocalProfileCache(session.sub);
+        lastSyncedBase = LoadLocalBaseCache(session.sub);
+        if (lastSyncedBase == null && cached != null && cached.data != null && !hasPendingUpload)
+            lastSyncedBase = CloudSaveMerger.CloneEnvelope(cached);
+
         if (cached != null && cached.updatedUtcTicks > 0)
             localUpdatedUtcTicks = cached.updatedUtcTicks;
 
@@ -624,55 +515,90 @@ public sealed class GoogleAccountManager : MonoBehaviour
         if (!string.Equals(activeOwner, session.sub, StringComparison.Ordinal))
         {
             if (cached != null && cached.data != null)
-                ApplyEnvelopeToLiveLocal(cached);
+                ApplyEnvelopeToLiveLocal(cached, preserveActiveGameplayState: false);
             WriteActiveOwnerSub(session.sub);
+        }
+        else
+        {
+            SyncObservedFieldsAndTimestampsFrom(cached);
         }
     }
 
     IEnumerator StartupRefreshAndSyncCoroutine()
     {
+        isStartingUp = true;
         // 等待第一幀完成，確保所有 RuntimeInitialize 子系統建立完畢
         yield return null;
 
-        if (!HasLocalSession) yield break;
+        if (!HasLocalSession)
+        {
+            isStartingUp = false;
+            yield break;
+        }
 
         bool tokenReady = false;
         yield return EnsureValidAccessTokenCoroutine(ok => tokenReady = ok);
-        if (!HasLocalSession || isSigningIn) yield break;
+        if (!HasLocalSession || isSigningIn)
+        {
+            isStartingUp = false;
+            yield break;
+        }
         if (!tokenReady)
         {
+            isStartingUp = false;
+            if (session.driveAppDataGranted)
+            {
+                // 已授權的帳號在暫時離線時仍可載入本機快取，恢復連線後自動三方合併同步。
+                RestoreSessionProfile();
+                syncState = SyncState.OfflinePending;
+                statusMessage = "離線模式：已載入本機進度，恢復連線後將自動與雲端合併同步。";
+                errorMessage = "";
+                NotifyStateChanged();
+                yield break;
+            }
             session = null;
             syncState = SyncState.Error;
             statusMessage = "";
-            errorMessage = "目前無法連線確認 Google 帳號與裝置登入狀態，請連線後重新登入。";
+            errorMessage = "目前無法連線確認 Google 帳號權限，請連線後重新登入。";
             NotifyStateChanged();
             yield break;
         }
 
         string startupSub = session.sub;
         string verifiedSub = null;
+        bool userInfoNetworkOk = false;
         using (var req = UnityWebRequest.Get(UserInfoEndpoint))
         {
             req.timeout = 15;
             req.SetRequestHeader("Authorization", "Bearer " + session.accessToken);
             yield return req.SendWebRequest();
             if (!HasLocalSession || isSigningIn || !string.Equals(session.sub, startupSub, StringComparison.Ordinal))
-                yield break;
-            if (req.result != UnityWebRequest.Result.Success)
             {
+                isStartingUp = false;
+                yield break;
+            }
+            if (req.result == UnityWebRequest.Result.Success)
+            {
+                userInfoNetworkOk = true;
+                try { verifiedSub = JObject.Parse(req.downloadHandler.text)["sub"]?.ToString(); }
+                catch (Exception) { }
+            }
+            else if (req.responseCode == 401)
+            {
+                isStartingUp = false;
                 session = null;
+                DeleteSavedSession();
                 syncState = SyncState.Error;
                 statusMessage = "";
-                errorMessage = "無法確認已儲存 Google 帳號的身分，請連線後重新登入。";
+                errorMessage = "Google 登入授權已失效，請重新登入。";
                 NotifyStateChanged();
                 yield break;
             }
-            try { verifiedSub = JObject.Parse(req.downloadHandler.text)["sub"]?.ToString(); }
-            catch (Exception) { }
         }
 
-        if (!string.Equals(verifiedSub, startupSub, StringComparison.Ordinal))
+        if (userInfoNetworkOk && !string.Equals(verifiedSub, startupSub, StringComparison.Ordinal))
         {
+            isStartingUp = false;
             session = null;
             DeleteSavedSession();
             syncState = SyncState.Error;
@@ -682,31 +608,6 @@ public sealed class GoogleAccountManager : MonoBehaviour
             yield break;
         }
 
-        statusMessage = "正在確認此帳號是否已在其他裝置登入…";
-        syncState = SyncState.Syncing;
-        errorMessage = "";
-        NotifyStateChanged();
-        string acquireSessionId = Guid.NewGuid().ToString("N");
-        GoogleAccountDeviceLock.Result lockResult = null;
-        yield return GoogleAccountDeviceLock.Acquire(startupSub, accountLockDeviceId, acquireSessionId,
-            result => lockResult = result);
-        if (!HasLocalSession || isSigningIn || !string.Equals(session.sub, startupSub, StringComparison.Ordinal))
-        {
-            if (lockResult != null && lockResult.success)
-                StartCoroutine(GoogleAccountDeviceLock.Release(startupSub, accountLockDeviceId, acquireSessionId, null));
-            yield break;
-        }
-        if (lockResult == null || !lockResult.success)
-        {
-            session = null;
-            syncState = SyncState.Error;
-            statusMessage = "";
-            errorMessage = lockResult != null ? lockResult.error : "無法確認此帳號的裝置登入狀態。";
-            NotifyStateChanged();
-            yield break;
-        }
-        AdoptAccountLock(startupSub, acquireSessionId, lockResult.leaseRemainingMs);
-
         // 舊版登入紀錄未保存授權範圍。先用唯讀查詢確認，不必重設玩家資料。
         if (!session.driveAppDataGranted)
         {
@@ -714,7 +615,7 @@ public sealed class GoogleAccountManager : MonoBehaviour
             yield return GoogleDriveAppDataClient.FindSaveFile(session.accessToken, result => check = result);
             if (check == null || !check.ok)
             {
-                yield return ReleaseAccountLockCoroutine();
+                isStartingUp = false;
                 session = null;
                 syncState = SyncState.Error;
                 statusMessage = "";
@@ -729,7 +630,9 @@ public sealed class GoogleAccountManager : MonoBehaviour
         }
 
         RestoreSessionProfile();
-        yield return SyncWithCloudCoroutine(uploadOnlyIfDirty: false);
+        isStartingUp = false;
+        bool preserve = SceneManager.GetActiveScene().name != "start";
+        yield return SyncWithCloudCoroutine(preserveActiveGameplayState: preserve, silentWhenUnchanged: false, forceFullFetch: true);
     }
 
     // ───────────── OAuth 登入流程 ─────────────
@@ -1129,8 +1032,6 @@ public sealed class GoogleAccountManager : MonoBehaviour
             session.driveAppDataGranted = false;
             SaveSession(session);
         }
-        if (accountLockHeld)
-            StartCoroutine(ReleaseAccountLockCoroutine());
         statusMessage = "";
         errorMessage = DrivePermissionHint;
         syncState = SyncState.Error;
@@ -1210,26 +1111,6 @@ public sealed class GoogleAccountManager : MonoBehaviour
             yield break;
         }
 
-        statusMessage = "正在確認此帳號是否已在其他裝置登入…";
-        errorMessage = "";
-        NotifyStateChanged();
-        string acquireSessionId = Guid.NewGuid().ToString("N");
-        GoogleAccountDeviceLock.Result lockResult = null;
-        yield return GoogleAccountDeviceLock.Acquire(sub, accountLockDeviceId, acquireSessionId,
-            result => lockResult = result);
-        if (!isSigningIn)
-        {
-            if (lockResult != null && lockResult.success)
-                StartCoroutine(GoogleAccountDeviceLock.Release(sub, accountLockDeviceId, acquireSessionId, null));
-            yield break;
-        }
-        if (lockResult == null || !lockResult.success)
-        {
-            HandleAuthFailure(lockResult != null ? lockResult.error : "無法確認此帳號的裝置登入狀態。");
-            yield break;
-        }
-        AdoptAccountLock(sub, acquireSessionId, lockResult.leaseRemainingMs);
-
         // 若原本已有其他 Google 帳號正在使用，先保留其本機快取並清理工作區
         string previousOwner = ReadActiveOwnerSub();
         bool hadLegacyLocalData = string.IsNullOrEmpty(previousOwner) && HasMeaningfulLiveLocalData();
@@ -1260,7 +1141,8 @@ public sealed class GoogleAccountManager : MonoBehaviour
             refreshToken = effectiveRefresh ?? "",
             accessTokenExpiresUtcTicks = DateTime.UtcNow.AddSeconds(Math.Max(60, expiresInSeconds - 60)).Ticks,
             driveAppDataGranted = true,
-            driveFileId = (session != null && session.sub == sub) ? session.driveFileId : ""
+            driveFileId = (session != null && session.sub == sub) ? session.driveFileId : "",
+            driveFileVersion = (session != null && session.sub == sub) ? session.driveFileVersion : 0
         };
         SaveSession(session);
         ClearPendingAuth();
@@ -1273,49 +1155,84 @@ public sealed class GoogleAccountManager : MonoBehaviour
         yield return ReconcileOnSignInCoroutine(previousOwner, hadLegacyLocalData);
     }
 
+    sealed class CloudFetchBundle
+    {
+        public CloudSaveEnvelope envelope;
+        public GoogleDriveAppDataClient.DriveFileMeta canonicalMeta;
+        public List<string> duplicateFileIds = new List<string>();
+        public string error;
+    }
+
     IEnumerator ReconcileOnSignInCoroutine(string previousOwner, bool hadLegacyLocalData)
     {
         string sub = session.sub;
+        bool hadLocalPending = PlayerPrefs.GetInt(PendingKey(sub), 0) == 1;
         CloudSaveEnvelope localCache = LoadLocalProfileCache(sub);
-        CloudSaveEnvelope cloudEnvelope = null;
-        string cloudError = null;
+        CloudSaveEnvelope savedBase = LoadLocalBaseCache(sub);
 
-        yield return FetchCloudSaveCoroutine((env, err) =>
-        {
-            cloudEnvelope = env;
-            cloudError = err;
-        });
+        CloudFetchBundle fetch = null;
+        yield return FetchAllCloudFilesCoroutine(result => fetch = result);
 
         if (!IsSignedIn) yield break;
+        CloudSaveEnvelope cloudEnvelope = fetch != null ? fetch.envelope : null;
+        string cloudError = fetch != null ? fetch.error : null;
         bool cloudValid = cloudEnvelope != null && cloudEnvelope.data != null;
         bool localValid = localCache != null && localCache.data != null;
 
-        if (cloudValid && (!localValid || cloudEnvelope.updatedUtcTicks >= localCache.updatedUtcTicks))
+        if (cloudValid)
         {
-            // 雲端存檔較新（或本機沒有此帳號快取）→ 還原雲端存檔
-            ApplyEnvelopeToLiveLocal(cloudEnvelope);
+            bool localHasOfflineEdits = localValid && (hadLocalPending || localCache.updatedUtcTicks > cloudEnvelope.updatedUtcTicks);
+            if (localHasOfflineEdits)
+            {
+                // 本機有離線進度，先套用本機快取並設定 base，再交由標準三方合併流程與雲端合併上傳。
+                ApplyEnvelopeToLiveLocal(localCache, preserveActiveGameplayState: false);
+                WriteActiveOwnerSub(sub);
+                lastSyncedBase = savedBase;
+                localUpdatedUtcTicks = localCache.updatedUtcTicks;
+                SetPendingUpload(true);
+                yield return SyncWithCloudCoroutine(preserveActiveGameplayState: false, silentWhenUnchanged: false, forceFullFetch: true);
+                yield break;
+            }
+
+            // 雲端存檔為最新（或此裝置首次登入此帳號）→ 直接載入雲端並同步基準快照。
+            ApplyEnvelopeToLiveLocal(cloudEnvelope, preserveActiveGameplayState: false);
             WriteActiveOwnerSub(sub);
+            lastSyncedBase = CloudSaveMerger.CloneEnvelope(cloudEnvelope);
+            SaveLocalBaseCache(sub, lastSyncedBase);
             SaveLocalProfileCache(sub, cloudEnvelope);
             localUpdatedUtcTicks = cloudEnvelope.updatedUtcTicks;
+            if (fetch.canonicalMeta != null)
+            {
+                session.driveFileId = fetch.canonicalMeta.id ?? "";
+                session.driveFileVersion = fetch.canonicalMeta.version;
+                SaveSession(session);
+            }
             SetPendingUpload(false);
+            if (fetch.duplicateFileIds != null && fetch.duplicateFileIds.Count > 0)
+            {
+                // 若有多餘同名檔，透過完整同步合併清理成單一主檔。
+                yield return SyncWithCloudCoroutine(preserveActiveGameplayState: false, silentWhenUnchanged: false, forceFullFetch: true);
+                yield break;
+            }
             syncState = SyncState.Synced;
-            statusMessage = "已從 Google 雲端載入存檔。";
+            statusMessage = "已從 Google 雲端載入存檔（支援多裝置同步）。";
             errorMessage = "";
+            nextBackgroundPollTime = Time.unscaledTime + BackgroundPollIntervalSeconds;
             NotifyStateChanged();
             yield break;
         }
 
         if (localValid)
         {
-            // 本機快取較新（例如先前離線遊玩）→ 套用並上傳雲端
-            ApplyEnvelopeToLiveLocal(localCache);
+            // 雲端尚無存檔，但本機已有此帳號快取 → 套用並上傳雲端
+            ApplyEnvelopeToLiveLocal(localCache, preserveActiveGameplayState: false);
             WriteActiveOwnerSub(sub);
+            lastSyncedBase = savedBase;
             localUpdatedUtcTicks = localCache.updatedUtcTicks;
             SetPendingUpload(true);
             if (cloudError == null)
             {
-                yield return UploadLiveToCloudCoroutine();
-                NotifyStateChanged();
+                yield return SyncWithCloudCoroutine(preserveActiveGameplayState: false, silentWhenUnchanged: false, forceFullFetch: true);
             }
             else
             {
@@ -1332,46 +1249,54 @@ public sealed class GoogleAccountManager : MonoBehaviour
         {
             // 承接未登入前既有的本機進度到這個新綁定的 Google 帳號
             WriteActiveOwnerSub(sub);
+            lastSyncedBase = null;
             localUpdatedUtcTicks = DateTime.UtcNow.Ticks;
+            UpdateChangedFieldTimestamps(localUpdatedUtcTicks);
             SetPendingUpload(true);
             SaveCurrentAccountLocalCache();
             if (cloudError == null)
             {
-                yield return UploadLiveToCloudCoroutine();
+                yield return SyncWithCloudCoroutine(preserveActiveGameplayState: false, silentWhenUnchanged: false, forceFullFetch: true);
                 if (syncState == SyncState.Synced)
+                {
                     statusMessage = "已將原本的本機遊戲進度綁定並備份至 Google 雲端。";
+                    NotifyStateChanged();
+                }
             }
             else
             {
                 syncState = SyncState.OfflinePending;
                 statusMessage = "已綁定本機進度，將於連線後自動備份至雲端。";
                 errorMessage = cloudError;
+                NotifyStateChanged();
             }
-            NotifyStateChanged();
             yield break;
         }
 
         // 全新帳號且無舊資料 → 保持乾淨狀態，由玩家自行設定自訂暱稱
         ResetActiveLocalGameData();
         WriteActiveOwnerSub(sub);
+        lastSyncedBase = null;
         localUpdatedUtcTicks = 0;
-        hasPendingUpload = false;
+        SetPendingUpload(false);
         syncState = cloudError == null ? SyncState.Synced : SyncState.OfflinePending;
         statusMessage = cloudError == null
             ? "Google 登入成功！請設定你的玩家暱稱後開始遊戲。"
             : "Google 登入成功（雲端暫時無法連線，稍後會自動同步）。";
         errorMessage = cloudError ?? "";
+        nextBackgroundPollTime = Time.unscaledTime + BackgroundPollIntervalSeconds;
         NotifyStateChanged();
     }
 
-    // ───────────── 雲端同步 ─────────────
+    // ───────────── 多裝置無衝突雲端同步核心 ─────────────
 
-    IEnumerator SyncWithCloudCoroutine(bool uploadOnlyIfDirty)
+    IEnumerator SyncWithCloudCoroutine(bool preserveActiveGameplayState, bool silentWhenUnchanged, bool forceFullFetch)
     {
         if (!IsSignedIn || isSyncingNow) yield break;
         isSyncingNow = true;
-        syncState = SyncState.Syncing;
-        NotifyStateChanged();
+        bool announcedSyncing = false;
+        string writeLockToken = null;
+        string syncSub = session.sub;
 
         bool tokenOk = false;
         yield return EnsureValidAccessTokenCoroutine(ok => tokenOk = ok);
@@ -1379,217 +1304,543 @@ public sealed class GoogleAccountManager : MonoBehaviour
         {
             isSyncingNow = false;
             if (!IsSignedIn) yield break;
-            syncState = SyncState.OfflinePending;
-            errorMessage = "Google 授權已過期或離線，請重新登入以繼續雲端同步。";
-            NotifyStateChanged();
-            yield break;
-        }
-
-        if (uploadOnlyIfDirty)
-        {
-            if (hasPendingUpload)
-                yield return UploadLiveToCloudCoroutine();
-            else
-                syncState = SyncState.Synced;
-            isSyncingNow = false;
-            NotifyStateChanged();
-            yield break;
-        }
-
-        // 雙向比對：先抓雲端時間戳
-        CloudSaveEnvelope cloudEnvelope = null;
-        string fetchErr = null;
-        yield return FetchCloudSaveCoroutine((env, err) =>
-        {
-            cloudEnvelope = env;
-            fetchErr = err;
-        });
-
-        if (!IsSignedIn)
-        {
-            isSyncingNow = false;
-            yield break;
-        }
-        if (fetchErr != null)
-        {
-            isSyncingNow = false;
-            syncState = SyncState.Error;
-            errorMessage = fetchErr;
-            NotifyStateChanged();
-            yield break;
-        }
-
-        bool cloudHasData = cloudEnvelope != null && cloudEnvelope.data != null;
-        bool localHasData = HasMeaningfulLiveLocalData();
-
-        if (cloudHasData && (!hasPendingUpload || cloudEnvelope.updatedUtcTicks > localUpdatedUtcTicks))
-        {
-            if (cloudEnvelope.updatedUtcTicks > localUpdatedUtcTicks)
+            if (!silentWhenUnchanged || hasPendingUpload)
             {
-                ApplyEnvelopeToLiveLocal(cloudEnvelope);
-                SaveLocalProfileCache(session.sub, cloudEnvelope);
-                localUpdatedUtcTicks = cloudEnvelope.updatedUtcTicks;
-                SetPendingUpload(false);
-                statusMessage = "已從 Google 雲端更新至最新存檔。";
+                syncState = SyncState.OfflinePending;
+                errorMessage = "Google 授權已過期或離線，將於恢復連線後自動同步。";
+                NotifyStateChanged();
             }
-            else
-            {
-                statusMessage = "雲端存檔已是最新狀態。";
-            }
-            syncState = SyncState.Synced;
-            errorMessage = "";
-        }
-        else if (hasPendingUpload || (!cloudHasData && localHasData))
-        {
-            yield return UploadLiveToCloudCoroutine();
-        }
-        else
-        {
-            syncState = SyncState.Synced;
-            statusMessage = "雲端存檔已是最新狀態。";
-            errorMessage = "";
+            yield break;
         }
 
-        isSyncingNow = false;
-        NotifyStateChanged();
-    }
-
-    IEnumerator FetchCloudSaveCoroutine(Action<CloudSaveEnvelope, string> onDone)
-    {
-        for (int attempt = 0; attempt < 2; attempt++)
+        // 背景靜默檢查：本機無未上傳變更時，先查輕量版本號；若與上次同步完全相同則直接結束，不中斷畫面。
+        if (silentWhenUnchanged && !forceFullFetch && !hasPendingUpload && !string.IsNullOrWhiteSpace(session.driveFileId))
         {
-            string fileId = session.driveFileId;
-            if (string.IsNullOrWhiteSpace(fileId))
+            GoogleDriveAppDataClient.DriveFileMeta remoteMeta = null;
+            bool metaChecked = false;
+            for (int attempt = 0; attempt < 2; attempt++)
             {
-                GoogleDriveAppDataClient.DriveResult<string> findRes = null;
-                yield return GoogleDriveAppDataClient.FindSaveFile(session.accessToken, r => findRes = r);
-                if (findRes.unauthorized && attempt == 0)
+                GoogleDriveAppDataClient.DriveResult<GoogleDriveAppDataClient.DriveFileMeta> metaRes = null;
+                yield return GoogleDriveAppDataClient.GetFileMetadata(session.accessToken, session.driveFileId, r => metaRes = r);
+                if (metaRes != null && metaRes.unauthorized && attempt == 0)
                 {
                     bool refreshed = false;
                     yield return ForceRefreshAccessTokenCoroutine(ok => refreshed = ok);
                     if (refreshed) continue;
                 }
-                if (!findRes.ok)
+                if (metaRes != null && metaRes.ok)
                 {
-                    if (findRes.insufficientScope) RequireDrivePermission();
-                    onDone?.Invoke(null, findRes.error);
-                    yield break;
+                    remoteMeta = metaRes.value;
+                    metaChecked = true;
                 }
-                fileId = findRes.value;
-                if (!string.IsNullOrWhiteSpace(fileId))
+                else if (metaRes != null && metaRes.insufficientScope)
                 {
-                    session.driveFileId = fileId;
-                    SaveSession(session);
+                    RequireDrivePermission();
                 }
+                break;
             }
 
-            if (string.IsNullOrWhiteSpace(fileId))
+            if (!IsSignedIn || !string.Equals(session.sub, syncSub, StringComparison.Ordinal))
             {
-                onDone?.Invoke(null, null);
+                isSyncingNow = false;
                 yield break;
             }
+            if (metaChecked && remoteMeta != null && remoteMeta.version > 0 &&
+                remoteMeta.version == session.driveFileVersion && !hasPendingUpload)
+            {
+                nextBackgroundPollTime = Time.unscaledTime + BackgroundPollIntervalSeconds;
+                isSyncingNow = false;
+                yield break;
+            }
+        }
 
-            GoogleDriveAppDataClient.DriveResult<string> dlRes = null;
-            yield return GoogleDriveAppDataClient.DownloadSave(session.accessToken, fileId, r => dlRes = r);
-            if (dlRes.unauthorized && attempt == 0)
-            {
-                bool refreshed = false;
-                yield return ForceRefreshAccessTokenCoroutine(ok => refreshed = ok);
-                if (refreshed) continue;
-            }
-            if (!dlRes.ok)
-            {
-                if (dlRes.insufficientScope) RequireDrivePermission();
-                onDone?.Invoke(null, dlRes.error);
-                yield break;
-            }
-            if (string.IsNullOrWhiteSpace(dlRes.value))
-            {
-                session.driveFileId = "";
-                SaveSession(session);
-                onDone?.Invoke(null, null);
-                yield break;
-            }
+        if (!silentWhenUnchanged || hasPendingUpload)
+        {
+            syncState = SyncState.Syncing;
+            announcedSyncing = true;
+            NotifyStateChanged();
+        }
 
-            try
+        // 若本機有待上傳變更，先向協調服務取得短暫（15 秒）寫入互斥鎖，序列化多裝置同時寫入。
+        bool mayWrite = hasPendingUpload || string.IsNullOrWhiteSpace(session.driveFileId);
+        if (mayWrite)
+        {
+            GoogleAccountDeviceLock.WriteLockResult lockRes = null;
+            yield return GoogleAccountDeviceLock.AcquireSyncWriteLock(syncSub, deviceId, r => lockRes = r);
+            if (!IsSignedIn || !string.Equals(session.sub, syncSub, StringComparison.Ordinal))
             {
-                CloudSaveEnvelope envelope = JsonConvert.DeserializeObject<CloudSaveEnvelope>(dlRes.value);
-                onDone?.Invoke(envelope, null);
+                if (lockRes != null && lockRes.acquired)
+                    StartCoroutine(GoogleAccountDeviceLock.ReleaseSyncWriteLock(syncSub, lockRes.token));
+                isSyncingNow = false;
+                yield break;
             }
-            catch (Exception ex)
+            if (lockRes != null && lockRes.acquired)
             {
-                onDone?.Invoke(null, "雲端存檔格式解析失敗：" + ex.Message);
+                writeLockToken = lockRes.token;
+            }
+            else if (lockRes != null && lockRes.busy)
+            {
+                // 另一台裝置正好在寫入，短暫退讓 1.5 秒後重試，不視為錯誤。
+                nextAutoSyncTime = Time.unscaledTime + 1.5f;
+                if (announcedSyncing)
+                {
+                    syncState = SyncState.OfflinePending;
+                    statusMessage = "其他裝置正在同步，稍候自動合併…";
+                    NotifyStateChanged();
+                }
+                isSyncingNow = false;
+                yield break;
+            }
+        }
+
+        // 1. 讀取雲端所有同名檔案並合併（自動修復同時建檔產生的重複檔案）
+        CloudFetchBundle fetch = null;
+        yield return FetchAllCloudFilesCoroutine(r => fetch = r);
+
+        if (!IsSignedIn || !string.Equals(session.sub, syncSub, StringComparison.Ordinal))
+        {
+            if (writeLockToken != null)
+                yield return GoogleAccountDeviceLock.ReleaseSyncWriteLock(syncSub, writeLockToken);
+            isSyncingNow = false;
+            yield break;
+        }
+        if (fetch == null || fetch.error != null)
+        {
+            if (writeLockToken != null)
+                yield return GoogleAccountDeviceLock.ReleaseSyncWriteLock(syncSub, writeLockToken);
+            isSyncingNow = false;
+            if (!silentWhenUnchanged || hasPendingUpload)
+            {
+                syncState = hasPendingUpload ? SyncState.OfflinePending : SyncState.Error;
+                errorMessage = fetch != null ? fetch.error : "讀取雲端存檔失敗。";
+                NotifyStateChanged();
             }
             yield break;
         }
-    }
 
-    IEnumerator UploadLiveToCloudCoroutine()
-    {
-        if (!IsSignedIn) yield break;
+        // 若本來沒有搶寫入鎖，但發現重複檔案或雲端無檔而本機有資料，補搶短鎖再寫入。
+        CloudSaveEnvelope cloudEnvelope = fetch.envelope;
+        bool cloudValid = cloudEnvelope != null && cloudEnvelope.data != null;
+        bool hadDuplicates = fetch.duplicateFileIds != null && fetch.duplicateFileIds.Count > 0;
+        bool localHasData = HasMeaningfulLiveLocalData();
 
-        int uploadedVersion = localChangeVersion;
-        CloudSaveEnvelope envelope;
+        int snapshotVersion = localChangeVersion;
+        bool snapshotPending = hasPendingUpload;
+        CloudSaveEnvelope localSnapshot = null;
+        Exception snapshotError = null;
         try
         {
-            envelope = BuildCurrentEnvelope();
+            localSnapshot = BuildCurrentEnvelope();
         }
         catch (Exception ex)
         {
+            snapshotError = ex;
+        }
+        if (snapshotError != null)
+        {
+            if (writeLockToken != null)
+                yield return GoogleAccountDeviceLock.ReleaseSyncWriteLock(syncSub, writeLockToken);
+            isSyncingNow = false;
             syncState = SyncState.Error;
-            errorMessage = "整理存檔資料失敗：" + ex.Message;
+            errorMessage = "整理存檔資料失敗：" + snapshotError.Message;
             NotifyStateChanged();
             yield break;
         }
 
-        string json = JsonConvert.SerializeObject(envelope);
-        SaveLocalProfileCache(session.sub, envelope);
+        // 2. 三方無衝突合併（Base / Local / Cloud）
+        bool treatLocalAsDirty = snapshotPending || (!cloudValid && localHasData);
+        CloudSaveEnvelope merged = CloudSaveMerger.Merge(lastSyncedBase, localSnapshot, cloudEnvelope, treatLocalAsDirty, deviceId);
 
-        for (int attempt = 0; attempt < 2; attempt++)
+        if (merged == null || merged.data == null)
         {
-            GoogleDriveAppDataClient.DriveResult<string> upRes = null;
-            yield return GoogleDriveAppDataClient.UploadSave(session.accessToken, session.driveFileId, json, r => upRes = r);
-            if (upRes.unauthorized && attempt == 0)
+            if (writeLockToken != null)
+                yield return GoogleAccountDeviceLock.ReleaseSyncWriteLock(syncSub, writeLockToken);
+            syncState = SyncState.Synced;
+            statusMessage = "雲端存檔已是最新狀態。";
+            errorMessage = "";
+            nextBackgroundPollTime = Time.unscaledTime + BackgroundPollIntervalSeconds;
+            isSyncingNow = false;
+            NotifyStateChanged();
+            yield break;
+        }
+
+        bool needUpload = hadDuplicates || !cloudValid || !CloudSaveMerger.AreDataEquivalent(merged.data, cloudEnvelope.data);
+        bool localNeedsApply = !CloudSaveMerger.AreDataEquivalent(localSnapshot.data, merged.data);
+
+        if (needUpload && writeLockToken == null)
+        {
+            GoogleAccountDeviceLock.WriteLockResult lateLock = null;
+            yield return GoogleAccountDeviceLock.AcquireSyncWriteLock(syncSub, deviceId, r => lateLock = r);
+            if (lateLock != null && lateLock.acquired)
             {
-                bool refreshed = false;
-                yield return ForceRefreshAccessTokenCoroutine(ok => refreshed = ok);
-                if (refreshed) continue;
+                writeLockToken = lateLock.token;
+                // 取得鎖後重新讀取雲端並重算合併，確保鎖內「讀→合併→寫」嚴格序列化。
+                CloudFetchBundle refreshedFetch = null;
+                yield return FetchAllCloudFilesCoroutine(r => refreshedFetch = r);
+                if (!IsSignedIn || !string.Equals(session.sub, syncSub, StringComparison.Ordinal))
+                {
+                    yield return GoogleAccountDeviceLock.ReleaseSyncWriteLock(syncSub, writeLockToken);
+                    isSyncingNow = false;
+                    yield break;
+                }
+                if (refreshedFetch != null && refreshedFetch.error == null)
+                {
+                    fetch = refreshedFetch;
+                    cloudEnvelope = fetch.envelope;
+                    cloudValid = cloudEnvelope != null && cloudEnvelope.data != null;
+                    hadDuplicates = fetch.duplicateFileIds != null && fetch.duplicateFileIds.Count > 0;
+                    snapshotVersion = localChangeVersion;
+                    snapshotPending = hasPendingUpload;
+                    localSnapshot = BuildCurrentEnvelope();
+                    treatLocalAsDirty = snapshotPending || (!cloudValid && localHasData);
+                    merged = CloudSaveMerger.Merge(lastSyncedBase, localSnapshot, cloudEnvelope, treatLocalAsDirty, deviceId);
+                    needUpload = hadDuplicates || !cloudValid ||
+                        (merged != null && merged.data != null && !CloudSaveMerger.AreDataEquivalent(merged.data, cloudEnvelope.data));
+                    localNeedsApply = merged != null && merged.data != null &&
+                        !CloudSaveMerger.AreDataEquivalent(localSnapshot.data, merged.data);
+                }
+            }
+            else if (lateLock != null && lateLock.busy)
+            {
+                nextAutoSyncTime = Time.unscaledTime + 1.5f;
+                isSyncingNow = false;
+                if (announcedSyncing)
+                {
+                    syncState = SyncState.OfflinePending;
+                    NotifyStateChanged();
+                }
+                yield break;
+            }
+        }
+
+        if ((needUpload || localNeedsApply) && !announcedSyncing)
+        {
+            syncState = SyncState.Syncing;
+            announcedSyncing = true;
+            NotifyStateChanged();
+        }
+
+        // 3. 若需要上傳，寫回 Google Drive 並驗證版本號（未取得 Firebase 鎖時若遇同時寫入，自動讀回修訂版本再合併）
+        GoogleDriveAppDataClient.DriveFileMeta finalMeta = fetch.canonicalMeta;
+        if (needUpload)
+        {
+            bool uploadOk = false;
+            string uploadErr = null;
+            yield return UploadMergedWithVerificationCoroutine(
+                merged,
+                cloudEnvelope,
+                fetch.canonicalMeta,
+                (ok, finalEnv, meta, err) =>
+                {
+                    uploadOk = ok;
+                    if (finalEnv != null) merged = finalEnv;
+                    if (meta != null) finalMeta = meta;
+                    uploadErr = err;
+                });
+
+            if (!IsSignedIn || !string.Equals(session.sub, syncSub, StringComparison.Ordinal))
+            {
+                if (writeLockToken != null)
+                    yield return GoogleAccountDeviceLock.ReleaseSyncWriteLock(syncSub, writeLockToken);
+                isSyncingNow = false;
+                yield break;
             }
 
-            if (!upRes.ok)
+            if (!uploadOk)
             {
-                if (upRes.insufficientScope) RequireDrivePermission();
-                if (!IsSignedIn) yield break;
+                if (writeLockToken != null)
+                    yield return GoogleAccountDeviceLock.ReleaseSyncWriteLock(syncSub, writeLockToken);
+                isSyncingNow = false;
                 syncState = SyncState.OfflinePending;
-                errorMessage = upRes.error;
+                errorMessage = uploadErr ?? "上傳雲端存檔失敗，將於稍後自動重試。";
                 NotifyStateChanged();
                 yield break;
             }
 
-            if (!string.IsNullOrWhiteSpace(upRes.value) && upRes.value != session.driveFileId)
+            // 清理已被合併的重複檔案，確保 appDataFolder 永遠只有單一主檔。
+            if (hadDuplicates)
             {
-                session.driveFileId = upRes.value;
-                SaveSession(session);
+                for (int i = 0; i < fetch.duplicateFileIds.Count; i++)
+                {
+                    string dupId = fetch.duplicateFileIds[i];
+                    if (string.IsNullOrWhiteSpace(dupId) || (finalMeta != null && dupId == finalMeta.id)) continue;
+                    yield return GoogleDriveAppDataClient.DeleteFile(session.accessToken, dupId, null);
+                }
+            }
+        }
+
+        if (finalMeta != null && !string.IsNullOrWhiteSpace(finalMeta.id))
+        {
+            session.driveFileId = finalMeta.id;
+            if (finalMeta.version > 0) session.driveFileVersion = finalMeta.version;
+            SaveSession(session);
+        }
+
+        // 4. 更新基準快照並安全套用至本機（若同步期間本機又產生新操作，精準保留該增量不覆蓋！）
+        lastSyncedBase = CloudSaveMerger.CloneEnvelope(merged);
+        SaveLocalBaseCache(syncSub, lastSyncedBase);
+
+        if (localChangeVersion == snapshotVersion)
+        {
+            if (localNeedsApply || !CloudSaveMerger.AreDataEquivalent(localSnapshot.data, merged.data))
+                ApplyEnvelopeToLiveLocal(merged, preserveActiveGameplayState);
+            else
+                SyncObservedFieldsAndTimestampsFrom(merged);
+
+            localUpdatedUtcTicks = merged.updatedUtcTicks;
+            SaveLocalProfileCache(syncSub, merged);
+            SetPendingUpload(false);
+            syncState = SyncState.Synced;
+            statusMessage = needUpload
+                ? "已與雲端完成同步。"
+                : localNeedsApply
+                    ? "已從其他裝置同步最新進度。"
+                    : "雲端存檔已是最新狀態。";
+            errorMessage = "";
+        }
+        else
+        {
+            // 同步傳輸途中玩家又在本機操作：以「開始同步時的 localSnapshot」為基準，
+            // 把剛才本機新增的增量套回已同步的 merged 上，再立即排程下一輪同步。
+            CloudSaveEnvelope liveNow = BuildCurrentEnvelope();
+            CloudSaveEnvelope liveMerged = CloudSaveMerger.Merge(localSnapshot, liveNow, merged, localHasPendingChanges: true, deviceId);
+            ApplyEnvelopeToLiveLocal(liveMerged, preserveActiveGameplayState: true);
+            localUpdatedUtcTicks = liveMerged.updatedUtcTicks;
+            SaveLocalProfileCache(syncSub, liveMerged);
+            SetPendingUpload(true);
+            nextAutoSyncTime = Time.unscaledTime + 1.0f;
+            syncState = SyncState.OfflinePending;
+            statusMessage = "已合併雲端進度，等待同步最新變更…";
+            errorMessage = "";
+        }
+
+        nextBackgroundPollTime = Time.unscaledTime + BackgroundPollIntervalSeconds;
+        if (writeLockToken != null)
+            yield return GoogleAccountDeviceLock.ReleaseSyncWriteLock(syncSub, writeLockToken);
+
+        isSyncingNow = false;
+        NotifyStateChanged();
+    }
+
+    IEnumerator FetchAllCloudFilesCoroutine(Action<CloudFetchBundle> onDone)
+    {
+        var bundle = new CloudFetchBundle();
+        for (int attempt = 0; attempt < 2; attempt++)
+        {
+            GoogleDriveAppDataClient.DriveResult<List<GoogleDriveAppDataClient.DriveFileMeta>> listRes = null;
+            yield return GoogleDriveAppDataClient.FindSaveFiles(session.accessToken, r => listRes = r);
+            if (listRes != null && listRes.unauthorized && attempt == 0)
+            {
+                bool refreshed = false;
+                yield return ForceRefreshAccessTokenCoroutine(ok => refreshed = ok);
+                if (refreshed) continue;
+            }
+            if (listRes == null || !listRes.ok)
+            {
+                if (listRes != null && listRes.insufficientScope) RequireDrivePermission();
+                bundle.error = listRes != null ? listRes.error : "查詢雲端存檔失敗。";
+                onDone?.Invoke(bundle);
+                yield break;
             }
 
-            if (localChangeVersion == uploadedVersion)
+            List<GoogleDriveAppDataClient.DriveFileMeta> files = listRes.value;
+            if (files == null || files.Count == 0)
             {
-                localUpdatedUtcTicks = envelope.updatedUtcTicks;
-                SetPendingUpload(false);
-                syncState = SyncState.Synced;
-                statusMessage = "已自動備份至 Google 雲端。";
+                session.driveFileId = "";
+                session.driveFileVersion = 0;
+                SaveSession(session);
+                onDone?.Invoke(bundle);
+                yield break;
             }
-            else
+
+            bundle.canonicalMeta = files[0];
+            CloudSaveEnvelope mergedCloud = null;
+
+            for (int i = 0; i < files.Count; i++)
             {
-                SetPendingUpload(true);
-                nextAutoSyncTime = Time.unscaledTime + AutoSyncDebounceSeconds;
-                syncState = SyncState.OfflinePending;
-                statusMessage = "遊戲進度已更新，等待下一次同步。";
+                GoogleDriveAppDataClient.DriveFileMeta meta = files[i];
+                if (i > 0) bundle.duplicateFileIds.Add(meta.id);
+
+                string rawJson = null;
+                string dlError = null;
+                yield return DownloadDriveFileWithRetryCoroutine(meta.id, (text, err) =>
+                {
+                    rawJson = text;
+                    dlError = err;
+                });
+
+                if (dlError != null)
+                {
+                    bundle.error = dlError;
+                    onDone?.Invoke(bundle);
+                    yield break;
+                }
+                if (string.IsNullOrWhiteSpace(rawJson)) continue;
+
+                CloudSaveEnvelope parsed;
+                try
+                {
+                    parsed = JsonConvert.DeserializeObject<CloudSaveEnvelope>(rawJson);
+                }
+                catch (Exception ex)
+                {
+                    if (i == 0 && files.Count == 1)
+                    {
+                        bundle.error = "雲端存檔格式解析失敗：" + ex.Message;
+                        onDone?.Invoke(bundle);
+                        yield break;
+                    }
+                    continue;
+                }
+
+                if (parsed == null || parsed.data == null) continue;
+                if (mergedCloud == null)
+                    mergedCloud = parsed;
+                else
+                    mergedCloud = CloudSaveMerger.Merge(null, parsed, mergedCloud, localHasPendingChanges: true, deviceId);
             }
-            errorMessage = "";
-            NotifyStateChanged();
+
+            bundle.envelope = mergedCloud;
+            onDone?.Invoke(bundle);
             yield break;
         }
+    }
+
+    IEnumerator DownloadDriveFileWithRetryCoroutine(string fileId, Action<string, string> onDone)
+    {
+        for (int attempt = 0; attempt < 2; attempt++)
+        {
+            GoogleDriveAppDataClient.DriveResult<string> dlRes = null;
+            yield return GoogleDriveAppDataClient.DownloadSave(session.accessToken, fileId, r => dlRes = r);
+            if (dlRes != null && dlRes.unauthorized && attempt == 0)
+            {
+                bool refreshed = false;
+                yield return ForceRefreshAccessTokenCoroutine(ok => refreshed = ok);
+                if (refreshed) continue;
+            }
+            if (dlRes == null || !dlRes.ok)
+            {
+                if (dlRes != null && dlRes.insufficientScope) RequireDrivePermission();
+                onDone?.Invoke(null, dlRes != null ? dlRes.error : "下載雲端存檔失敗。");
+                yield break;
+            }
+            onDone?.Invoke(dlRes.value, null);
+            yield break;
+        }
+    }
+
+    IEnumerator UploadMergedWithVerificationCoroutine(
+        CloudSaveEnvelope envelope,
+        CloudSaveEnvelope cloudBefore,
+        GoogleDriveAppDataClient.DriveFileMeta beforeMeta,
+        Action<bool, CloudSaveEnvelope, GoogleDriveAppDataClient.DriveFileMeta, string> onDone)
+    {
+        CloudSaveEnvelope currentEnvelope = envelope;
+        CloudSaveEnvelope revisionBase = cloudBefore ?? lastSyncedBase;
+        string targetFileId = beforeMeta != null ? beforeMeta.id : session.driveFileId;
+        long expectedPrevVersion = beforeMeta != null ? beforeMeta.version : 0;
+        string expectedPrevHeadRev = beforeMeta != null ? beforeMeta.headRevisionId : "";
+
+        for (int round = 0; round < 3; round++)
+        {
+            string json = JsonConvert.SerializeObject(currentEnvelope);
+            GoogleDriveAppDataClient.DriveFileMeta afterMeta = null;
+            string uploadErr = null;
+            bool ok = false;
+
+            for (int attempt = 0; attempt < 2; attempt++)
+            {
+                GoogleDriveAppDataClient.DriveResult<GoogleDriveAppDataClient.DriveFileMeta> upRes = null;
+                yield return GoogleDriveAppDataClient.UploadSaveWithMeta(session.accessToken, targetFileId, json, r => upRes = r);
+                if (upRes != null && upRes.unauthorized && attempt == 0)
+                {
+                    bool refreshed = false;
+                    yield return ForceRefreshAccessTokenCoroutine(r => refreshed = r);
+                    if (refreshed) continue;
+                }
+                if (upRes == null || !upRes.ok)
+                {
+                    if (upRes != null && upRes.insufficientScope) RequireDrivePermission();
+                    uploadErr = upRes != null ? upRes.error : "更新雲端存檔失敗。";
+                    break;
+                }
+                ok = true;
+                afterMeta = upRes.value;
+                break;
+            }
+
+            if (!ok)
+            {
+                onDone?.Invoke(false, currentEnvelope, afterMeta, uploadErr);
+                yield break;
+            }
+
+            if (afterMeta != null && !string.IsNullOrWhiteSpace(afterMeta.id))
+                targetFileId = afterMeta.id;
+
+            // 檢查寫入後的 Drive 版本號：若跳號（afterVersion > expectedPrevVersion + 1），代表在沒有協調鎖的情況下
+            // 有另一台裝置正好在我們的 GET 與 PATCH 之間寫入，立即讀回中間修訂版本合併再寫回，確保零遺失。
+            bool concurrentWriteDetected = expectedPrevVersion > 0 && afterMeta != null &&
+                afterMeta.version > expectedPrevVersion + 1 &&
+                !string.IsNullOrWhiteSpace(targetFileId) && round < 2;
+
+            if (!concurrentWriteDetected)
+            {
+                onDone?.Invoke(true, currentEnvelope, afterMeta, null);
+                yield break;
+            }
+
+            GoogleDriveAppDataClient.DriveResult<List<string>> revListRes = null;
+            yield return GoogleDriveAppDataClient.ListRecentRevisionIds(session.accessToken, targetFileId, r => revListRes = r);
+            if (revListRes == null || !revListRes.ok || revListRes.value == null || revListRes.value.Count == 0)
+            {
+                onDone?.Invoke(true, currentEnvelope, afterMeta, null);
+                yield break;
+            }
+
+            bool mergedMissedRevision = false;
+            int startIndex = !string.IsNullOrWhiteSpace(expectedPrevHeadRev)
+                ? revListRes.value.IndexOf(expectedPrevHeadRev) + 1
+                : Math.Max(0, revListRes.value.Count - 4);
+            if (startIndex < 0) startIndex = Math.Max(0, revListRes.value.Count - 4);
+
+            for (int rIdx = startIndex; rIdx < revListRes.value.Count; rIdx++)
+            {
+                string revId = revListRes.value[rIdx];
+                if (string.IsNullOrWhiteSpace(revId) ||
+                    string.Equals(revId, afterMeta.headRevisionId, StringComparison.Ordinal))
+                    continue;
+
+                GoogleDriveAppDataClient.DriveResult<string> revDl = null;
+                yield return GoogleDriveAppDataClient.DownloadRevision(session.accessToken, targetFileId, revId, r => revDl = r);
+                if (revDl == null || !revDl.ok || string.IsNullOrWhiteSpace(revDl.value)) continue;
+
+                try
+                {
+                    CloudSaveEnvelope missed = JsonConvert.DeserializeObject<CloudSaveEnvelope>(revDl.value);
+                    if (missed != null && missed.data != null &&
+                        !string.Equals(missed.writeToken, currentEnvelope.writeToken, StringComparison.Ordinal))
+                    {
+                        // 以 cloudBefore（尚未包含 missed 增量、但已包含先前雲端狀態的共同祖先）為基準，避免重複累加。
+                        currentEnvelope = CloudSaveMerger.Merge(revisionBase, currentEnvelope, missed, localHasPendingChanges: true, deviceId);
+                        revisionBase = missed;
+                        mergedMissedRevision = true;
+                    }
+                }
+                catch { }
+            }
+
+            if (!mergedMissedRevision)
+            {
+                onDone?.Invoke(true, currentEnvelope, afterMeta, null);
+                yield break;
+            }
+
+            expectedPrevVersion = afterMeta.version;
+            expectedPrevHeadRev = afterMeta.headRevisionId;
+        }
+
+        onDone?.Invoke(true, currentEnvelope, null, null);
     }
 
     // ───────────── 登出與切換帳號 ─────────────
@@ -1597,21 +1848,19 @@ public sealed class GoogleAccountManager : MonoBehaviour
     IEnumerator SignOutCoroutine(bool reSignInAfter)
     {
         isSigningOut = true;
-        bool accountLockReleased = true;
-        statusMessage = "正在儲存並登出…";
+        statusMessage = "正在同步並登出…";
         errorMessage = "";
         NotifyStateChanged();
 
         if (IsSignedIn)
         {
+            float waitDeadline = Time.realtimeSinceStartup + 15f;
+            while (isSyncingNow && Time.realtimeSinceStartup < waitDeadline)
+                yield return null;
+
             SaveCurrentAccountLocalCache();
             if (hasPendingUpload)
-            {
-                bool tokenOk = false;
-                yield return EnsureValidAccessTokenCoroutine(ok => tokenOk = ok);
-                if (tokenOk)
-                    yield return UploadLiveToCloudCoroutine();
-            }
+                yield return SyncWithCloudCoroutine(preserveActiveGameplayState: true, silentWhenUnchanged: false, forceFullFetch: true);
 
             string tokenToRevoke = session != null ? session.accessToken : null;
 #if UNITY_WEBGL && !UNITY_EDITOR
@@ -1620,11 +1869,14 @@ public sealed class GoogleAccountManager : MonoBehaviour
 #endif
         }
 
-        if (accountLockHeld)
-            yield return ReleaseAccountLockCoroutine(ok => accountLockReleased = ok);
-
         hasPendingUpload = false;
+        lastSyncedBase = null;
+        localFieldTimestamps = new FieldTimestamps();
+        lastObservedNickname = "";
+        lastObservedPet = "";
+        lastObservedSubject = "";
         nextAutoSyncTime = -1f;
+        nextBackgroundPollTime = -1f;
         session = null;
         DeleteSavedSession();
         ResetActiveLocalGameData();
@@ -1632,9 +1884,8 @@ public sealed class GoogleAccountManager : MonoBehaviour
 
         isSigningOut = false;
         syncState = SyncState.Idle;
-        statusMessage = reSignInAfter ? "準備切換 Google 帳號…" :
-            accountLockReleased ? "已登出 Google 帳號。" : "已登出 Google 帳號，裝置登入鎖將在 90 秒內自動解除。";
-        errorMessage = accountLockReleased ? "" : "目前無法連線解除雲端裝置登入鎖，其他裝置可能需稍後再試。";
+        statusMessage = reSignInAfter ? "準備切換 Google 帳號…" : "已登出 Google 帳號。";
+        errorMessage = "";
         NotifyStateChanged();
 
         if (reSignInAfter)
@@ -1735,34 +1986,98 @@ public sealed class GoogleAccountManager : MonoBehaviour
 
     // ───────────── 本機遊戲資料套用與清理 ─────────────
 
+    void UpdateChangedFieldTimestamps(long nowTicks)
+    {
+        if (localFieldTimestamps == null) localFieldTimestamps = new FieldTimestamps();
+        string curNickname = PlayerNickname.Current ?? "";
+        string curPet = PlayerPrefs.GetString(petSystem.SaveKey, "") ?? "";
+        string curSubject = PlayerPrefs.HasKey("question_subjects")
+            ? PlayerPrefs.GetString("question_subjects", "全部科目")
+            : PlayerPrefs.GetString("question_subject", "全部科目");
+        if (string.IsNullOrWhiteSpace(curSubject)) curSubject = "全部科目";
+
+        if (!string.Equals(curNickname, lastObservedNickname, StringComparison.Ordinal))
+        {
+            localFieldTimestamps.nicknameTicks = nowTicks;
+            lastObservedNickname = curNickname;
+        }
+        if (!string.Equals(curPet, lastObservedPet, StringComparison.Ordinal))
+        {
+            localFieldTimestamps.petTicks = nowTicks;
+            lastObservedPet = curPet;
+        }
+        if (!string.Equals(curSubject, lastObservedSubject, StringComparison.Ordinal))
+        {
+            localFieldTimestamps.subjectTicks = nowTicks;
+            lastObservedSubject = curSubject;
+        }
+    }
+
+    void SyncObservedFieldsAndTimestampsFrom(CloudSaveEnvelope envelope)
+    {
+        lastObservedNickname = PlayerNickname.Current ?? "";
+        lastObservedPet = PlayerPrefs.GetString(petSystem.SaveKey, "") ?? "";
+        string curSubject = PlayerPrefs.HasKey("question_subjects")
+            ? PlayerPrefs.GetString("question_subjects", "全部科目")
+            : PlayerPrefs.GetString("question_subject", "全部科目");
+        lastObservedSubject = string.IsNullOrWhiteSpace(curSubject) ? "全部科目" : curSubject;
+
+        long fallbackTicks = envelope != null ? envelope.updatedUtcTicks : localUpdatedUtcTicks;
+        FieldTimestamps src = envelope != null ? envelope.fieldTimestamps : null;
+        localFieldTimestamps = new FieldTimestamps
+        {
+            nicknameTicks = src != null && src.nicknameTicks > 0 ? src.nicknameTicks : fallbackTicks,
+            petTicks = src != null && src.petTicks > 0 ? src.petTicks : fallbackTicks,
+            subjectTicks = src != null && src.subjectTicks > 0 ? src.subjectTicks : fallbackTicks
+        };
+    }
+
     CloudSaveEnvelope BuildCurrentEnvelope()
     {
         long nowTicks = DateTime.UtcNow.Ticks;
         if (localUpdatedUtcTicks > 0) nowTicks = localUpdatedUtcTicks;
+        if (localFieldTimestamps == null) localFieldTimestamps = new FieldTimestamps();
         return new CloudSaveEnvelope
         {
-            schemaVersion = 1,
+            schemaVersion = 2,
             googleSub = session != null ? session.sub : "",
+            revision = lastSyncedBase != null ? lastSyncedBase.revision : 0,
+            lastWriterDeviceId = deviceId ?? "",
             updatedUtcTicks = nowTicks,
             updatedIso = new DateTime(nowTicks, DateTimeKind.Utc).ToString("o"),
+            fieldTimestamps = new FieldTimestamps
+            {
+                nicknameTicks = localFieldTimestamps.nicknameTicks > 0 ? localFieldTimestamps.nicknameTicks : nowTicks,
+                petTicks = localFieldTimestamps.petTicks > 0 ? localFieldTimestamps.petTicks : nowTicks,
+                subjectTicks = localFieldTimestamps.subjectTicks > 0 ? localFieldTimestamps.subjectTicks : nowTicks
+            },
             data = saveCode.Collect()
         };
     }
 
-    void ApplyEnvelopeToLiveLocal(CloudSaveEnvelope envelope)
+    void ApplyEnvelopeToLiveLocal(CloudSaveEnvelope envelope, bool preserveActiveGameplayState = false)
     {
         if (envelope == null || envelope.data == null) return;
         isApplyingCloudData = true;
         try
         {
             saveCode.SaveData d = envelope.data;
-            InfinitePracticeMode.ClearOutdoorHunt();
-            createMonster.monstersPos.Clear();
+            if (!preserveActiveGameplayState)
+            {
+                InfinitePracticeMode.ClearOutdoorHunt();
+                createMonster.monstersPos.Clear();
+            }
 
-            CustomQuestionBankStore.ReplacePersistentDataJson(d.customQuestions ?? "");
+            string incomingCustomJson = d.customQuestions ?? "";
+            string currentCustomJson = CustomQuestionBankStore.ReadPersistentDataJson() ?? "";
+            if (!string.Equals(incomingCustomJson, currentCustomJson, StringComparison.Ordinal))
+                CustomQuestionBankStore.ReplacePersistentDataJson(incomingCustomJson);
+
             PlayerPrefs.SetInt(InfinitePracticeMode.CoinSaveKey, Mathf.Max(0, d.coins));
-            PlayerPrefs.SetString("question_subjects", string.IsNullOrWhiteSpace(d.subjectSelection) ? "全部科目" : d.subjectSelection);
-            PlayerPrefs.SetString("question_subject", string.IsNullOrWhiteSpace(d.legacySubjectSelection) ? (d.subjectSelection ?? "全部科目") : d.legacySubjectSelection);
+            string subj = string.IsNullOrWhiteSpace(d.subjectSelection) ? "全部科目" : d.subjectSelection;
+            string legacySubj = string.IsNullOrWhiteSpace(d.legacySubjectSelection) ? subj : d.legacySubjectSelection;
+            PlayerPrefs.SetString("question_subjects", subj);
+            PlayerPrefs.SetString("question_subject", legacySubj);
             PlayerPrefs.SetString("monster_dex", d.dex ?? "");
             PlayerPrefs.SetString("question_history", d.history ?? "");
             questionHistory.CountFromHistoryString(d.history ?? "", out int historyCorrect, out int historyAnswered);
@@ -1775,16 +2090,19 @@ public sealed class GoogleAccountManager : MonoBehaviour
 
             if (!string.IsNullOrWhiteSpace(d.nickname))
                 PlayerNickname.TrySave(d.nickname, out _);
-            else
+            else if (!preserveActiveGameplayState)
                 PlayerNickname.Clear();
 
             PlayerPrefs.Save();
+            InfinitePracticeMode.ReloadFromPrefs();
             backpack.ReloadFromPrefs();
             questionHistory.ReloadFromPrefs();
             monsterBook.ReloadFromPrefs();
             petSystem.ReloadFromPrefs();
-            homeSubjectSelector.ResetForPlayerDataClear();
-            startScreen.ClearPlayerInputs();
+            homeSubjectSelector.ReloadFromPrefs(closeMenus: !preserveActiveGameplayState);
+            if (!preserveActiveGameplayState)
+                startScreen.ClearPlayerInputs();
+            SyncObservedFieldsAndTimestampsFrom(envelope);
         }
         finally
         {
@@ -1865,6 +2183,9 @@ public sealed class GoogleAccountManager : MonoBehaviour
 
     static string ProfileCachePath(string sub) =>
         Path.Combine(AccountsDir, "profile_" + ShortHash(sub) + ".json");
+
+    static string BaseCachePath(string sub) =>
+        Path.Combine(AccountsDir, "base_" + ShortHash(sub) + ".json");
 
     /// <summary>讀取本機快取過的所有 Google 帳號存檔（供排行榜離線／本機模式參考）。</summary>
     public static List<CloudSaveEnvelope> LoadAllLocalProfileCaches()
@@ -1966,6 +2287,48 @@ public sealed class GoogleAccountManager : MonoBehaviour
             json = PlayerPrefs.GetString(WebProfilePrefix + ShortHash(sub), "");
 #else
             string path = ProfileCachePath(sub);
+            if (!File.Exists(path)) return null;
+            json = File.ReadAllText(path, Encoding.UTF8);
+#endif
+            if (string.IsNullOrWhiteSpace(json)) return null;
+            return JsonConvert.DeserializeObject<CloudSaveEnvelope>(json);
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    void SaveLocalBaseCache(string sub, CloudSaveEnvelope envelope)
+    {
+        if (string.IsNullOrWhiteSpace(sub) || envelope == null) return;
+        try
+        {
+            string json = JsonConvert.SerializeObject(envelope);
+#if UNITY_WEBGL && !UNITY_EDITOR
+            PlayerPrefs.SetString(WebBasePrefix + ShortHash(sub), json);
+            PlayerPrefs.Save();
+#else
+            Directory.CreateDirectory(AccountsDir);
+            File.WriteAllText(BaseCachePath(sub), json, new UTF8Encoding(false));
+#endif
+        }
+        catch (Exception ex)
+        {
+            Debug.LogWarning("[GoogleAuth] 寫入本機同步基準快取失敗：" + ex.Message);
+        }
+    }
+
+    CloudSaveEnvelope LoadLocalBaseCache(string sub)
+    {
+        if (string.IsNullOrWhiteSpace(sub)) return null;
+        try
+        {
+            string json;
+#if UNITY_WEBGL && !UNITY_EDITOR
+            json = PlayerPrefs.GetString(WebBasePrefix + ShortHash(sub), "");
+#else
+            string path = BaseCachePath(sub);
             if (!File.Exists(path)) return null;
             json = File.ReadAllText(path, Encoding.UTF8);
 #endif

@@ -225,7 +225,7 @@ public class ChartSpec
     {
         float vt = F(p, "vt", 2f);
         float k = Mathf.Abs(F(p, "k", 0.5f));
-        float vmax = F(p, "vgs_max", vt > 0 ? vt * 3f : vt * 3f);
+        float vmax = F(p, "vgs_max", vt * 3f);
         if (Mathf.Approximately(vmax, vt)) vmax = vt + Mathf.Sign(vt == 0 ? 1 : vt) * 4f;
         var c = new Series { name = "E-MOSFET" };
         int n = 100;

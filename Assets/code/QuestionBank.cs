@@ -141,8 +141,6 @@ public static class QuestionBank
         return text.ToString();
     }
 
-    public static bool Has(string id) => Get(id) != null;
-
     public static IEnumerable<string> Ids => Map.Keys;
 
     /// <summary>已匯入的自訂題目名稱。</summary>

@@ -157,24 +157,6 @@ public static class CustomQuestionBankStore
             string.Equals(bank.name, name, StringComparison.CurrentCultureIgnoreCase));
     }
 
-    public static bool ImportHtml(string html, string fileName, string bankName, out string bankId, out int added, out int updated, out string error)
-    {
-        bankId = GetBankId(bankName);
-        added = updated = 0;
-        error = "";
-        try
-        {
-            List<QuestionBank.Question> imported = CustomQuestionHtmlParser.Parse(html, fileName, bankId, bankName);
-            return ImportQuestions(imported, bankName, out bankId, out added, out updated, out error);
-        }
-        catch (Exception e)
-        {
-            error = e.Message;
-            Debug.LogException(e);
-            return false;
-        }
-    }
-
     public static bool ImportQuestions(List<QuestionBank.Question> questions, string bankName,
         out string bankId, out int added, out int updated, out string error)
     {

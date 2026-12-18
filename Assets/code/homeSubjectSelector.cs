@@ -53,7 +53,7 @@ public sealed class homeSubjectSelector : MonoBehaviour, IJoyConBackHandler
     InputField nameInput;
     enum NameTarget { Nickname, QuestionBank }
     NameTarget nameTarget;
-    IMECompositionMode previousImeMode;
+    bool previousImeEnabled;
     List<QuestionBank.Question> pendingQuestions;
     string pendingFileName;
     string pendingImportFormat;
@@ -347,13 +347,12 @@ public sealed class homeSubjectSelector : MonoBehaviour, IJoyConBackHandler
             RefreshAccountSummary();
             UpdateButtonLabel();
         }
-        if (visible && FindObjectOfType<EventSystem>() == null)
-            new GameObject("EventSystem", typeof(EventSystem), typeof(StandaloneInputModule));
+        if (visible) GameInput.EnsureEventSystem();
     }
 
     void Update()
     {
-        if (IsJoyConBackAvailable && Input.GetKeyDown(KeyCode.Escape))
+        if (IsJoyConBackAvailable && GameInput.GetKeyDown(KeyCode.Escape))
             HandleJoyConBack();
     }
 
@@ -778,8 +777,8 @@ public sealed class homeSubjectSelector : MonoBehaviour, IJoyConBackHandler
         nameError.text = "";
         RefreshNameDialogState();
         if (accountManageButtonGO != null) accountManageButtonGO.SetActive(nickname);
-        previousImeMode = Input.imeCompositionMode;
-        Input.imeCompositionMode = IMECompositionMode.Auto;
+        previousImeEnabled = GameInput.ImeEnabled;
+        GameInput.SetImeEnabled(true);
         header.interactable = false;
         nameDialogGO.transform.SetAsLastSibling();
         nameDialogGO.SetActive(true);
@@ -918,7 +917,7 @@ public sealed class homeSubjectSelector : MonoBehaviour, IJoyConBackHandler
         nameDialogGO.SetActive(false);
         UpdateCanvasOrder();
         header.interactable = true;
-        Input.imeCompositionMode = previousImeMode;
+        GameInput.SetImeEnabled(previousImeEnabled);
         pendingQuestions = null;
         pendingFileName = null;
         pendingImportFormat = null;
@@ -941,6 +940,18 @@ public sealed class homeSubjectSelector : MonoBehaviour, IJoyConBackHandler
     {
         yield return new WaitForSeconds(4f);
         if (feedbackGO != null) feedbackGO.SetActive(false);
+    }
+
+    public static void ReloadFromPrefs(bool closeMenus = false)
+    {
+        if (instance == null) return;
+        if (closeMenus)
+        {
+            instance.CloseNameDialog();
+            instance.CloseDropdown();
+        }
+        instance.UpdateButtonLabel();
+        instance.RebuildChoiceMenu();
     }
 
     public static void ResetForPlayerDataClear()

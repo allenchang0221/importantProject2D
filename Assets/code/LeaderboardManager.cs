@@ -439,42 +439,104 @@ public sealed class LeaderboardManager : MonoBehaviour
 
         isUploading = true;
         string url = config.BuildPlayerUrl(current.playerId);
-        string payload = JsonConvert.SerializeObject(new
-        {
-            playerId = current.playerId,
-            nickname = current.nickname,
-            correctCount = current.correctCount,
-            answeredCount = current.answeredCount,
-            updatedUtcMs = current.updatedUtcMs,
-            accountLockOnly = false
-        });
+        string uploadError = null;
+        bool uploaded = false;
 
-        // PATCH 更新成績欄位，保留同一資料列內的 deviceLock，不中斷其他裝置的鎖定狀態。
-        byte[] body = Encoding.UTF8.GetBytes(payload);
-        using (var req = new UnityWebRequest(url, "PATCH"))
+        for (int attempt = 0; attempt < 3; attempt++)
         {
-            req.timeout = RequestTimeoutSeconds;
-            req.uploadHandler = new UploadHandlerRaw(body);
-            req.downloadHandler = new DownloadHandlerBuffer();
-            req.SetRequestHeader("Content-Type", "application/json; charset=UTF-8");
-            yield return req.SendWebRequest();
+            // 先讀取 Firebase 現有列與 ETag，進行單調合併後條件式寫入，避免多台裝置同時上傳時把高分蓋回低分或覆蓋 syncWriteLock。
+            string etag = null;
+            JObject existingRow = null;
+            using (var getReq = UnityWebRequest.Get(url))
+            {
+                getReq.timeout = RequestTimeoutSeconds;
+                getReq.SetRequestHeader("X-Firebase-ETag", "true");
+                yield return getReq.SendWebRequest();
 
-            if (req.result == UnityWebRequest.Result.Success)
-            {
-                lastUploadedSignature = signature;
-                hasPendingUpload = false;
-                if (!cleanedDeviceLocalInCloud)
-                    yield return DeleteLegacyLocalEntryCoroutine(config);
-                isUploading = false;
-                onComplete?.Invoke(null);
+                if (getReq.result != UnityWebRequest.Result.Success)
+                {
+                    uploadError = FormatHttpError("讀取個人雲端成績失敗", getReq);
+                    break;
+                }
+
+                etag = getReq.GetResponseHeader("ETag");
+                string existingText = getReq.downloadHandler != null ? getReq.downloadHandler.text : "";
+                if (!string.IsNullOrWhiteSpace(existingText) &&
+                    !string.Equals(existingText.Trim(), "null", StringComparison.OrdinalIgnoreCase))
+                {
+                    try { existingRow = JObject.Parse(existingText); }
+                    catch { existingRow = null; }
+                }
             }
-            else
+
+            int existingCorrect = existingRow != null ? Mathf.Max(0, existingRow["correctCount"]?.Value<int>() ?? 0) : 0;
+            int existingAnswered = existingRow != null ? Mathf.Max(existingCorrect, existingRow["answeredCount"]?.Value<int>() ?? existingCorrect) : 0;
+            long existingUpdated = existingRow != null ? (existingRow["updatedUtcMs"]?.Value<long>() ?? 0L) : 0L;
+            string existingNick = existingRow != null ? PlayerNickname.Normalize(existingRow["nickname"]?.ToString()) : "";
+            bool existingIsPlaceholder = existingRow != null && existingRow["accountLockOnly"]?.Value<bool>() == true;
+
+            int mergedCorrect = Mathf.Max(existingCorrect, current.correctCount);
+            int mergedAnswered = Mathf.Max(Mathf.Max(existingAnswered, current.answeredCount), mergedCorrect);
+            bool keepExistingNick = !existingIsPlaceholder &&
+                                    !string.IsNullOrWhiteSpace(existingNick) &&
+                                    existingNick != "未命名玩家" &&
+                                    existingNick != "登入中" &&
+                                    existingNick != "同步中" &&
+                                    existingUpdated > current.updatedUtcMs &&
+                                    existingCorrect > current.correctCount;
+            string mergedNick = keepExistingNick ? existingNick : current.nickname;
+            long mergedUpdated = Math.Max(existingUpdated, current.updatedUtcMs);
+
+            JObject nextRow = existingRow != null ? (JObject)existingRow.DeepClone() : new JObject();
+            nextRow["playerId"] = current.playerId;
+            nextRow["nickname"] = mergedNick;
+            nextRow["correctCount"] = mergedCorrect;
+            nextRow["answeredCount"] = mergedAnswered;
+            nextRow["updatedUtcMs"] = mergedUpdated;
+            nextRow["accountLockOnly"] = false;
+            nextRow.Remove("deviceLock");
+
+            byte[] body = Encoding.UTF8.GetBytes(nextRow.ToString(Formatting.None));
+            bool useConditionalPut = !string.IsNullOrWhiteSpace(etag);
+            using (var req = new UnityWebRequest(url, useConditionalPut ? UnityWebRequest.kHttpVerbPUT : "PATCH"))
             {
-                isUploading = false;
-                string err = FormatHttpError("上傳個人成績失敗", req);
-                Debug.LogWarning("[Leaderboard] " + err);
-                onComplete?.Invoke(err);
+                req.timeout = RequestTimeoutSeconds;
+                req.uploadHandler = new UploadHandlerRaw(body);
+                req.downloadHandler = new DownloadHandlerBuffer();
+                req.SetRequestHeader("Content-Type", "application/json; charset=UTF-8");
+                if (useConditionalPut)
+                    req.SetRequestHeader("If-Match", etag);
+                yield return req.SendWebRequest();
+
+                if (req.responseCode == 412 && attempt < 2)
+                    continue;
+
+                if (req.result == UnityWebRequest.Result.Success)
+                {
+                    uploaded = true;
+                    break;
+                }
+
+                uploadError = FormatHttpError("上傳個人成績失敗", req);
+                break;
             }
+        }
+
+        if (uploaded)
+        {
+            lastUploadedSignature = signature;
+            hasPendingUpload = false;
+            if (!cleanedDeviceLocalInCloud)
+                yield return DeleteLegacyLocalEntryCoroutine(config);
+            isUploading = false;
+            onComplete?.Invoke(null);
+        }
+        else
+        {
+            isUploading = false;
+            string err = string.IsNullOrWhiteSpace(uploadError) ? "上傳個人成績時發生同步衝突，將於稍後重試。" : uploadError;
+            Debug.LogWarning("[Leaderboard] " + err);
+            onComplete?.Invoke(err);
         }
     }
 

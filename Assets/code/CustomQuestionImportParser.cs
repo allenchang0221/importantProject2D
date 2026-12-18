@@ -6,7 +6,6 @@ using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Xml;
-using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 
 public sealed class CustomQuestionImportResult
@@ -587,19 +586,7 @@ public static class CustomQuestionImportParser
             if (valid && correct >= 0 && correct < 4 && options[correct] != null && options.Take(2).All(s => !string.IsNullOrWhiteSpace(s)))
                 result.Add(NewQuestion(stem, options, correct, source));
         }
-        if (result.Count == 0)
-        {
-            MatchCollection marks = Regex.Matches(clean, @"(?im)^\s*(?:答案|正解)\s*(\d+)\s*[:：.、]\s*([A-D])\s*$");
-            foreach (Match mark in marks)
-                if (int.TryParse(mark.Groups[1].Value, out int n)) key[n] = mark.Groups[2].Value[0] - 'A';
-        }
         return result;
-    }
-
-    static List<QuestionBank.Question> ParseGiftAndPlainDispatch(string text, string source)
-    {
-        var parsed = ParseAiken(text, source);
-        return parsed.Count > 0 ? parsed : ParsePrintedText(text, source);
     }
 
     static string ExtractPdfText(byte[] bytes)

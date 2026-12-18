@@ -1,10 +1,6 @@
 using System;
 using System.Collections;
 using System.Globalization;
-#if UNITY_EDITOR || UNITY_STANDALONE
-using System.IO;
-using System.Net;
-#endif
 using System.Text;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
@@ -12,35 +8,39 @@ using UnityEngine;
 using UnityEngine.Networking;
 
 /// <summary>
-/// Firebase lease stored alongside the existing leaderboard player row, so no new database rules are required.
+/// 多裝置雲端存檔寫入協調鎖（非登入獨佔鎖）。
+/// - 同一 Google 帳號可同時在任意多台裝置登入與遊玩。
+/// - 僅在進行 Google Drive「讀取 → 三方合併 → 寫回」的 1~2 秒期間短暫取得寫入互斥權（TTL 15 秒），
+///   防止兩台裝置同時 PATCH 覆蓋彼此變更；若 Firebase 未設定或暫時離線則安全退回 Drive 版本驗證。
 /// </summary>
 public static class GoogleAccountDeviceLock
 {
-    public const long LeaseDurationMilliseconds = 90000L;
-    public const float RenewalIntervalSeconds = 20f;
-    const int RequestTimeoutSeconds = 12;
-    const int SyncReleaseTimeoutMs = 1500;
+    public const long WriteLockDurationMilliseconds = 15000L;
+    const int RequestTimeoutSeconds = 8;
+    const int MaxAcquireAttempts = 12;
+    const float BusyRetryDelaySeconds = 0.35f;
     const long TicksToUnixMsOffset = 62135596800000L;
     const long MaxReasonableUnixMs = 10000000000000L;
     const string DeviceIdPrefsKey = "google_auth_device_lock_device_v1";
-    const string LeaseFieldName = "deviceLock";
+    const string WriteLockFieldName = "syncWriteLock";
+    const string LegacyLeaseFieldName = "deviceLock";
     const string LockOnlyFieldName = "accountLockOnly";
 
     [Serializable]
-    sealed class Lease
+    sealed class WriteLease
     {
         public string deviceId;
-        public string sessionId;
+        public string token;
         public long expiresUtcMs;
     }
 
-    public sealed class Result
+    public sealed class WriteLockResult
     {
-        public bool success;
-        public bool lockLost;
+        public bool acquired;
+        public bool busy;
+        public bool unavailable;
+        public string token;
         public string error;
-        public long expiresUtcMs;
-        public long leaseRemainingMs;
     }
 
     sealed class Snapshot
@@ -50,7 +50,7 @@ public static class GoogleAccountDeviceLock
         public string etag;
         public long nowUtcMs;
         public JObject playerEntry;
-        public Lease lease;
+        public WriteLease lease;
     }
 
     public static long UtcNowMilliseconds() => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
@@ -65,44 +65,67 @@ public static class GoogleAccountDeviceLock
         return id;
     }
 
-    public static IEnumerator Acquire(string googleSub, string deviceId, string sessionId, Action<Result> onComplete)
+    /// <summary>
+    /// 取得短暫的雲端同步寫入互斥鎖（僅用於序列化 Drive 合併寫入，不限制多裝置同時登入）。
+    /// </summary>
+    public static IEnumerator AcquireSyncWriteLock(string googleSub, string deviceId, Action<WriteLockResult> onComplete)
     {
         string playerId = LeaderboardManager.BuildGooglePlayerId(googleSub);
         string url = BuildUrl(playerId, out string configError);
         if (string.IsNullOrEmpty(url))
         {
-            onComplete?.Invoke(Failure(configError));
+            onComplete?.Invoke(new WriteLockResult { acquired = false, unavailable = true, error = configError });
             yield break;
         }
 
-        for (int attempt = 0; attempt < 4; attempt++)
+        string token = Guid.NewGuid().ToString("N");
+
+        for (int attempt = 0; attempt < MaxAcquireAttempts; attempt++)
         {
             Snapshot snapshot = null;
             yield return Read(url, value => snapshot = value);
             if (snapshot == null || !snapshot.success)
             {
-                onComplete?.Invoke(Failure(snapshot != null ? snapshot.error : "無法確認此帳號的裝置登入狀態。"));
+                onComplete?.Invoke(new WriteLockResult
+                {
+                    acquired = false,
+                    unavailable = true,
+                    error = snapshot != null ? snapshot.error : "無法連線至同步協調服務。"
+                });
                 yield break;
             }
 
             long now = snapshot.nowUtcMs;
             if (snapshot.lease != null && snapshot.lease.expiresUtcMs > now &&
-                !string.Equals(snapshot.lease.deviceId, deviceId, StringComparison.Ordinal))
+                !string.Equals(snapshot.lease.token, token, StringComparison.Ordinal))
             {
-                onComplete?.Invoke(Failure("此 Google 帳號目前已在其他裝置登入，請先在該裝置登出後再試。"));
+                // 另一台裝置正在寫入 Drive，短暫等待後重試即可無衝突輪流合併。
+                if (attempt + 1 < MaxAcquireAttempts)
+                {
+                    yield return new WaitForSecondsRealtime(BusyRetryDelaySeconds);
+                    continue;
+                }
+                onComplete?.Invoke(new WriteLockResult
+                {
+                    acquired = false,
+                    busy = true,
+                    error = "其他裝置正在同步存檔，請稍候自動重試。"
+                });
                 yield break;
             }
 
-            Lease next = new Lease
+            var next = new WriteLease
             {
-                deviceId = deviceId,
-                sessionId = sessionId,
-                expiresUtcMs = now + LeaseDurationMilliseconds
+                deviceId = deviceId ?? "",
+                token = token,
+                expiresUtcMs = now + WriteLockDurationMilliseconds
             };
             JObject row = snapshot.playerEntry != null
                 ? NormalizeRowTimestamps((JObject)snapshot.playerEntry.DeepClone())
                 : CreateLockOnlyPlayerRow(playerId, now);
-            row[LeaseFieldName] = JObject.FromObject(next);
+            row.Remove(LegacyLeaseFieldName);
+            row[WriteLockFieldName] = JObject.FromObject(next);
+
             long statusCode = 0;
             string error = null;
             yield return ConditionalWrite(url, snapshot.etag, row.ToString(Formatting.None), false,
@@ -110,201 +133,62 @@ public static class GoogleAccountDeviceLock
 
             if (statusCode >= 200 && statusCode < 300)
             {
-                onComplete?.Invoke(new Result
-                {
-                    success = true,
-                    expiresUtcMs = next.expiresUtcMs,
-                    leaseRemainingMs = LeaseDurationMilliseconds
-                });
+                onComplete?.Invoke(new WriteLockResult { acquired = true, token = token });
                 yield break;
             }
-            if (statusCode == 412) continue;
-            onComplete?.Invoke(Failure(error ?? "無法建立帳號裝置登入鎖，請確認網路與 Firebase 權限。"));
+            if (statusCode == 412)
+            {
+                yield return new WaitForSecondsRealtime(0.15f);
+                continue;
+            }
+
+            onComplete?.Invoke(new WriteLockResult
+            {
+                acquired = false,
+                unavailable = true,
+                error = error ?? "同步寫入鎖暫時不可用。"
+            });
             yield break;
         }
 
-        onComplete?.Invoke(Failure("此帳號的裝置登入狀態剛有變更，請稍後再試。"));
+        onComplete?.Invoke(new WriteLockResult
+        {
+            acquired = false,
+            busy = true,
+            error = "其他裝置正在同步存檔，將於稍後重試。"
+        });
     }
 
-    public static IEnumerator Renew(string googleSub, string deviceId, string sessionId, Action<Result> onComplete)
+    public static IEnumerator ReleaseSyncWriteLock(string googleSub, string token)
     {
+        if (string.IsNullOrWhiteSpace(googleSub) || string.IsNullOrWhiteSpace(token)) yield break;
         string playerId = LeaderboardManager.BuildGooglePlayerId(googleSub);
-        string url = BuildUrl(playerId, out string configError);
-        if (string.IsNullOrEmpty(url))
-        {
-            onComplete?.Invoke(Failure(configError));
-            yield break;
-        }
+        string url = BuildUrl(playerId, out _);
+        if (string.IsNullOrEmpty(url)) yield break;
 
         for (int attempt = 0; attempt < 3; attempt++)
         {
             Snapshot snapshot = null;
             yield return Read(url, value => snapshot = value);
-            if (snapshot == null || !snapshot.success)
-            {
-                onComplete?.Invoke(Failure(snapshot != null ? snapshot.error : "無法更新帳號裝置登入鎖。"));
+            if (snapshot == null || !snapshot.success || snapshot.playerEntry == null) yield break;
+            if (snapshot.lease == null || !string.Equals(snapshot.lease.token, token, StringComparison.Ordinal))
                 yield break;
-            }
-
-            if (snapshot.lease == null ||
-                !string.Equals(snapshot.lease.deviceId, deviceId, StringComparison.Ordinal) ||
-                !string.Equals(snapshot.lease.sessionId, sessionId, StringComparison.Ordinal))
-            {
-                onComplete?.Invoke(new Result
-                {
-                    success = false,
-                    lockLost = true,
-                    error = "此帳號的裝置登入權已轉移至其他裝置或已解除。"
-                });
-                yield break;
-            }
-
-            Lease next = new Lease
-            {
-                deviceId = deviceId,
-                sessionId = sessionId,
-                expiresUtcMs = snapshot.nowUtcMs + LeaseDurationMilliseconds
-            };
-            JObject row = NormalizeRowTimestamps((JObject)snapshot.playerEntry.DeepClone());
-            row[LeaseFieldName] = JObject.FromObject(next);
-            long statusCode = 0;
-            string error = null;
-            yield return ConditionalWrite(url, snapshot.etag, row.ToString(Formatting.None), false,
-                (code, message) => { statusCode = code; error = message; });
-
-            if (statusCode >= 200 && statusCode < 300)
-            {
-                onComplete?.Invoke(new Result
-                {
-                    success = true,
-                    expiresUtcMs = next.expiresUtcMs,
-                    leaseRemainingMs = LeaseDurationMilliseconds
-                });
-                yield break;
-            }
-            if (statusCode == 412) continue;
-            onComplete?.Invoke(Failure(error ?? "無法更新帳號裝置登入鎖。"));
-            yield break;
-        }
-
-        onComplete?.Invoke(Failure("帳號裝置登入鎖更新時發生衝突。"));
-    }
-
-    public static IEnumerator Release(string googleSub, string deviceId, string sessionId, Action<Result> onComplete)
-    {
-        string playerId = LeaderboardManager.BuildGooglePlayerId(googleSub);
-        string url = BuildUrl(playerId, out string configError);
-        if (string.IsNullOrEmpty(url))
-        {
-            onComplete?.Invoke(Failure(configError));
-            yield break;
-        }
-
-        for (int attempt = 0; attempt < 3; attempt++)
-        {
-            Snapshot snapshot = null;
-            yield return Read(url, value => snapshot = value);
-            if (snapshot == null || !snapshot.success)
-            {
-                onComplete?.Invoke(Failure(snapshot != null ? snapshot.error : "無法解除帳號裝置登入鎖。"));
-                yield break;
-            }
-
-            if (snapshot.lease == null ||
-                !string.Equals(snapshot.lease.deviceId, deviceId, StringComparison.Ordinal) ||
-                !string.Equals(snapshot.lease.sessionId, sessionId, StringComparison.Ordinal))
-            {
-                onComplete?.Invoke(new Result { success = true });
-                yield break;
-            }
 
             bool deletePlaceholder = snapshot.playerEntry[LockOnlyFieldName]?.Value<bool>() == true;
             JObject row = NormalizeRowTimestamps((JObject)snapshot.playerEntry.DeepClone());
-            row.Remove(LeaseFieldName);
+            row.Remove(WriteLockFieldName);
+            row.Remove(LegacyLeaseFieldName);
+
             long statusCode = 0;
-            string error = null;
             yield return ConditionalWrite(url, snapshot.etag,
                 deletePlaceholder ? null : row.ToString(Formatting.None), deletePlaceholder,
-                (code, message) => { statusCode = code; error = message; });
-            if (statusCode >= 200 && statusCode < 300)
-            {
-                onComplete?.Invoke(new Result { success = true });
-                yield break;
-            }
+                (code, _) => statusCode = code);
+
+            if (statusCode >= 200 && statusCode < 300) yield break;
             if (statusCode == 412) continue;
-            onComplete?.Invoke(Failure(error ?? "無法解除帳號裝置登入鎖。"));
             yield break;
         }
-
-        onComplete?.Invoke(Failure("帳號裝置登入鎖已由另一個工作階段更新。"));
     }
-
-#if UNITY_EDITOR || UNITY_STANDALONE
-    /// <summary>
-    /// 供 Unity Editor 停止播放或桌面版強制結束時做短逾時同步釋放，避免其他裝置多等 90 秒。
-    /// </summary>
-    public static void ReleaseSyncBestEffort(string googleSub, string deviceId, string sessionId)
-    {
-        if (string.IsNullOrWhiteSpace(googleSub) || string.IsNullOrWhiteSpace(deviceId) || string.IsNullOrWhiteSpace(sessionId))
-            return;
-
-        string playerId = LeaderboardManager.BuildGooglePlayerId(googleSub);
-        string url = BuildUrl(playerId, out _);
-        if (string.IsNullOrEmpty(url)) return;
-
-        try
-        {
-            string etag;
-            string body;
-            var getReq = (HttpWebRequest)WebRequest.Create(url);
-            getReq.Method = "GET";
-            getReq.Timeout = SyncReleaseTimeoutMs;
-            getReq.ReadWriteTimeout = SyncReleaseTimeoutMs;
-            getReq.Headers.Add("X-Firebase-ETag", "true");
-            using (var res = (HttpWebResponse)getReq.GetResponse())
-            {
-                etag = res.Headers["ETag"];
-                using (var reader = new StreamReader(res.GetResponseStream(), Encoding.UTF8))
-                    body = reader.ReadToEnd();
-            }
-
-            if (string.IsNullOrWhiteSpace(etag) || string.IsNullOrWhiteSpace(body) ||
-                string.Equals(body.Trim(), "null", StringComparison.OrdinalIgnoreCase))
-                return;
-
-            JObject row = JObject.Parse(body);
-            JToken leaseToken = row[LeaseFieldName];
-            if (leaseToken == null || leaseToken.Type == JTokenType.Null) return;
-            Lease lease = leaseToken.ToObject<Lease>();
-            if (lease == null ||
-                !string.Equals(lease.deviceId, deviceId, StringComparison.Ordinal) ||
-                !string.Equals(lease.sessionId, sessionId, StringComparison.Ordinal))
-                return;
-
-            bool deletePlaceholder = row[LockOnlyFieldName]?.Value<bool>() == true;
-            var writeReq = (HttpWebRequest)WebRequest.Create(url);
-            writeReq.Method = deletePlaceholder ? "DELETE" : "PUT";
-            writeReq.Timeout = SyncReleaseTimeoutMs;
-            writeReq.ReadWriteTimeout = SyncReleaseTimeoutMs;
-            writeReq.Headers.Add("If-Match", etag);
-            if (!deletePlaceholder)
-            {
-                row = NormalizeRowTimestamps(row);
-                row.Remove(LeaseFieldName);
-                byte[] payload = Encoding.UTF8.GetBytes(row.ToString(Formatting.None));
-                writeReq.ContentType = "application/json; charset=UTF-8";
-                writeReq.ContentLength = payload.Length;
-                using (Stream stream = writeReq.GetRequestStream())
-                    stream.Write(payload, 0, payload.Length);
-            }
-            using (writeReq.GetResponse()) { }
-        }
-        catch
-        {
-            // 最佳努力釋放失敗時由 90 秒租約自動到期接手。
-        }
-    }
-#endif
 
     static IEnumerator Read(string url, Action<Snapshot> onComplete)
     {
@@ -316,58 +200,38 @@ public static class GoogleAccountDeviceLock
 
             if (req.result != UnityWebRequest.Result.Success)
             {
-                onComplete?.Invoke(new Snapshot { success = false, error = FormatError("讀取帳號裝置登入狀態失敗", req) });
+                onComplete?.Invoke(new Snapshot { success = false, error = FormatError("讀取同步狀態失敗", req) });
                 yield break;
             }
 
             string etag = req.GetResponseHeader("ETag");
             if (string.IsNullOrWhiteSpace(etag))
             {
-                onComplete?.Invoke(new Snapshot { success = false, error = "Firebase 未提供條件式寫入所需的 ETag，無法安全確認裝置登入狀態。" });
+                onComplete?.Invoke(new Snapshot { success = false, error = "Firebase 未提供 ETag。" });
                 yield break;
             }
 
             long nowUtcMs = ResolveNowUtcMs(req.GetResponseHeader("Date"));
             JObject row = null;
-            Lease lease = null;
+            WriteLease lease = null;
             string body = req.downloadHandler != null ? req.downloadHandler.text : "";
             if (!string.IsNullOrWhiteSpace(body) && !string.Equals(body.Trim(), "null", StringComparison.OrdinalIgnoreCase))
             {
-                bool hasLeaseToken = false;
                 try
                 {
                     row = JObject.Parse(body);
-                    JToken leaseToken = row[LeaseFieldName];
-                    hasLeaseToken = leaseToken != null && leaseToken.Type != JTokenType.Null;
-                    if (hasLeaseToken)
-                        lease = leaseToken.ToObject<Lease>();
-                }
-                catch (Exception)
-                {
-                    onComplete?.Invoke(new Snapshot { success = false, error = "Firebase 中的排行榜帳號資料格式無效。" });
-                    yield break;
-                }
-                if (row == null || string.IsNullOrWhiteSpace(row["playerId"]?.ToString()) ||
-                    string.IsNullOrWhiteSpace(row["nickname"]?.ToString()) || row["correctCount"] == null ||
-                    row["answeredCount"] == null || row["updatedUtcMs"] == null)
-                {
-                    onComplete?.Invoke(new Snapshot { success = false, error = "Firebase 中的排行榜帳號資料不完整，無法安全建立裝置登入鎖。" });
-                    yield break;
-                }
-                if (hasLeaseToken && lease == null)
-                {
-                    onComplete?.Invoke(new Snapshot { success = false, error = "Firebase 中的帳號裝置登入資料格式無效。" });
-                    yield break;
-                }
-                if (lease != null)
-                {
-                    lease.expiresUtcMs = NormalizeTimestampMs(lease.expiresUtcMs);
-                    if (string.IsNullOrWhiteSpace(lease.deviceId) ||
-                        string.IsNullOrWhiteSpace(lease.sessionId) || lease.expiresUtcMs <= 0)
+                    JToken leaseToken = row[WriteLockFieldName];
+                    if (leaseToken != null && leaseToken.Type == JTokenType.Object)
                     {
-                        onComplete?.Invoke(new Snapshot { success = false, error = "Firebase 中的帳號裝置登入資料不完整。" });
-                        yield break;
+                        lease = leaseToken.ToObject<WriteLease>();
+                        if (lease != null)
+                            lease.expiresUtcMs = NormalizeTimestampMs(lease.expiresUtcMs);
                     }
+                }
+                catch
+                {
+                    onComplete?.Invoke(new Snapshot { success = false, error = "同步狀態資料格式無效。" });
+                    yield break;
                 }
             }
 
@@ -404,7 +268,7 @@ public static class GoogleAccountDeviceLock
             }
             if (req.result != UnityWebRequest.Result.Success)
             {
-                onComplete?.Invoke(req.responseCode, FormatError(delete ? "解除帳號裝置登入鎖失敗" : "建立帳號裝置登入鎖失敗", req));
+                onComplete?.Invoke(req.responseCode, FormatError("更新同步鎖失敗", req));
                 yield break;
             }
             onComplete?.Invoke(req.responseCode, null);
@@ -416,7 +280,7 @@ public static class GoogleAccountDeviceLock
         return new JObject
         {
             ["playerId"] = playerId,
-            ["nickname"] = "登入中",
+            ["nickname"] = "同步中",
             ["correctCount"] = 0,
             ["answeredCount"] = 0,
             ["updatedUtcMs"] = now,
@@ -438,7 +302,6 @@ public static class GoogleAccountDeviceLock
 
     static long NormalizeTimestampMs(long value)
     {
-        // 相容舊版以 DateTime.UtcNow.Ticks / TicksPerMillisecond 寫入的時間戳，避免換算成 2000 年後永久鎖定。
         if (value > MaxReasonableUnixMs)
             return value - TicksToUnixMsOffset;
         return value;
@@ -462,27 +325,20 @@ public static class GoogleAccountDeviceLock
         string reason = null;
         if (config == null || !config.IsConfigured(out reason))
         {
-            error = "尚未設定 Firebase Realtime Database，無法確認同一帳號是否已在其他裝置登入。";
-            if (!string.IsNullOrWhiteSpace(reason)) error += " " + reason;
+            error = reason;
             return null;
         }
         if (string.IsNullOrWhiteSpace(playerId))
         {
-            error = "缺少 Google 帳號識別碼，無法建立裝置登入鎖。";
+            error = "缺少 Google 帳號識別碼。";
             return null;
         }
         return config.BuildPlayerUrl(playerId);
     }
 
-    static Result Failure(string error) => new Result { success = false, error = error };
-
     static string FormatError(string prefix, UnityWebRequest req)
     {
-        string suffix = req.responseCode == 401 || req.responseCode == 403
-            ? "Firebase 權限不足，請確認排行榜玩家資料路徑的讀寫安全性規則。"
-            : req.responseCode == 404
-                ? "找不到 Firebase Realtime Database，請確認資料庫網址。"
-                : !string.IsNullOrWhiteSpace(req.error) ? req.error : "HTTP " + req.responseCode;
-        return prefix + "。" + suffix;
+        string suffix = !string.IsNullOrWhiteSpace(req.error) ? req.error : "HTTP " + req.responseCode;
+        return prefix + "：" + suffix;
     }
 }

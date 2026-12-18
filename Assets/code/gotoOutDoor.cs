@@ -94,7 +94,7 @@ public class gotoOutDoor : MonoBehaviour
             buttonRT.position = p;
         }
 
-        if (Input.GetKeyDown(hotkey)) Teleport();
+        if (GameInput.GetKeyDown(hotkey)) Teleport();
 
         if (teleportLabel != null)
         {
@@ -247,8 +247,7 @@ public class gotoOutDoor : MonoBehaviour
         scaler.referenceResolution = new Vector2(1920, 1080);
         scaler.screenMatchMode = CanvasScaler.ScreenMatchMode.Expand;   // 任何螢幕比例都完整顯示
         canvasGO.AddComponent<GraphicRaycaster>();
-        if (FindObjectOfType<EventSystem>() == null)
-            new GameObject("EventSystem", typeof(EventSystem), typeof(StandaloneInputModule));
+        GameInput.EnsureEventSystem();
 
         Color bg = new Color(0.28f, 0.17f, 0.095f, 0.96f);
         Color accent = new Color(0.82f, 0.51f, 0.24f, 1f);

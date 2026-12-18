@@ -239,8 +239,7 @@ public class saveCode : MonoBehaviour, IJoyConBackHandler
         canvasGO.SetActive(visible);
         if (openButtonGO != null) openButtonGO.SetActive(false);
         if (restoreButtonGO != null) restoreButtonGO.SetActive(false);
-        if (visible && FindObjectOfType<EventSystem>() == null)
-            new GameObject("EventSystem", typeof(EventSystem), typeof(StandaloneInputModule));
+        if (visible) GameInput.EnsureEventSystem();
     }
 
     void Update()
@@ -251,9 +250,9 @@ public class saveCode : MonoBehaviour, IJoyConBackHandler
             SceneManager.LoadScene(SceneManager.GetActiveScene().name);   // 重新載入，讓所有畫面顯示還原後的紀錄
             return;
         }
-        if (canvasGO.activeSelf && restorePanelGO.activeSelf && Input.GetKeyDown(KeyCode.Escape)) CloseRestore();
+        if (canvasGO.activeSelf && restorePanelGO.activeSelf && GameInput.GetKeyDown(KeyCode.Escape)) CloseRestore();
         if (!canvasGO.activeSelf || !panelGO.activeSelf) return;
-        if (Input.GetKeyDown(KeyCode.Escape)) ClosePanel();
+        if (GameInput.GetKeyDown(KeyCode.Escape)) ClosePanel();
         if (copiedUntil > 0f && Time.unscaledTime > copiedUntil)
         {
             copiedUntil = 0f;

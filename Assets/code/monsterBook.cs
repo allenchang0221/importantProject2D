@@ -140,8 +140,7 @@ public class monsterBook : MonoBehaviour, IJoyConBackHandler
         ClosePanel();
         bool visible = visibleScenes.Contains(scene.name);
         canvasGO.SetActive(visible);
-        if (visible && FindObjectOfType<EventSystem>() == null)
-            new GameObject("EventSystem", typeof(EventSystem), typeof(StandaloneInputModule));
+        if (visible) GameInput.EnsureEventSystem();
     }
 
     void Update()
@@ -151,17 +150,17 @@ public class monsterBook : MonoBehaviour, IJoyConBackHandler
         {
             if (studyGuard.IsBlocked || Time.frameCount == stampStartFrame) return;
             stampElapsed += Time.unscaledDeltaTime;
-            if (stampElapsed >= StampInterval || Input.GetKeyDown(KeyCode.Escape)) AdvanceStamp();
+            if (stampElapsed >= StampInterval || GameInput.GetKeyDown(KeyCode.Escape)) AdvanceStamp();
             else AnimateStamp();
             return;
         }
-        if (Input.GetKeyDown(KeyCode.Escape))
+        if (GameInput.GetKeyDown(KeyCode.Escape))
         {
             if (previewGO.activeSelf) previewGO.SetActive(false);
             else ClosePanel();
         }
-        if (Input.GetKeyDown(KeyCode.LeftArrow) && prevBtn.gameObject.activeSelf) ChangeSpread(-1);
-        if (Input.GetKeyDown(KeyCode.RightArrow) && nextBtn.gameObject.activeSelf) ChangeSpread(1);
+        if (GameInput.GetKeyDown(KeyCode.LeftArrow) && prevBtn.gameObject.activeSelf) ChangeSpread(-1);
+        if (GameInput.GetKeyDown(KeyCode.RightArrow) && nextBtn.gameObject.activeSelf) ChangeSpread(1);
     }
 
     public void OpenPanel()

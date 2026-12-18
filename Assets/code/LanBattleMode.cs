@@ -217,8 +217,8 @@ public sealed class LanBattleMode : MonoBehaviour, IJoyConBackHandler
     void Update()
     {
         if (battleZoomOverlay != null && battleZoomOverlay.activeSelf &&
-            (Input.GetKeyDown(KeyCode.Escape) || Input.GetKeyDown(KeyCode.Return) ||
-             Input.GetKeyDown(KeyCode.KeypadEnter) || Input.GetKeyDown(KeyCode.Space)))
+            (GameInput.GetKeyDown(KeyCode.Escape) || GameInput.GetKeyDown(KeyCode.Return) ||
+             GameInput.GetKeyDown(KeyCode.KeypadEnter) || GameInput.GetKeyDown(KeyCode.Space)))
             CloseBattleZoom();
 
         if (discovery != null)
@@ -560,7 +560,7 @@ public sealed class LanBattleMode : MonoBehaviour, IJoyConBackHandler
 
     void UpdateSubjectMenu()
     {
-        if (Input.GetKeyDown(KeyCode.Escape))
+        if (GameInput.GetKeyDown(KeyCode.Escape))
         {
             SetSubjectMenu(false);
             return;

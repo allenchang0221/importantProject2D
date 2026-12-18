@@ -73,8 +73,7 @@ public class JoyConPicker : MonoBehaviour, IJoyConBackHandler
         bool visible = scene.name == StartScene;
         if (canvasGO != null) canvasGO.SetActive(visible);
         if (dialogGO != null && !visible) dialogGO.SetActive(false);
-        if (visible && FindObjectOfType<EventSystem>() == null)
-            new GameObject("EventSystem", typeof(EventSystem), typeof(StandaloneInputModule));
+        if (visible) GameInput.EnsureEventSystem();
     }
 
     void BuildUI()

@@ -274,14 +274,13 @@ public class questionHistory : MonoBehaviour, IJoyConBackHandler
         ClosePanel();
         bool visible = visibleScenes.Contains(scene.name);
         canvasGO.SetActive(visible);
-        if (visible && FindObjectOfType<EventSystem>() == null)
-            new GameObject("EventSystem", typeof(EventSystem), typeof(StandaloneInputModule));
+        if (visible) GameInput.EnsureEventSystem();
     }
 
     void Update()
     {
         if (!canvasGO.activeSelf || !panelGO.activeSelf) return;
-        if (Input.GetKeyDown(KeyCode.Escape))
+        if (GameInput.GetKeyDown(KeyCode.Escape))
         {
             if (detailZoomGO != null && detailZoomGO.activeSelf) CloseDetailZoom();
             else if (detailGO.activeSelf) CloseDetail();

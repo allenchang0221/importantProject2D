@@ -29,22 +29,22 @@ public class PlayerController : MonoBehaviour
         float x = 0;
         float y = 0;
 
-        if (Input.GetKey(KeyCode.LeftArrow))
+        if (GameInput.GetKey(KeyCode.LeftArrow))
         {
             x = -1;
         }
 
-        if (Input.GetKey(KeyCode.RightArrow))
+        if (GameInput.GetKey(KeyCode.RightArrow))
         {
             x = 1;
         }
 
-        if (Input.GetKey(KeyCode.UpArrow))
+        if (GameInput.GetKey(KeyCode.UpArrow))
         {
             y = 1;
         }
 
-        if (Input.GetKey(KeyCode.DownArrow))
+        if (GameInput.GetKey(KeyCode.DownArrow))
         {
             y = -1;
         }

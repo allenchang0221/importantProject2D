@@ -41,7 +41,7 @@ public class playerControl : MonoBehaviour
         Debug.Log(playerPos);
         rigidbody2D = GetComponent<Rigidbody2D>();
         animator = GetComponent<Animator>();
-        Input.imeCompositionMode = IMECompositionMode.Off;
+        GameInput.SetImeEnabled(false);
         // 用 Resources 讀對話（手機 / 打包後也讀得到）
         TextAsset dialogAsset = Resources.Load<TextAsset>("beginDialog");
         string dialogText = dialogAsset != null ? dialogAsset.text : File.ReadAllText(Path.Combine(Application.dataPath, "Resources/beginDialog.txt"));
@@ -107,7 +107,7 @@ public class playerControl : MonoBehaviour
             {
                 controlNPC.transform.localScale = Vector3.one;
             }
-            if (subStringIdx - 1 > data[idx % data.Length].Length && (dialogAuto || Input.GetMouseButtonUp(0)))
+            if (subStringIdx - 1 > data[idx % data.Length].Length && (dialogAuto || GameInput.PrimaryPointerReleasedThisFrame))
             {
                 idx++;
                 subStringIdx = 0;
@@ -130,19 +130,19 @@ public class playerControl : MonoBehaviour
                 movementVelocity = joy * 4f;
                 animator.speed = Mathf.Clamp(joy.magnitude, 0.4f, 1f);
             }
-            else if (Input.GetKey(KeyCode.W))
+            else if (GameInput.GetKey(KeyCode.W))
             {
                 movementVelocity = Vector2.up * 4f;
             }
-            else if (Input.GetKey(KeyCode.A))
+            else if (GameInput.GetKey(KeyCode.A))
             {
                 movementVelocity = Vector2.left * 4f;
             }
-            else if (Input.GetKey(KeyCode.S))
+            else if (GameInput.GetKey(KeyCode.S))
             {
                 movementVelocity = Vector2.down * 4f;
             }
-            else if (Input.GetKey(KeyCode.D))
+            else if (GameInput.GetKey(KeyCode.D))
             {
                 movementVelocity = Vector2.right * 4f;
             }

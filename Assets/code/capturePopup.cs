@@ -52,8 +52,7 @@ public class capturePopup : MonoBehaviour, IJoyConBackHandler
         scaler.referenceResolution = new Vector2(1920, 1080);
         scaler.screenMatchMode = CanvasScaler.ScreenMatchMode.Expand;   // 任何螢幕比例都完整顯示
         gameObject.AddComponent<GraphicRaycaster>();
-        if (FindObjectOfType<EventSystem>() == null)
-            new GameObject("EventSystem", typeof(EventSystem), typeof(StandaloneInputModule));
+        GameInput.EnsureEventSystem();
 
         // 遮罩（點任何地方關閉）
         var dim = NewUI("dim", transform);
@@ -147,7 +146,7 @@ public class capturePopup : MonoBehaviour, IJoyConBackHandler
             float p = Mathf.Clamp01(t / 0.35f);
             float s = p < 1f ? Mathf.LerpUnclamped(0.3f, 1f, 1f - Mathf.Pow(1f - p, 3f) * Mathf.Cos(p * 6f)) : 1f;
             card.localScale = Vector3.one * s;
-            if (t > 0.4f && (Input.anyKeyDown && !Input.GetMouseButtonDown(0))) Close();
+            if (t > 0.4f && GameInput.AnyKeyboardKeyDown) Close();
         }
         // 外框呼吸光
         float a = 0.55f + 0.45f * Mathf.Sin(t * 4f);

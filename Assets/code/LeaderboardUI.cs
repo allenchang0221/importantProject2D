@@ -138,8 +138,7 @@ public sealed class LeaderboardUI : MonoBehaviour, IJoyConBackHandler
 
         if (!inHome) return;
 
-        if (FindObjectOfType<EventSystem>() == null)
-            new GameObject("EventSystem", typeof(EventSystem), typeof(StandaloneInputModule));
+        GameInput.EnsureEventSystem();
 
         GameObject pillarObj = GameObject.Find(PillarName) ?? GameObject.Find(FallbackPillarName);
         GameObject playerObj = GameObject.Find("player");
@@ -157,7 +156,7 @@ public sealed class LeaderboardUI : MonoBehaviour, IJoyConBackHandler
 
         if (panelGO != null && panelGO.activeSelf)
         {
-            if (Input.GetKeyDown(KeyCode.Escape))
+            if (GameInput.GetKeyDown(KeyCode.Escape))
                 ClosePanel();
             return;
         }
@@ -201,7 +200,7 @@ public sealed class LeaderboardUI : MonoBehaviour, IJoyConBackHandler
         if (pillarButtonGO.activeSelf != showButton) pillarButtonGO.SetActive(showButton);
         if (pillarHintGO.activeSelf != showHint) pillarHintGO.SetActive(showHint);
 
-        if (showButton && (Input.GetKeyDown(KeyCode.E) || Input.GetKeyDown(KeyCode.Return)))
+        if (showButton && (GameInput.GetKeyDown(KeyCode.E) || GameInput.GetKeyDown(KeyCode.Return)))
         {
             OpenPanel();
             return;
