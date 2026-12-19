@@ -16,6 +16,7 @@ using Newtonsoft.Json.Linq;
 using UnityEngine;
 using UnityEngine.Networking;
 using UnityEngine.SceneManagement;
+using UnityEngine.Scripting;
 
 /// <summary>
 /// 跨平台 Google 帳號登入與 Google Drive AppData 自動雲端存檔管理員。
@@ -91,6 +92,7 @@ public sealed class GoogleAccountManager : MonoBehaviour
         "lan_battle_nickname",
         "monster_dex",
         "question_history",
+        questionHistory.CorrectCountsSaveKey,
         questionHistory.TotalCorrectSaveKey,
         questionHistory.TotalAnsweredSaveKey,
         "backpack_monsters",
@@ -168,6 +170,7 @@ public sealed class GoogleAccountManager : MonoBehaviour
     string pendingRedirectUri;
     string pendingClientId;
     string pendingClientSecret;
+    bool androidPkceFallbackAttempted;
 
     // 電腦版 / Editor 迴圈監聽器
 #if UNITY_EDITOR || UNITY_STANDALONE
@@ -596,7 +599,8 @@ public sealed class GoogleAccountManager : MonoBehaviour
             }
         }
 
-        if (userInfoNetworkOk && !string.Equals(verifiedSub, startupSub, StringComparison.Ordinal))
+        if (userInfoNetworkOk && !string.IsNullOrWhiteSpace(verifiedSub) &&
+            !string.Equals(verifiedSub, startupSub, StringComparison.Ordinal))
         {
             isStartingUp = false;
             session = null;
@@ -652,6 +656,7 @@ public sealed class GoogleAccountManager : MonoBehaviour
         }
 
         ClearQueuedCallbacks();
+        androidPkceFallbackAttempted = false;
         isSigningIn = true;
         errorMessage = "";
         statusMessage = "正在開啟 Google 登入畫面…";
@@ -662,7 +667,10 @@ public sealed class GoogleAccountManager : MonoBehaviour
         GoogleAuthStartWebGL(gameObject.name, nameof(OnWebAuthToken), nameof(OnMobileAuthError),
             config.webClientId, OAuthScopes, forceAccountChooser ? "select_account consent" : "consent");
 #elif UNITY_ANDROID && !UNITY_EDITOR
-        StartAndroidCredentialSignIn(config.webClientId);
+        if (!string.IsNullOrWhiteSpace(config.webClientId))
+            StartAndroidCredentialSignIn(config.webClientId);
+        else
+            StartMobilePkceAuth(config.androidClientId, isIos: false, forceAccountChooser);
 #elif UNITY_IOS && !UNITY_EDITOR
         StartMobilePkceAuth(config.iosClientId, isIos: true, forceAccountChooser);
 #else
@@ -797,6 +805,7 @@ public sealed class GoogleAccountManager : MonoBehaviour
     string androidRefreshPayload;
     bool androidRefreshFinished;
 
+    [Preserve]
     public void OnAndroidCredential(string payload)
     {
         if (!isSigningIn) return;
@@ -810,17 +819,27 @@ public sealed class GoogleAccountManager : MonoBehaviour
                 HandleAuthFailure("Google 登入資料不完整。");
                 return;
             }
-            StartCoroutine(CompleteSignInWithTokenCoroutine(token, "", 3600, json["scope"]?.ToString(), email));
+            StartCoroutine(CompleteSignInWithTokenCoroutine(
+                token,
+                "",
+                3600,
+                json["scope"]?.ToString(),
+                email,
+                json["id_token"]?.ToString(),
+                json["name"]?.ToString(),
+                json["picture"]?.ToString()));
         }
         catch (Exception) { HandleAuthFailure("無法解析 Google 登入資料。"); }
     }
 
+    [Preserve]
     public void OnAndroidRefresh(string payload)
     {
         androidRefreshPayload = payload;
         androidRefreshFinished = true;
     }
 
+    [Preserve]
     public void OnAndroidRefreshError(string message)
     {
         if (!androidRefreshFinished && message == "drive_permission_required")
@@ -906,20 +925,43 @@ public sealed class GoogleAccountManager : MonoBehaviour
     }
 
     // UnitySendMessage 回呼（Android / iOS）
+    [Preserve]
     public void OnMobileAuthRedirect(string redirectUrl)
     {
         HandleRedirectCallbackUrl(redirectUrl);
     }
 
     // UnitySendMessage 回呼（Android / iOS / WebGL）
+    [Preserve]
     public void OnMobileAuthError(string message)
     {
         if (!isSigningIn) return;
+        const string FallbackPrefix = "fallback_pkce:";
+        if (!string.IsNullOrEmpty(message) && message.StartsWith(FallbackPrefix, StringComparison.Ordinal))
+        {
+            string detail = message.Substring(FallbackPrefix.Length).Trim();
+#if UNITY_ANDROID && !UNITY_EDITOR
+            GoogleAuthConfig config = GoogleAuthConfig.Load();
+            if (!androidPkceFallbackAttempted && config != null && !string.IsNullOrWhiteSpace(config.androidClientId))
+            {
+                androidPkceFallbackAttempted = true;
+                Debug.LogWarning("[GoogleAuth] Android 原生登入退回瀏覽器 OAuth：" + detail);
+                statusMessage = "正在改用瀏覽器進行 Google 登入…";
+                errorMessage = "";
+                NotifyStateChanged();
+                StartMobilePkceAuth(config.androidClientId, isIos: false, forceAccountChooser: true);
+                return;
+            }
+#endif
+            HandleAuthFailure(string.IsNullOrWhiteSpace(detail) ? "Google 登入失敗，請重試。" : detail);
+            return;
+        }
         if (message == "drive_permission_required") message = DrivePermissionHint;
         HandleAuthFailure(string.IsNullOrWhiteSpace(message) ? "Google 登入已取消或失敗。" : message);
     }
 
     // UnitySendMessage 回呼（WebGL GIS）
+    [Preserve]
     public void OnWebAuthToken(string tokenJson)
     {
         if (!isSigningIn) return;
@@ -1045,7 +1087,8 @@ public sealed class GoogleAccountManager : MonoBehaviour
     }
 
     IEnumerator CompleteSignInWithTokenCoroutine(string accessToken, string refreshToken, int expiresInSeconds,
-        string grantedScopes, string expectedEmail = null)
+        string grantedScopes, string expectedEmail = null,
+        string fallbackIdToken = null, string fallbackName = null, string fallbackPicture = null)
     {
         if (!isSigningIn) yield break;
         // 僅接受 Google 實際核准的範圍，未授權前不切換帳號或讀寫存檔。
@@ -1072,42 +1115,62 @@ public sealed class GoogleAccountManager : MonoBehaviour
         NotifyStateChanged();
 
         string sub = null, email = null, googleName = null, picture = null;
+        string userInfoError = null;
         using (var req = UnityWebRequest.Get(UserInfoEndpoint))
         {
             req.timeout = 15;
             req.SetRequestHeader("Authorization", "Bearer " + accessToken);
             yield return req.SendWebRequest();
 
-            if (req.result != UnityWebRequest.Result.Success)
+            if (req.result == UnityWebRequest.Result.Success)
             {
-                HandleAuthFailure("取得 Google 使用者資料失敗：" + req.error);
-                yield break;
+                try
+                {
+                    JObject info = JObject.Parse(req.downloadHandler.text);
+                    sub = info["sub"]?.ToString();
+                    email = info["email"]?.ToString() ?? "";
+                    googleName = info["name"]?.ToString() ?? "";
+                    picture = info["picture"]?.ToString() ?? "";
+                }
+                catch (Exception ex)
+                {
+                    userInfoError = "解析 Google 使用者資料失敗：" + ex.Message;
+                }
             }
-
-            try
+            else
             {
-                JObject info = JObject.Parse(req.downloadHandler.text);
-                sub = info["sub"]?.ToString();
-                email = info["email"]?.ToString() ?? "";
-                googleName = info["name"]?.ToString() ?? "";
-                picture = info["picture"]?.ToString() ?? "";
-            }
-            catch (Exception ex)
-            {
-                HandleAuthFailure("解析 Google 使用者資料失敗：" + ex.Message);
-                yield break;
+                userInfoError = "取得 Google 使用者資料失敗：" + req.error;
             }
         }
 
+        // 若 Android 原生登入已提供驗證過的 ID Token，當 userinfo 缺少欄位或遭舊授權範圍阻擋時可直接補齊身分資訊。
+        if (!string.IsNullOrWhiteSpace(fallbackIdToken) &&
+            (string.IsNullOrWhiteSpace(sub) || string.IsNullOrWhiteSpace(email)))
+        {
+            if (TryExtractClaimsFromIdToken(fallbackIdToken, out string idSub, out string idEmail, out string idName, out string idPicture))
+            {
+                if (string.IsNullOrWhiteSpace(sub)) sub = idSub;
+                if (string.IsNullOrWhiteSpace(email)) email = idEmail;
+                if (string.IsNullOrWhiteSpace(googleName)) googleName = idName;
+                if (string.IsNullOrWhiteSpace(picture)) picture = idPicture;
+            }
+        }
+        if (string.IsNullOrWhiteSpace(googleName) && !string.IsNullOrWhiteSpace(fallbackName))
+            googleName = fallbackName;
+        if (string.IsNullOrWhiteSpace(picture) && !string.IsNullOrWhiteSpace(fallbackPicture))
+            picture = fallbackPicture;
+        if (string.IsNullOrWhiteSpace(email) && !string.IsNullOrWhiteSpace(expectedEmail))
+            email = expectedEmail;
+
         if (!isSigningIn) yield break;
+        if (string.IsNullOrWhiteSpace(sub))
+        {
+            HandleAuthFailure(!string.IsNullOrWhiteSpace(userInfoError) ? userInfoError : "無法取得 Google 帳號識別碼（sub）。");
+            yield break;
+        }
         if (!string.IsNullOrEmpty(expectedEmail) && !string.Equals(email, expectedEmail, StringComparison.OrdinalIgnoreCase))
         {
             HandleAuthFailure("Google 授權帳號與所選帳號不一致，請重新登入。");
-            yield break;
-        }
-        if (string.IsNullOrWhiteSpace(sub))
-        {
-            HandleAuthFailure("無法取得 Google 帳號識別碼（sub）。");
             yield break;
         }
 
@@ -1915,8 +1978,13 @@ public sealed class GoogleAccountManager : MonoBehaviour
     IEnumerator ForceRefreshAccessTokenCoroutine(Action<bool> onResult)
     {
 #if UNITY_ANDROID && !UNITY_EDITOR
-        yield return RefreshAndroidAccessToken(onResult);
-        yield break;
+        // 若是透過 Android 原生 Credential Manager 登入（無 refresh_token），由 Play Services 靜默刷新；
+        // 若是透過瀏覽器 PKCE 登入（有 refresh_token），走下方標準 OAuth refresh_token 流程。
+        if (HasLocalSession && string.IsNullOrWhiteSpace(session.refreshToken))
+        {
+            yield return RefreshAndroidAccessToken(onResult);
+            yield break;
+        }
 #endif
         if (!HasLocalSession || string.IsNullOrWhiteSpace(session.refreshToken))
         {
@@ -2080,6 +2148,8 @@ public sealed class GoogleAccountManager : MonoBehaviour
             PlayerPrefs.SetString("question_subject", legacySubj);
             PlayerPrefs.SetString("monster_dex", d.dex ?? "");
             PlayerPrefs.SetString("question_history", d.history ?? "");
+            if (!preserveActiveGameplayState)
+                PlayerPrefs.DeleteKey(questionHistory.CorrectCountsSaveKey);
             questionHistory.CountFromHistoryString(d.history ?? "", out int historyCorrect, out int historyAnswered);
             int restoredCorrect = Mathf.Max(Mathf.Max(0, d.totalCorrect), historyCorrect);
             int restoredAnswered = Mathf.Max(Mathf.Max(0, d.totalAnswered), Mathf.Max(historyAnswered, restoredCorrect));
@@ -2453,6 +2523,33 @@ public sealed class GoogleAccountManager : MonoBehaviour
     static string Base64UrlEncode(byte[] data)
     {
         return Convert.ToBase64String(data).Replace('+', '-').Replace('/', '_').TrimEnd('=');
+    }
+
+    static bool TryExtractClaimsFromIdToken(string jwt, out string sub, out string email, out string name, out string picture)
+    {
+        sub = email = name = picture = "";
+        if (string.IsNullOrWhiteSpace(jwt)) return false;
+        try
+        {
+            string[] parts = jwt.Split('.');
+            if (parts.Length < 2) return false;
+            string payload = parts[1].Replace('-', '+').Replace('_', '/');
+            int mod = payload.Length % 4;
+            if (mod == 2) payload += "==";
+            else if (mod == 3) payload += "=";
+            else if (mod != 0) return false;
+            string json = Encoding.UTF8.GetString(Convert.FromBase64String(payload));
+            JObject obj = JObject.Parse(json);
+            sub = obj["sub"]?.ToString() ?? "";
+            email = obj["email"]?.ToString() ?? "";
+            name = obj["name"]?.ToString() ?? "";
+            picture = obj["picture"]?.ToString() ?? "";
+            return !string.IsNullOrWhiteSpace(sub);
+        }
+        catch
+        {
+            return false;
+        }
     }
 
     static string ShortHash(string value)

@@ -9,6 +9,7 @@ using UnityEngine.UI;
 public class JoyConPicker : MonoBehaviour, IJoyConBackHandler
 {
     const string StartScene = "start";
+    const bool ShowPickerButton = false;
     static readonly Color PanelColor = new Color(0.30f, 0.19f, 0.11f, 1f);
     static readonly Color Accent = new Color(0.66f, 0.32f, 0.18f, 1f);
     static readonly Color AccentSub = new Color(0.43f, 0.28f, 0.16f, 1f);
@@ -70,10 +71,11 @@ public class JoyConPicker : MonoBehaviour, IJoyConBackHandler
 
     void OnSceneLoaded(Scene scene, LoadSceneMode mode)
     {
-        bool visible = scene.name == StartScene;
+        bool isStartScene = scene.name == StartScene;
+        bool visible = ShowPickerButton && isStartScene;
         if (canvasGO != null) canvasGO.SetActive(visible);
         if (dialogGO != null && !visible) dialogGO.SetActive(false);
-        if (visible) GameInput.EnsureEventSystem();
+        if (isStartScene) GameInput.EnsureEventSystem();
     }
 
     void BuildUI()

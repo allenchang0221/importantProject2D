@@ -99,6 +99,7 @@ public class saveCode : MonoBehaviour, IJoyConBackHandler
         }
         PlayerPrefs.SetString(KeyDex, d.dex ?? "");
         PlayerPrefs.SetString(KeyHistory, d.history ?? "");
+        PlayerPrefs.DeleteKey(questionHistory.CorrectCountsSaveKey);
         questionHistory.CountFromHistoryString(d.history ?? "", out int historyCorrect, out int historyAnswered);
         int restoredCorrect = Mathf.Max(Mathf.Max(0, d.totalCorrect), historyCorrect);
         int restoredAnswered = Mathf.Max(Mathf.Max(0, d.totalAnswered), Mathf.Max(historyAnswered, restoredCorrect));

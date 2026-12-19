@@ -164,7 +164,9 @@ public sealed class statueAdvisor : MonoBehaviour
             else incorrect++;
 
             QuestionBank.Question question = QuestionBank.Get(record.question);
-            string stem = question != null ? question.stem : record.question;
+            string stem = !string.IsNullOrWhiteSpace(record.questionText)
+                ? record.questionText
+                : question != null ? question.stem : record.question;
             stem = Regex.Replace(stem ?? "", "<[^>]+>", " ").Trim();
             if (stem.Length > 180) stem = stem.Substring(0, 180) + "…";
 

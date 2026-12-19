@@ -163,7 +163,7 @@ public sealed class GoogleAuthConfig
 #if UNITY_EDITOR || UNITY_STANDALONE
         return desktopClientId;
 #elif UNITY_ANDROID
-        return webClientId;
+        return !string.IsNullOrWhiteSpace(androidClientId) ? androidClientId : webClientId;
 #elif UNITY_IOS
         return iosClientId;
 #elif UNITY_WEBGL
@@ -184,6 +184,15 @@ public sealed class GoogleAuthConfig
 
     public bool IsConfiguredForCurrentPlatform(out string reason)
     {
+#if UNITY_ANDROID && !UNITY_EDITOR
+        if (!string.IsNullOrWhiteSpace(webClientId) || !string.IsNullOrWhiteSpace(androidClientId))
+        {
+            reason = "";
+            return true;
+        }
+        reason = "尚未設定 Android 或網頁應用程式 Google OAuth Client ID，請先完成 Google 登入設定並重新打包。";
+        return false;
+#else
         string clientId = GetActiveClientId();
         if (!string.IsNullOrWhiteSpace(clientId))
         {
@@ -193,8 +202,6 @@ public sealed class GoogleAuthConfig
 
 #if UNITY_EDITOR || UNITY_STANDALONE
         reason = "尚未設定電腦版 Google OAuth Client ID。\n請在 Unity 選單開啟 Tools > Google 登入 > 設定與教學 完成設定。";
-#elif UNITY_ANDROID
-        reason = "尚未設定 Google 網頁應用程式 Client ID，請先完成 Google 登入設定並重新打包。";
 #elif UNITY_IOS
         reason = "尚未設定 iOS Google OAuth Client ID，請先完成 Google 登入設定並重新打包。";
 #elif UNITY_WEBGL
@@ -203,6 +210,7 @@ public sealed class GoogleAuthConfig
         reason = "尚未設定此平台的 Google OAuth Client ID。";
 #endif
         return false;
+#endif
     }
 
     /// <summary>

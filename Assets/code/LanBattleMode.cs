@@ -19,6 +19,7 @@ public sealed class LanBattleMode : MonoBehaviour, IJoyConBackHandler
     const string StatueName = "LanBattleStatue";
     const string AdviceStatueName = "PF Props - Statue 01";
     const int DefaultMatchSeconds = 60;
+    const float WrongAnswerPenaltySeconds = 3f;
     const int NetworkPort = 45831;
     enum QuizMode { Timed, Questions }
     const float InteractionDistance = 2.6f;
@@ -34,6 +35,13 @@ public sealed class LanBattleMode : MonoBehaviour, IJoyConBackHandler
     static readonly Color PanelColor = new Color32(56, 37, 25, 250);
     static readonly Color AccentColor = new Color32(224, 166, 84, 255);
     static readonly Color TextColor = new Color32(255, 238, 203, 255);
+    static readonly Color ActionButtonColor = new Color32(114, 70, 43, 255);
+    static readonly Color DefaultAnswerColor = new Color32(77, 51, 31, 255);
+    static readonly Color SelectedAnswerColor = new Color32(168, 82, 46, 255);
+    static readonly Color CorrectAnswerColor = new Color32(78, 132, 66, 255);
+    static readonly Color WrongAnswerColor = new Color32(168, 56, 48, 255);
+    static readonly Color WrongPenaltyButtonColor = new Color32(138, 48, 42, 255);
+    static readonly Color WrongPenaltyTextColor = new Color32(255, 148, 126, 255);
 
     Transform battleStatue;
     Transform countStatue;
@@ -77,6 +85,8 @@ public sealed class LanBattleMode : MonoBehaviour, IJoyConBackHandler
     Text resultText;
     Text selectionText;
     Button submitAnswerButton;
+    Image submitAnswerBackground;
+    Text submitAnswerLabel;
     Image[] answerButtonBackgrounds;
     RawImage questionImage;
     TMPro.TextMeshProUGUI questionBody;
@@ -116,6 +126,9 @@ public sealed class LanBattleMode : MonoBehaviour, IJoyConBackHandler
     string LimitSummary => IsCountMatch ? $"每人作答 {questionLimit} 題" : $"{matchDurationSeconds / 60} 分鐘";
     string currentQuestionName;
     bool currentQuestionRecorded;
+    bool wrongPenaltyActive;
+    bool finishAfterWrongPenalty;
+    float wrongPenaltyEndAt;
 
     [Serializable]
     sealed class RoomSettings
@@ -237,6 +250,7 @@ public sealed class LanBattleMode : MonoBehaviour, IJoyConBackHandler
         if (SceneManager.GetActiveScene().name == HomeScene) UpdateStatuePrompt();
         ProcessNetworkMessages();
         if (battlePlaying && !IsCountMatch) UpdateBattleClock();
+        if (battlePlaying && wrongPenaltyActive) UpdateWrongAnswerPenalty();
     }
 
     void BuildUI()
@@ -669,7 +683,7 @@ public sealed class LanBattleMode : MonoBehaviour, IJoyConBackHandler
         {
             limitInput.characterLimit = 2;
             if (placeholder != null) placeholder.text = "1–60";
-            limitHint.text = "可設定 1 到 60 分鐘，時間到時答對較多者獲勝。";
+            limitHint.text = "可設定 1 到 60 分鐘，時間到時答對較多者獲勝；答錯需等待 3 秒懲罰。";
             return;
         }
 
@@ -688,7 +702,7 @@ public sealed class LanBattleMode : MonoBehaviour, IJoyConBackHandler
             }
             limitInput.characterLimit = maxDigits;
             if (placeholder != null) placeholder.text = $"1–{selectedCount}";
-            limitHint.text = $"可設定 1 到 {selectedCount} 題，不限時間，雙方答滿後比較答對題數。";
+            limitHint.text = $"可設定 1 到 {selectedCount} 題，不限時間，雙方答滿後比較答對題數；答錯需等待 3 秒懲罰。";
         }
         else
         {
@@ -786,6 +800,8 @@ public sealed class LanBattleMode : MonoBehaviour, IJoyConBackHandler
                 () => SelectAnswer(answer));
         }
         submitAnswerButton = MakeButton(card, "送出答案", new Vector2(440f, -365f), new Vector2(770f, 64f), SubmitSelectedAnswer);
+        submitAnswerBackground = submitAnswerButton.GetComponent<Image>();
+        submitAnswerLabel = submitAnswerButton.GetComponentInChildren<Text>();
         submitAnswerButton.interactable = false;
         selectionText = NewText(card, "請選擇一個答案", 22, TextAnchor.MiddleCenter, TextColor);
         Place(selectionText.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(440f, -305f), new Vector2(770f, 38f));
@@ -948,7 +964,7 @@ public sealed class LanBattleMode : MonoBehaviour, IJoyConBackHandler
         if (index < 0 || index >= answerOptionImages.Length) return;
         Texture2D texture = answerOptionImages[index].texture as Texture2D;
         if (texture == null) return;
-        SelectAnswer((char)('A' + index));
+        if (!wrongPenaltyActive) SelectAnswer((char)('A' + index));
         OpenBattleZoom(texture);
     }
 
@@ -1340,7 +1356,9 @@ public sealed class LanBattleMode : MonoBehaviour, IJoyConBackHandler
                     {
                         battlePlaying = false;
                         localFinished = true;
+                        ClearWrongPenaltyState();
                         submitAnswerButton.interactable = false;
+                        selectionText.text = "";
                         foreach (Button button in answerButtons) button.interactable = false;
                         battleStatusText.text = "連線中斷";
                         resultText.text = "本場已中止，請按「離開對戰」後重新連線。";
@@ -1427,6 +1445,7 @@ public sealed class LanBattleMode : MonoBehaviour, IJoyConBackHandler
         currentZoomTexture = null;
         currentQuestionName = null;
         currentQuestionRecorded = false;
+        ClearWrongPenaltyState();
         CloseBattleZoom();
         questionImage.texture = null;
         questionImage.gameObject.SetActive(false);
@@ -1502,25 +1521,25 @@ public sealed class LanBattleMode : MonoBehaviour, IJoyConBackHandler
 
     void SelectAnswer(char answer)
     {
-        if (!battlePlaying || localFinished || answer < 'A' || answer > 'D') return;
+        if (!battlePlaying || localFinished || wrongPenaltyActive || answer < 'A' || answer > 'D') return;
         selectedAnswer = answer;
         for (int i = 0; i < answerButtons.Length; i++)
             answerButtonBackgrounds[i].color = answer == (char)('A' + i)
-                ? new Color32(168, 82, 46, 255)
-                : new Color32(77, 51, 31, 255);
+                ? SelectedAnswerColor
+                : DefaultAnswerColor;
         selectionText.text = "你的答案：" + answer;
         submitAnswerButton.interactable = true;
     }
 
     void SubmitSelectedAnswer()
     {
-        if (selectedAnswer < 'A' || selectedAnswer > 'D') return;
+        if (wrongPenaltyActive || selectedAnswer < 'A' || selectedAnswer > 'D') return;
         SubmitAnswer(selectedAnswer);
     }
 
     void SubmitAnswer(char answer)
     {
-        if (!battlePlaying || localFinished || questionPool == null || questionPool.Count == 0) return;
+        if (!battlePlaying || localFinished || wrongPenaltyActive || questionPool == null || questionPool.Count == 0) return;
         if (!IsCountMatch && Time.unscaledTime >= endAt)
         {
             FinishBattle();
@@ -1529,23 +1548,87 @@ public sealed class LanBattleMode : MonoBehaviour, IJoyConBackHandler
         bool correct = currentAnswer == answer;
         RecordCurrentQuestion(answer);
         if (correct) localScore++;
-        resultText.text = correct ? "答對！" : "答錯";
         RefreshScoreText();
         LanBattleTransport.SendScore(localScore);
+        bool reachedQuestionLimit = false;
         if (IsCountMatch)
         {
             // 每次送出都算一題，最後一題送出後不再載入新題。
             answersSubmitted++;
             ShowAnswerProgress();
-            if (answersSubmitted >= questionLimit)
-            {
-                FinishBattle();
-                return;
-            }
+            reachedQuestionLimit = answersSubmitted >= questionLimit;
             // 兩端使用相同亂數種子和排序，每次都排除已答題目。
             questionPool.Remove(currentQuestionName);
         }
+        if (!correct)
+        {
+            StartWrongAnswerPenalty(answer, reachedQuestionLimit);
+            return;
+        }
+        if (reachedQuestionLimit)
+        {
+            FinishBattle();
+            return;
+        }
         LoadNextQuestion();
+    }
+
+    void StartWrongAnswerPenalty(char chosenAnswer, bool finishAfter)
+    {
+        wrongPenaltyActive = true;
+        finishAfterWrongPenalty = finishAfter;
+        wrongPenaltyEndAt = Time.unscaledTime + WrongAnswerPenaltySeconds;
+        selectedAnswer = '\0';
+
+        for (int i = 0; i < answerButtons.Length; i++)
+        {
+            char option = (char)('A' + i);
+            answerButtons[i].interactable = false;
+            if (option == currentAnswer) answerButtonBackgrounds[i].color = CorrectAnswerColor;
+            else if (option == chosenAnswer) answerButtonBackgrounds[i].color = WrongAnswerColor;
+            else answerButtonBackgrounds[i].color = DefaultAnswerColor;
+        }
+        submitAnswerButton.interactable = false;
+        if (submitAnswerBackground != null) submitAnswerBackground.color = WrongPenaltyButtonColor;
+        if (selectionText != null)
+        {
+            selectionText.color = WrongPenaltyTextColor;
+            selectionText.text = $"答錯！正確答案：{currentAnswer}　懲罰等待中，不得跳過";
+        }
+        if (EventSystem.current != null) EventSystem.current.SetSelectedGameObject(null);
+        UpdateWrongPenaltyButtonLabel(WrongAnswerPenaltySeconds);
+    }
+
+    void UpdateWrongAnswerPenalty()
+    {
+        float remain = wrongPenaltyEndAt - Time.unscaledTime;
+        if (remain > 0f)
+        {
+            UpdateWrongPenaltyButtonLabel(remain);
+            return;
+        }
+
+        bool shouldFinish = finishAfterWrongPenalty;
+        ClearWrongPenaltyState();
+        if (!battlePlaying || localFinished) return;
+        if (shouldFinish) FinishBattle();
+        else LoadNextQuestion();
+    }
+
+    void UpdateWrongPenaltyButtonLabel(float remain)
+    {
+        if (submitAnswerLabel != null)
+            submitAnswerLabel.text = $"答錯懲罰　等待 {Mathf.Max(0.1f, remain):0.0} 秒";
+    }
+
+    void ClearWrongPenaltyState()
+    {
+        wrongPenaltyActive = false;
+        finishAfterWrongPenalty = false;
+        wrongPenaltyEndAt = 0f;
+        if (submitAnswerLabel != null) submitAnswerLabel.text = "送出答案";
+        if (submitAnswerBackground != null) submitAnswerBackground.color = ActionButtonColor;
+        if (selectionText != null) selectionText.color = TextColor;
     }
 
     void ShowAnswerProgress()
@@ -1567,6 +1650,7 @@ public sealed class LanBattleMode : MonoBehaviour, IJoyConBackHandler
         RecordCurrentQuestion('Z');
         battlePlaying = false;
         localFinished = true;
+        ClearWrongPenaltyState();
         submitAnswerButton.interactable = false;
         selectionText.text = "";
         foreach (Button button in answerButtons) button.interactable = false;
@@ -1610,6 +1694,11 @@ public sealed class LanBattleMode : MonoBehaviour, IJoyConBackHandler
         battlePlaying = false;
         localFinished = true;
         resultShown = true;
+        ClearWrongPenaltyState();
+        submitAnswerButton.interactable = false;
+        selectionText.text = "";
+        foreach (Button button in answerButtons) button.interactable = false;
+        foreach (Button button in answerOptionZoomButtons) button.interactable = false;
         string outcome = localScore > remoteScore ? "你獲勝！"
             : localScore < remoteScore ? "對手獲勝。" : "平手。";
         resultText.text = outcome + "　" + localNickname + " " + localScore + " 題　／　" + opponentNickname + " " + remoteScore + " 題";

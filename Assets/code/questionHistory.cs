@@ -23,6 +23,8 @@ public class questionHistory : MonoBehaviour, IJoyConBackHandler
     const string SaveKey = "question_history";
     public const string TotalCorrectSaveKey = "question_total_correct";
     public const string TotalAnsweredSaveKey = "question_total_answered";
+    public const string CorrectCountsSaveKey = "question_correct_counts";
+    public const int MasteryCorrectCount = 2;
     const int MaxRecords = 500;
 
     public static event Action StatsChanged;
@@ -38,11 +40,13 @@ public class questionHistory : MonoBehaviour, IJoyConBackHandler
         public DateTime time;
         public string questionText; // 連機自訂題目在離開房間後仍可查看
         public string figureUrl;
+        public bool corrected;    // 此次答對是否訂正了先前的錯題
         public bool IsCorrect => answer == correct;
         public bool Answered => answer != 'Z';
     }
 
     static List<Record> records;
+    static Dictionary<string, int> cachedCorrectCounts;
     static int cachedTotalCorrect = -1;
     static int cachedTotalAnswered = -1;
     static List<Record> Records
@@ -63,12 +67,107 @@ public class questionHistory : MonoBehaviour, IJoyConBackHandler
                     {
                         question = f[0], answer = f[1][0], correct = f[2][0], time = new DateTime(ticks),
                         questionText = f.Length > 4 ? DecodeOptionalField(f[4]) : "",
-                        figureUrl = f.Length > 5 ? DecodeOptionalField(f[5]) : ""
+                        figureUrl = f.Length > 5 ? DecodeOptionalField(f[5]) : "",
+                        corrected = f.Length > 6 && f[6] == "1"
                     });
                 }
             }
             return records;
         }
+    }
+
+    static void EnsureCorrectCountsLoaded()
+    {
+        if (cachedCorrectCounts != null) return;
+        cachedCorrectCounts = new Dictionary<string, int>(StringComparer.Ordinal);
+        string saved = PlayerPrefs.GetString(CorrectCountsSaveKey, "");
+        if (!string.IsNullOrEmpty(saved))
+        {
+            foreach (string line in saved.Split(new[] { '\n' }, StringSplitOptions.RemoveEmptyEntries))
+            {
+                int tab = line.LastIndexOf('\t');
+                if (tab <= 0 || tab + 1 >= line.Length) continue;
+                string id = line.Substring(0, tab);
+                if (int.TryParse(line.Substring(tab + 1), NumberStyles.Integer, CultureInfo.InvariantCulture, out int count) && count > 0)
+                    cachedCorrectCounts[id] = count;
+            }
+        }
+
+        var fromHistory = new Dictionary<string, int>(StringComparer.Ordinal);
+        foreach (Record r in Records)
+        {
+            if (r == null || string.IsNullOrEmpty(r.question) || !r.IsCorrect) continue;
+            fromHistory.TryGetValue(r.question, out int cur);
+            fromHistory[r.question] = cur + 1;
+        }
+        foreach (KeyValuePair<string, int> kv in fromHistory)
+        {
+            cachedCorrectCounts.TryGetValue(kv.Key, out int existing);
+            if (kv.Value > existing) cachedCorrectCounts[kv.Key] = kv.Value;
+        }
+    }
+
+    /// <summary>該題累計答對次數（不受最近 500 筆紀錄上限影響）。</summary>
+    public static int GetCorrectCount(string questionId)
+    {
+        if (string.IsNullOrEmpty(questionId)) return 0;
+        EnsureCorrectCountsLoaded();
+        return cachedCorrectCounts.TryGetValue(questionId, out int count) ? count : 0;
+    }
+
+    /// <summary>是否已答對達指定次數（預設兩次），出題時不再出現。</summary>
+    public static bool IsMastered(string questionId)
+    {
+        return GetCorrectCount(questionId) >= MasteryCorrectCount;
+    }
+
+    /// <summary>該題最近一次作答是否尚未訂正（曾答錯／未作答且之後尚未答對）。</summary>
+    public static bool HasUncorrectedWrong(string questionId)
+    {
+        if (string.IsNullOrEmpty(questionId)) return false;
+        List<Record> list = Records;
+        for (int i = 0; i < list.Count; i++)
+        {
+            Record r = list[i];
+            if (r == null || !string.Equals(r.question, questionId, StringComparison.Ordinal)) continue;
+            return !r.IsCorrect;
+        }
+        return false;
+    }
+
+    static bool[] ComputeCorrectedFlags(List<Record> list)
+    {
+        var flags = new bool[list.Count];
+        var pendingWrong = new Dictionary<string, List<int>>(StringComparer.Ordinal);
+        for (int i = list.Count - 1; i >= 0; i--)
+        {
+            Record r = list[i];
+            if (r == null || string.IsNullOrEmpty(r.question)) continue;
+            if (!r.IsCorrect)
+            {
+                if (!pendingWrong.TryGetValue(r.question, out List<int> indices))
+                {
+                    indices = new List<int>();
+                    pendingWrong[r.question] = indices;
+                }
+                indices.Add(i);
+            }
+            else
+            {
+                if (pendingWrong.TryGetValue(r.question, out List<int> indices) && indices.Count > 0)
+                {
+                    flags[i] = true;
+                    for (int j = 0; j < indices.Count; j++)
+                        flags[indices[j]] = true;
+                    indices.Clear();
+                }
+                else if (r.corrected)
+                {
+                    flags[i] = true;
+                }
+            }
+        }
+        return flags;
     }
 
     static void EnsureLifetimeTotalsLoaded()
@@ -126,10 +225,19 @@ public class questionHistory : MonoBehaviour, IJoyConBackHandler
     public static void ReloadFromPrefs()
     {
         records = null;
+        cachedCorrectCounts = null;
         cachedTotalCorrect = -1;
         cachedTotalAnswered = -1;
         explanationCache.Clear();
         StatsChanged?.Invoke();
+        RefreshIfOpen();
+    }
+
+    /// <summary>題庫改名或刪除時，若做題紀錄視窗正開啟則同步更新顯示名稱。</summary>
+    internal static void RefreshIfOpen()
+    {
+        if (instance != null && instance.panelGO != null && instance.panelGO.activeSelf)
+            instance.RebuildList();
     }
 
     /// <summary>快取同一題的 AI 解析，讓做題紀錄重複檢視時不必再次請求。</summary>
@@ -150,30 +258,96 @@ public class questionHistory : MonoBehaviour, IJoyConBackHandler
         return Records.Take(Mathf.Max(0, count)).ToList();
     }
 
-    /// <summary>記錄一次作答。最新的放最前面；連機自訂題可附上離房後保留的文字與圖片網址。</summary>
-    public static void Add(string question, char answer, char correct, string questionText = null, string figureUrl = null)
+    /// <summary>收集做題紀錄中已出現過的自訂題庫 ID，避免新增題庫時重複使用舊 ID 造成紀錄混淆。</summary>
+    internal static HashSet<string> GetReferencedCustomBankIds()
     {
-        if (string.IsNullOrEmpty(question)) return;
+        var ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (Record r in Records)
+        {
+            if (r == null || string.IsNullOrEmpty(r.question)) continue;
+            string bankId = QuestionBank.InferCustomBankId(r.question);
+            if (!string.IsNullOrEmpty(bankId)) ids.Add(bankId);
+        }
+        return ids;
+    }
+
+    /// <summary>刪除自訂題庫前，將既有紀錄尚未保存文字／圖片網址快照的題目補齊，確保紀錄不受題庫刪除影響。</summary>
+    internal static void SnapshotQuestionsBeforeRemoval(IEnumerable<QuestionBank.Question> removedQuestions)
+    {
+        if (removedQuestions == null) return;
+        var byId = new Dictionary<string, QuestionBank.Question>(StringComparer.Ordinal);
+        foreach (QuestionBank.Question q in removedQuestions)
+        {
+            if (q != null && !string.IsNullOrEmpty(q.id))
+                byId[q.id] = q;
+        }
+        if (byId.Count == 0) return;
+
+        bool changed = false;
+        foreach (Record r in Records)
+        {
+            if (r == null || string.IsNullOrEmpty(r.question)) continue;
+            if (!byId.TryGetValue(r.question, out QuestionBank.Question q)) continue;
+
+            if (string.IsNullOrWhiteSpace(r.questionText))
+            {
+                string formatted = LimitSnapshot(QuestionBank.FormatForDisplay(q), 1600);
+                if (!string.IsNullOrWhiteSpace(formatted))
+                {
+                    r.questionText = formatted;
+                    changed = true;
+                }
+            }
+            if (string.IsNullOrWhiteSpace(r.figureUrl) && !string.IsNullOrWhiteSpace(q.figureUrl))
+            {
+                r.figureUrl = LimitSnapshot(q.figureUrl, 512);
+                changed = true;
+            }
+        }
+
+        if (changed) Save();
+    }
+
+    /// <summary>記錄一次作答。最新的放最前面；自訂題與連機題可附上保留的文字與圖片網址。回傳此題是否訂正了先前的錯題。</summary>
+    public static bool Add(string question, char answer, char correct, string questionText = null, string figureUrl = null)
+    {
+        if (string.IsNullOrEmpty(question)) return false;
         EnsureLifetimeTotalsLoaded();
+        EnsureCorrectCountsLoaded();
+        bool isCorrected = answer == correct && HasUncorrectedWrong(question);
         var record = new Record
         {
             question = question, answer = answer, correct = correct, time = DateTime.Now,
-            questionText = LimitSnapshot(questionText, 800), figureUrl = LimitSnapshot(figureUrl, 512)
+            questionText = LimitSnapshot(questionText, 1600), figureUrl = LimitSnapshot(figureUrl, 512),
+            corrected = isCorrected
         };
         Records.Insert(0, record);
         if (Records.Count > MaxRecords) Records.RemoveRange(MaxRecords, Records.Count - MaxRecords);
         if (record.Answered) cachedTotalAnswered++;
-        if (record.IsCorrect) cachedTotalCorrect++;
+        if (record.IsCorrect)
+        {
+            cachedTotalCorrect++;
+            cachedCorrectCounts.TryGetValue(question, out int cur);
+            cachedCorrectCounts[question] = cur + 1;
+        }
         Save();
         StatsChanged?.Invoke();
+        return isCorrected;
     }
 
     static void Save()
     {
         EnsureLifetimeTotalsLoaded();
-        var lines = records.Select(r => r.question.Replace("\t", " ").Replace("\n", " ") + "\t" + r.answer + "\t" + r.correct + "\t" +
-                                        r.time.Ticks.ToString(CultureInfo.InvariantCulture) + "\t" + EncodeOptionalField(r.questionText) + "\t" + EncodeOptionalField(r.figureUrl));
+        EnsureCorrectCountsLoaded();
+        var lines = records.Select(r =>
+            r.question.Replace("\t", " ").Replace("\n", " ") + "\t" + r.answer + "\t" + r.correct + "\t" +
+            r.time.Ticks.ToString(CultureInfo.InvariantCulture) + "\t" + EncodeOptionalField(r.questionText) + "\t" +
+            EncodeOptionalField(r.figureUrl) + (r.corrected ? "\t1" : ""));
         PlayerPrefs.SetString(SaveKey, string.Join("\n", lines));
+        var countLines = cachedCorrectCounts
+            .Where(kv => !string.IsNullOrEmpty(kv.Key) && kv.Value > 0)
+            .Select(kv => kv.Key.Replace("\t", " ").Replace("\n", " ") + "\t" + kv.Value.ToString(CultureInfo.InvariantCulture));
+        PlayerPrefs.SetString(CorrectCountsSaveKey, string.Join("\n", countLines));
         PlayerPrefs.SetInt(TotalCorrectSaveKey, cachedTotalCorrect);
         PlayerPrefs.SetInt(TotalAnsweredSaveKey, cachedTotalAnswered);
         PlayerPrefs.Save();
@@ -216,6 +390,7 @@ public class questionHistory : MonoBehaviour, IJoyConBackHandler
     static readonly Color TextMain = new Color(0.98f, 0.92f, 0.79f, 1f);
     static readonly Color TextDim = new Color(0.78f, 0.68f, 0.52f, 1f);
     static readonly Color Good = new Color(0.48f, 0.66f, 0.39f, 1f);
+    static readonly Color Corrected = new Color(0.35f, 0.78f, 0.72f, 1f);
     static readonly Color Bad = new Color(0.76f, 0.31f, 0.22f, 1f);
     static readonly Color Warn = new Color(0.86f, 0.61f, 0.22f, 1f);
 
@@ -337,17 +512,22 @@ public class questionHistory : MonoBehaviour, IJoyConBackHandler
         rows.Clear();
 
         var list = Records;
+        bool[] correctedFlags = ComputeCorrectedFlags(list);
         int answered = list.Count(r => r.Answered);
         int right = list.Count(r => r.IsCorrect);
+        int correctedCount = 0;
+        for (int i = 0; i < list.Count; i++)
+            if (list[i].IsCorrect && correctedFlags[i]) correctedCount++;
         summaryText.text = list.Count == 0 ? "" :
             $"共 {list.Count} 題　·　答對 {right}　·　答錯 {answered - right}" +
+            (correctedCount > 0 ? $"　·　已訂正 {correctedCount}" : "") +
             (list.Count - answered > 0 ? $"　·　未作答 {list.Count - answered}" : "") +
             (answered > 0 ? $"　·　正確率 {Mathf.RoundToInt(right * 100f / answered)}%" : "");
         emptyText.gameObject.SetActive(list.Count == 0);
         RefreshAccuracyChart(list);
 
         for (int i = 0; i < list.Count; i++)
-            rows.Add(BuildRow(list[i], list.Count - i));
+            rows.Add(BuildRow(list[i], list.Count - i, correctedFlags[i]));
 
         Canvas.ForceUpdateCanvases();
         scroll.verticalNormalizedPosition = 1f;
@@ -396,7 +576,7 @@ public class questionHistory : MonoBehaviour, IJoyConBackHandler
         accuracyEmptyGO.SetActive(false);
     }
 
-    GameObject BuildRow(Record r, int number)
+    GameObject BuildRow(Record r, int number, bool isCorrected)
     {
         var row = NewUI("row_" + number, listContent);
         var le = row.gameObject.AddComponent<LayoutElement>();
@@ -410,10 +590,10 @@ public class questionHistory : MonoBehaviour, IJoyConBackHandler
         cb.highlightedColor = new Color(RowHover.r / RowBg.r, RowHover.g / RowBg.g, RowHover.b / RowBg.b, 1f);
         cb.pressedColor = new Color(0.85f, 0.85f, 0.85f, 1f);
         btn.colors = cb;
-        btn.onClick.AddListener(() => ShowDetail(r, number));
+        btn.onClick.AddListener(() => ShowDetail(r, number, isCorrected));
 
-        // 左側色條：答對綠、答錯紅、沒作答黃
-        Color state = !r.Answered ? Warn : r.IsCorrect ? Good : Bad;
+        // 左側色條：答對綠（已訂正青綠）、答錯紅、沒作答黃
+        Color state = !r.Answered ? Warn : r.IsCorrect ? (isCorrected ? Corrected : Good) : Bad;
         var bar = NewUI("bar", row);
         bar.anchorMin = new Vector2(0f, 0f); bar.anchorMax = new Vector2(0f, 1f);
         bar.pivot = new Vector2(0f, 0.5f);
@@ -427,25 +607,33 @@ public class questionHistory : MonoBehaviour, IJoyConBackHandler
         var no = NewText(row, "#" + number, 30, TextAnchor.MiddleLeft, TextDim);
         Place(no.rectTransform, 0f, 0.13f, 0f, 1f, 30f, 0f);
 
-        // 題目資訊（難度、章節）＋時間
+        // 題目資訊（難度、章節、自訂題庫名稱）＋時間
         var info = NewText(row, showImage.DescribeQuestion(r.question), 28, TextAnchor.UpperLeft, TextMain);
-        Place(info.rectTransform, 0.13f, 0.66f, 0.45f, 1f, 0f, 0f, 0f, -10f);
+        info.resizeTextForBestFit = true;
+        info.resizeTextMinSize = 18;
+        info.resizeTextMaxSize = 28;
+        info.verticalOverflow = VerticalWrapMode.Truncate;
+        Place(info.rectTransform, 0.13f, 0.58f, 0.45f, 1f, 0f, 0f, 0f, -10f);
         var when = NewText(row, r.time.ToString("yyyy/MM/dd HH:mm"), 22, TextAnchor.LowerLeft, TextDim);
-        Place(when.rectTransform, 0.13f, 0.66f, 0f, 0.5f, 0f, 0f, 10f, 0f);
+        Place(when.rectTransform, 0.13f, 0.58f, 0f, 0.5f, 0f, 0f, 10f, 0f);
 
         // 作答結果
+        string correctedTag = isCorrected ? $"　<color=#{ColorUtility.ToHtmlStringRGB(Corrected)}>已訂正</color>" : "";
         string result = !r.Answered
-            ? $"<color=#{ColorUtility.ToHtmlStringRGB(Warn)}>未作答</color>　正確 {r.correct}"
+            ? $"<color=#{ColorUtility.ToHtmlStringRGB(Warn)}>未作答</color>{correctedTag}　正確 {r.correct}"
             : r.IsCorrect
-                ? $"<color=#{ColorUtility.ToHtmlStringRGB(Good)}>○ 答對</color>　{r.answer}"
-                : $"<color=#{ColorUtility.ToHtmlStringRGB(Bad)}>× 答錯</color>　你選 {r.answer}　正確 {r.correct}";
+                ? $"<color=#{ColorUtility.ToHtmlStringRGB(Good)}>○ 答對</color>{correctedTag}　{r.answer}"
+                : $"<color=#{ColorUtility.ToHtmlStringRGB(Bad)}>× 答錯</color>{correctedTag}　你選 {r.answer}　正確 {r.correct}";
         var res = NewText(row, result, 30, TextAnchor.MiddleRight, TextMain);
-        Place(res.rectTransform, 0.62f, 1f, 0f, 1f, 0f, -28f);
+        res.resizeTextForBestFit = true;
+        res.resizeTextMinSize = 20;
+        res.resizeTextMaxSize = 30;
+        Place(res.rectTransform, 0.58f, 1f, 0f, 1f, 0f, -28f);
         return row.gameObject;
     }
 
     // ───────────── 詳細 ─────────────
-    void ShowDetail(Record r, int number)
+    void ShowDetail(Record r, int number, bool isCorrected)
     {
         detailRequestId++;
         if (figureCoroutine != null) { StopCoroutine(figureCoroutine); figureCoroutine = null; }
@@ -456,11 +644,13 @@ public class questionHistory : MonoBehaviour, IJoyConBackHandler
         detailInfo.text = showImage.DescribeQuestion(r.question) + "　　<color=#" + ColorUtility.ToHtmlStringRGB(TextDim) + ">" +
                           r.time.ToString("yyyy/MM/dd HH:mm") + "</color>";
 
-        string good = ColorUtility.ToHtmlStringRGB(Good), bad = ColorUtility.ToHtmlStringRGB(Bad), warn = ColorUtility.ToHtmlStringRGB(Warn);
+        string good = ColorUtility.ToHtmlStringRGB(Good), bad = ColorUtility.ToHtmlStringRGB(Bad),
+               warn = ColorUtility.ToHtmlStringRGB(Warn), corrected = ColorUtility.ToHtmlStringRGB(Corrected);
+        string correctedBadge = isCorrected ? $"　<color=#{corrected}>已訂正</color>" : "";
         detailAnswer.text = $"正確答案　<color=#{good}><size=64>{r.correct}</size></color>　　　" +
             (!r.Answered ? $"<color=#{warn}>你沒有作答</color>"
              : r.IsCorrect ? $"你的答案　<color=#{good}>{r.answer}　○ 答對</color>"
-             : $"你的答案　<color=#{bad}>{r.answer}　× 答錯</color>");
+             : $"你的答案　<color=#{bad}>{r.answer}　× 答錯</color>") + correctedBadge;
 
         Texture2D tex = Resources.Load<Texture2D>("electronic/" + r.question);
         QuestionBank.Question textQuestion = QuestionBank.Get(r.question);
@@ -950,6 +1140,10 @@ public class questionHistory : MonoBehaviour, IJoyConBackHandler
         Place(detailTitle.rectTransform, 0f, 0.42f, 1f, 1f, 44f, 0f, -84f, -18f);
 
         detailInfo = NewText(card, "", 26, TextAnchor.MiddleRight, TextMain);
+        detailInfo.resizeTextForBestFit = true;
+        detailInfo.resizeTextMinSize = 16;
+        detailInfo.resizeTextMaxSize = 26;
+        detailInfo.verticalOverflow = VerticalWrapMode.Truncate;
         Place(detailInfo.rectTransform, 0.36f, 1f, 1f, 1f, 0f, -108f, -84f, -18f);
 
         var detailClose = NewButton(card, "X", new Color(0.55f, 0.15f, 0.15f, 1f), CloseDetail, 32);

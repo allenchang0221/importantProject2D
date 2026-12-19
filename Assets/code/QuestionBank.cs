@@ -163,8 +163,7 @@ public static class QuestionBank
             foreach (Question q in Map.Values)
             {
                 if (q == null || string.IsNullOrEmpty(q.id) || !q.id.StartsWith("custom_", System.StringComparison.OrdinalIgnoreCase)) continue;
-                string id = !string.IsNullOrEmpty(q.bankId) ? q.bankId : InferCustomBankId(q.id);
-                if (string.IsNullOrEmpty(id)) id = "legacy";
+                string id = ResolveCustomBankId(q);
                 string name = !string.IsNullOrWhiteSpace(q.bankName) ? q.bankName : id;
                 CustomBankInfo bank;
                 if (!banks.TryGetValue(id, out bank))
@@ -182,10 +181,17 @@ public static class QuestionBank
     public static string GetCustomBankIdForQuestion(string id)
     {
         Question q = Get(id);
-        return q == null ? "" : !string.IsNullOrEmpty(q.bankId) ? q.bankId : InferCustomBankId(q.id);
+        return q == null ? "" : ResolveCustomBankId(q);
     }
 
-    static string InferCustomBankId(string id)
+    internal static string ResolveCustomBankId(Question q)
+    {
+        if (q == null) return "";
+        string id = !string.IsNullOrEmpty(q.bankId) ? q.bankId : InferCustomBankId(q.id);
+        return string.IsNullOrEmpty(id) ? "legacy" : id;
+    }
+
+    internal static string InferCustomBankId(string id)
     {
         if (string.IsNullOrEmpty(id) || !id.StartsWith("custom_", System.StringComparison.OrdinalIgnoreCase)) return "";
         string rest = id.Substring("custom_".Length);

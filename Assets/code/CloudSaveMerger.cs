@@ -458,20 +458,22 @@ public static class CloudSaveMerger
 
     static string MergeCustomQuestions(string baseJson, string localJson, string cloudJson, bool localIsNewer)
     {
+        bool baseEmpty = string.IsNullOrWhiteSpace(baseJson);
         bool localEmpty = string.IsNullOrWhiteSpace(localJson);
         bool cloudEmpty = string.IsNullOrWhiteSpace(cloudJson);
         if (localEmpty && cloudEmpty) return "";
-        if (localEmpty) return cloudJson;
-        if (cloudEmpty) return localJson;
         if (string.Equals(localJson, cloudJson, StringComparison.Ordinal)) return cloudJson;
+        if (baseEmpty)
+        {
+            if (localEmpty) return cloudJson;
+            if (cloudEmpty) return localJson;
+        }
 
         try
         {
-            CustomQuestionWrapper cloudWrap = JsonUtility.FromJson<CustomQuestionWrapper>(cloudJson);
-            CustomQuestionWrapper localWrap = JsonUtility.FromJson<CustomQuestionWrapper>(localJson);
-            CustomQuestionWrapper baseWrap = !string.IsNullOrWhiteSpace(baseJson)
-                ? JsonUtility.FromJson<CustomQuestionWrapper>(baseJson)
-                : null;
+            CustomQuestionWrapper cloudWrap = !cloudEmpty ? JsonUtility.FromJson<CustomQuestionWrapper>(cloudJson) : null;
+            CustomQuestionWrapper localWrap = !localEmpty ? JsonUtility.FromJson<CustomQuestionWrapper>(localJson) : null;
+            CustomQuestionWrapper baseWrap = !baseEmpty ? JsonUtility.FromJson<CustomQuestionWrapper>(baseJson) : null;
 
             var baseById = new Dictionary<string, string>(StringComparer.Ordinal);
             if (baseWrap?.questions != null)
@@ -481,38 +483,76 @@ public static class CloudSaveMerger
                         baseById[q.id] = JsonUtility.ToJson(q);
             }
 
-            var merged = new Dictionary<string, QuestionBank.Question>(StringComparer.Ordinal);
+            var cloudById = new Dictionary<string, QuestionBank.Question>(StringComparer.Ordinal);
             if (cloudWrap?.questions != null)
             {
                 foreach (QuestionBank.Question q in cloudWrap.questions)
                     if (q != null && !string.IsNullOrEmpty(q.id))
-                        merged[q.id] = q;
+                        cloudById[q.id] = q;
             }
 
+            var localById = new Dictionary<string, QuestionBank.Question>(StringComparer.Ordinal);
             if (localWrap?.questions != null)
             {
                 foreach (QuestionBank.Question q in localWrap.questions)
+                    if (q != null && !string.IsNullOrEmpty(q.id))
+                        localById[q.id] = q;
+            }
+
+            var allIds = new HashSet<string>(cloudById.Keys, StringComparer.Ordinal);
+            allIds.UnionWith(localById.Keys);
+
+            var merged = new Dictionary<string, QuestionBank.Question>(StringComparer.Ordinal);
+            foreach (string id in allIds)
+            {
+                bool hasCloud = cloudById.TryGetValue(id, out QuestionBank.Question cloudQ);
+                bool hasLocal = localById.TryGetValue(id, out QuestionBank.Question localQ);
+                bool inBase = baseById.TryGetValue(id, out string baseSerialized);
+
+                if (hasCloud && hasLocal)
                 {
-                    if (q == null || string.IsNullOrEmpty(q.id)) continue;
-                    if (!merged.TryGetValue(q.id, out QuestionBank.Question cloudQ))
+                    string localSerialized = JsonUtility.ToJson(localQ);
+                    string cloudSerialized = JsonUtility.ToJson(cloudQ);
+                    if (string.Equals(localSerialized, cloudSerialized, StringComparison.Ordinal))
                     {
-                        merged[q.id] = q;
+                        merged[id] = cloudQ;
                         continue;
                     }
 
-                    string localSerialized = JsonUtility.ToJson(q);
-                    string cloudSerialized = JsonUtility.ToJson(cloudQ);
-                    if (string.Equals(localSerialized, cloudSerialized, StringComparison.Ordinal)) continue;
+                    bool localChanged = !inBase || !string.Equals(localSerialized, baseSerialized, StringComparison.Ordinal);
+                    bool cloudChanged = !inBase || !string.Equals(cloudSerialized, baseSerialized, StringComparison.Ordinal);
 
-                    bool localChangedFromBase = !baseById.TryGetValue(q.id, out string baseSerialized) ||
-                                                !string.Equals(localSerialized, baseSerialized, StringComparison.Ordinal);
-                    bool cloudChangedFromBase = baseById.TryGetValue(q.id, out string baseSerialized2) &&
-                                                !string.Equals(cloudSerialized, baseSerialized2, StringComparison.Ordinal);
-
-                    if (localChangedFromBase && !cloudChangedFromBase)
-                        merged[q.id] = q;
-                    else if (localChangedFromBase && cloudChangedFromBase && localIsNewer)
-                        merged[q.id] = q;
+                    if (localChanged && !cloudChanged) merged[id] = localQ;
+                    else if (!localChanged && cloudChanged) merged[id] = cloudQ;
+                    else merged[id] = localIsNewer ? localQ : cloudQ;
+                }
+                else if (hasCloud)
+                {
+                    if (!inBase)
+                    {
+                        merged[id] = cloudQ;
+                    }
+                    else
+                    {
+                        // 原本在基準內，本機已刪除：若雲端未改動則套用刪除；若雲端也有改動則依較新端決定。
+                        bool cloudChanged = !string.Equals(JsonUtility.ToJson(cloudQ), baseSerialized, StringComparison.Ordinal);
+                        if (cloudChanged && !localIsNewer)
+                            merged[id] = cloudQ;
+                    }
+                }
+                else if (hasLocal)
+                {
+                    if (!inBase)
+                    {
+                        merged[id] = localQ;
+                    }
+                    else
+                    {
+                        // 原本在基準內，雲端已刪除：若本機未改動則套用刪除；若本機也有改動則依較新端決定。
+                        bool localChanged = !string.Equals(JsonUtility.ToJson(localQ), baseSerialized, StringComparison.Ordinal);
+                        if (localChanged && localIsNewer)
+                            merged[id] = localQ;
+                    }
                 }
             }
 

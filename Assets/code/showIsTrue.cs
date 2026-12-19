@@ -82,8 +82,16 @@ public class showIsTrue : MonoBehaviour, IJoyConBackHandler
 
         int coinChange = InfinitePracticeMode.AwardAnswer(isCorrect);
 
-        // 記到做題紀錄（主畫面「做題紀錄」按鈕會列出）
-        questionHistory.Add(question.Id, showImage.ans, showImage.correct);
+        // 記到做題紀錄（自訂題同步保存題目文字與圖片網址快照，避免日後刪除或修改題庫影響歷史紀錄）
+        bool isCustomQuestion = !string.IsNullOrEmpty(question.Id) &&
+            question.Id.StartsWith("custom_", System.StringComparison.OrdinalIgnoreCase);
+        string savedQuestionText = isCustomQuestion && question.Data != null
+            ? QuestionBank.FormatForDisplay(question.Data)
+            : null;
+        string savedFigureUrl = isCustomQuestion && question.Data != null
+            ? question.Data.figureUrl
+            : null;
+        bool isCorrected = questionHistory.Add(question.Id, showImage.ans, showImage.correct, savedQuestionText, savedFigureUrl);
         InfinitePracticeMode.ClearOutdoorHunt();
 
         // 答對：把剛才挑戰的怪獸放進背包
@@ -116,7 +124,7 @@ public class showIsTrue : MonoBehaviour, IJoyConBackHandler
         {
             resultSubText.enableAutoSizing = true;
             resultSubText.text = answered
-                ? "你的答案　" + showImage.ans + "　　·　　正確答案　" + showImage.correct + ""
+                ? "你的答案　" + showImage.ans + "　　·　　正確答案　" + showImage.correct + (isCorrected ? "　　·　　已訂正" : "")
                 : "正確答案　" + showImage.correct + "";
         }
         if (resultIconBackground != null) resultIconBackground.color = accent;

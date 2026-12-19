@@ -9,7 +9,7 @@ using UnityEngine.EventSystems;
 using UnityEngine.SceneManagement;
 using UnityEngine.UI;
 
-/// <summary>Home 左上角的暱稱、科目複選選單與自訂題庫 HTML 匯入。</summary>
+/// <summary>Home 左上角的暱稱、科目複選選單與自訂題庫管理彈出視窗（新增、改名、刪除）。</summary>
 public sealed class homeSubjectSelector : MonoBehaviour, IJoyConBackHandler
 {
     const string SaveKey = "question_subjects";
@@ -31,6 +31,8 @@ public sealed class homeSubjectSelector : MonoBehaviour, IJoyConBackHandler
     static readonly Color PanelBg = new Color(0.18f, 0.11f, 0.065f, 0.98f);
     static readonly Color RowBg = new Color(0.29f, 0.19f, 0.11f, 1f);
     static readonly Color SelectedBg = new Color(0.66f, 0.32f, 0.18f, 1f);
+    static readonly Color RenameBg = new Color(0.50f, 0.33f, 0.16f, 1f);
+    static readonly Color DangerBg = new Color(0.68f, 0.24f, 0.20f, 1f);
     static readonly Color DisabledBg = new Color(0.32f, 0.24f, 0.18f, 0.95f);
     static readonly Color TextMain = new Color(0.98f, 0.92f, 0.79f, 1f);
     static readonly Color TextDim = new Color(0.78f, 0.68f, 0.52f, 1f);
@@ -42,6 +44,9 @@ public sealed class homeSubjectSelector : MonoBehaviour, IJoyConBackHandler
     GameObject feedbackGO;
     CanvasGroup header;
     GameObject nameDialogGO;
+    GameObject bankManagerGO;
+    GameObject bankManagerStatusGO;
+    GameObject deleteDialogGO;
     GameObject accountManageButtonGO;
     Button confirmButton;
     Image confirmButtonImage;
@@ -50,27 +55,43 @@ public sealed class homeSubjectSelector : MonoBehaviour, IJoyConBackHandler
     Text buttonLabel;
     Text feedbackLabel;
     Text nameTitle, nameHint, namePlaceholder, nameError, confirmLabel;
+    Text bankManagerStatusLabel, bankManagerSummaryLabel, bankManagerEmptyLabel;
+    Text deleteMessageLabel, deleteErrorLabel;
+    RectTransform bankListFrame;
+    RectTransform bankListContent;
+    ScrollRect bankListScroll;
     InputField nameInput;
-    enum NameTarget { Nickname, QuestionBank }
+    enum NameTarget { Nickname, AddQuestionBank, RenameQuestionBank }
     NameTarget nameTarget;
     bool previousImeEnabled;
     List<QuestionBank.Question> pendingQuestions;
     string pendingFileName;
     string pendingImportFormat;
     string pendingImportSource;
+    string renamingBankId;
+    string renamingBankOldName;
+    string deletingBankId;
+    string deletingBankName;
     Font font;
     readonly List<Toggle> subjectToggles = new List<Toggle>();
     readonly List<Text> choiceLabels = new List<Text>();
     readonly List<string> optionSubjects = new List<string>();
+    readonly List<GameObject> bankManagerRows = new List<GameObject>();
 
-    public static bool IsNameDialogOpen => instance != null && instance.nameDialogGO != null &&
-        instance.nameDialogGO.activeInHierarchy;
+    bool IsNameInputDialogActive => nameDialogGO != null && nameDialogGO.activeInHierarchy;
+    bool IsBankManagerOpen => bankManagerGO != null && bankManagerGO.activeInHierarchy;
+    bool IsDeleteDialogOpen => deleteDialogGO != null && deleteDialogGO.activeInHierarchy;
+
+    public static bool IsNameDialogOpen => instance != null &&
+        (instance.IsNameInputDialogActive || instance.IsBankManagerOpen || instance.IsDeleteDialogOpen);
     public bool IsJoyConBackAvailable => IsNameDialogOpen || (menuGO != null && menuGO.activeInHierarchy);
     public int JoyConBackPriority => canvasGO != null && canvasGO.GetComponent<Canvas>() != null ? canvasGO.GetComponent<Canvas>().sortingOrder : 0;
     public bool HandleJoyConBack()
     {
         if (!IsJoyConBackAvailable) return false;
-        if (IsNameDialogOpen) CloseNameDialog();
+        if (IsDeleteDialogOpen) CloseDeleteDialog();
+        else if (IsNameInputDialogActive) CloseNameDialog();
+        else if (IsBankManagerOpen) CloseBankManagerDialog();
         else CloseDropdown();
         return true;
     }
@@ -337,7 +358,9 @@ public sealed class homeSubjectSelector : MonoBehaviour, IJoyConBackHandler
 
     void OnSceneLoaded(Scene scene, LoadSceneMode mode)
     {
+        CloseDeleteDialog();
         CloseNameDialog();
+        CloseBankManagerDialog();
         CloseDropdown();
         bool visible = scene.name == "home";
         canvasGO.SetActive(visible);
@@ -396,17 +419,29 @@ public sealed class homeSubjectSelector : MonoBehaviour, IJoyConBackHandler
         Place(accountSummaryLabel.rectTransform, 0f, 1f, 0f, 0.42f, 18f, -16f, 4f, 0f);
         FitHeaderText(accountSummaryLabel);
 
-        Button openButton = NewButton(headerRect, "科目：全部科目　▼", RowBg, ToggleDropdown, 30);
+        const float manageButtonWidth = 132f;
+        const float buttonGap = 10f;
+        Button openButton = NewButton(headerRect, "科目：全部科目　▼", RowBg, ToggleDropdown, 28);
         RectTransform openRect = (RectTransform)openButton.transform;
         openRect.anchorMin = openRect.anchorMax = openRect.pivot = new Vector2(0f, 1f);
         openRect.anchoredPosition = new Vector2(CornerMargin, -SubjectTop);
-        openRect.sizeDelta = new Vector2(HeaderWidth, SubjectHeight);
+        openRect.sizeDelta = new Vector2(HeaderWidth - manageButtonWidth - buttonGap, SubjectHeight);
         Outline openOutline = openButton.gameObject.AddComponent<Outline>();
         openOutline.effectColor = Accent;
         openOutline.effectDistance = new Vector2(2f, -2f);
         buttonLabel = openButton.GetComponentInChildren<Text>();
         FitHeaderText(buttonLabel);
         UpdateButtonLabel();
+
+        Button manageBanksButton = NewButton(headerRect, "自訂題庫", SelectedBg, OpenBankManagerDialog, 26);
+        RectTransform manageRect = (RectTransform)manageBanksButton.transform;
+        manageRect.anchorMin = manageRect.anchorMax = manageRect.pivot = new Vector2(0f, 1f);
+        manageRect.anchoredPosition = new Vector2(CornerMargin + HeaderWidth - manageButtonWidth, -SubjectTop);
+        manageRect.sizeDelta = new Vector2(manageButtonWidth, SubjectHeight);
+        Outline manageOutline = manageBanksButton.gameObject.AddComponent<Outline>();
+        manageOutline.effectColor = Accent;
+        manageOutline.effectDistance = new Vector2(2f, -2f);
+        FitHeaderText(manageBanksButton.GetComponentInChildren<Text>());
 
         RectTransform dismiss = NewRect("DismissSubjectDropdown", root);
         Stretch(dismiss);
@@ -419,7 +454,9 @@ public sealed class homeSubjectSelector : MonoBehaviour, IJoyConBackHandler
 
         BuildMenu(root);
         BuildFeedback(root);
+        BuildBankManagerDialog(root);
         BuildNameDialog(root);
+        BuildDeleteDialog(root);
     }
 
     static void FitHeaderText(Text label)
@@ -552,8 +589,8 @@ public sealed class homeSubjectSelector : MonoBehaviour, IJoyConBackHandler
             choiceLabels.Add(choiceLabel);
         }
 
-        Button addBank = NewButton(menu, "＋ 新增自訂題庫", SelectedBg, OpenQuestionFilePicker, 25);
-        RectTransform addRect = (RectTransform)addBank.transform;
+        Button manageBank = NewButton(menu, "管理自訂題庫", SelectedBg, OpenBankManagerDialog, 25);
+        RectTransform addRect = (RectTransform)manageBank.transform;
         addRect.anchorMin = new Vector2(0f, 0f);
         addRect.anchorMax = new Vector2(1f, 0f);
         addRect.pivot = new Vector2(0.5f, 0f);
@@ -653,6 +690,333 @@ public sealed class homeSubjectSelector : MonoBehaviour, IJoyConBackHandler
 
         nameDialogGO = overlay.gameObject;
         nameDialogGO.SetActive(false);
+    }
+
+    void BuildBankManagerDialog(Transform root)
+    {
+        RectTransform overlay = NewRect("CustomBankManagerDialog", root);
+        Stretch(overlay);
+        RectTransform backdrop = NewRect("Backdrop", overlay);
+        Stretch(backdrop);
+        Image shade = backdrop.gameObject.AddComponent<Image>();
+        shade.color = new Color(0f, 0f, 0f, 0.72f);
+        var dismiss = new EventTrigger.Entry { eventID = EventTriggerType.PointerClick };
+        dismiss.callback.AddListener(_ => CloseBankManagerDialog());
+        backdrop.gameObject.AddComponent<EventTrigger>().triggers.Add(dismiss);
+
+        RectTransform card = NewRect("ManagerCard", overlay);
+        card.anchorMin = card.anchorMax = card.pivot = new Vector2(0.5f, 0.5f);
+        card.sizeDelta = new Vector2(960f, 700f);
+        Image cardImage = card.gameObject.AddComponent<Image>();
+        cardImage.color = PanelBg;
+        Outline cardOutline = card.gameObject.AddComponent<Outline>();
+        cardOutline.effectColor = Accent;
+        cardOutline.effectDistance = new Vector2(2f, -2f);
+
+        Text title = NewText(card, "自訂題庫管理", 38, TextAnchor.MiddleLeft, TextMain);
+        Place(title.rectTransform, 0f, 1f, 1f, 1f, 36f, -100f, -74f, -22f);
+
+        Text subtitle = NewText(card, "可新增、改名或刪除題庫；任何變更都不會影響既有做題紀錄與答題統計。", 21, TextAnchor.MiddleLeft, TextDim);
+        Place(subtitle.rectTransform, 0f, 1f, 1f, 1f, 36f, -100f, -112f, -74f);
+        FitHeaderText(subtitle);
+
+        Button closeX = NewButton(card, "×", RowBg, CloseBankManagerDialog, 30);
+        RectTransform closeXRect = (RectTransform)closeX.transform;
+        closeXRect.anchorMin = closeXRect.anchorMax = closeXRect.pivot = new Vector2(1f, 1f);
+        closeXRect.anchoredPosition = new Vector2(-28f, -24f);
+        closeXRect.sizeDelta = new Vector2(54f, 54f);
+
+        RectTransform statusBar = NewRect("StatusBanner", card);
+        Place(statusBar, 0f, 1f, 1f, 1f, 36f, -36f, -162f, -118f);
+        Image statusBg = statusBar.gameObject.AddComponent<Image>();
+        statusBg.color = new Color(0.24f, 0.15f, 0.085f, 1f);
+        Outline statusOutline = statusBar.gameObject.AddComponent<Outline>();
+        statusOutline.effectColor = Accent;
+        statusOutline.effectDistance = new Vector2(1f, -1f);
+        bankManagerStatusLabel = NewText(statusBar, "", 21, TextAnchor.MiddleLeft, TextMain);
+        Stretch(bankManagerStatusLabel.rectTransform);
+        bankManagerStatusLabel.rectTransform.offsetMin = new Vector2(16f, 2f);
+        bankManagerStatusLabel.rectTransform.offsetMax = new Vector2(-16f, -2f);
+        FitHeaderText(bankManagerStatusLabel);
+        bankManagerStatusGO = statusBar.gameObject;
+        bankManagerStatusGO.SetActive(false);
+
+        RectTransform listFrame = NewRect("BankListFrame", card);
+        bankListFrame = listFrame;
+        Place(listFrame, 0f, 1f, 0f, 1f, 36f, -36f, 102f, -124f);
+        Image listFrameBg = listFrame.gameObject.AddComponent<Image>();
+        listFrameBg.color = new Color(0.13f, 0.08f, 0.045f, 0.96f);
+
+        RectTransform viewport = NewRect("BankListViewport", listFrame);
+        Stretch(viewport);
+        viewport.offsetMin = new Vector2(10f, 10f);
+        viewport.offsetMax = new Vector2(-10f, -10f);
+        viewport.gameObject.AddComponent<RectMask2D>();
+        Image vpImg = viewport.gameObject.AddComponent<Image>();
+        vpImg.color = new Color(0f, 0f, 0f, 0.01f);
+
+        bankListScroll = listFrame.gameObject.AddComponent<ScrollRect>();
+        bankListScroll.viewport = viewport;
+        bankListScroll.horizontal = false;
+        bankListScroll.vertical = true;
+        bankListScroll.movementType = ScrollRect.MovementType.Clamped;
+        bankListScroll.scrollSensitivity = 48f;
+
+        bankListContent = NewRect("BankListContent", viewport);
+        bankListContent.anchorMin = new Vector2(0f, 1f);
+        bankListContent.anchorMax = new Vector2(1f, 1f);
+        bankListContent.pivot = new Vector2(0.5f, 1f);
+        bankListContent.offsetMin = bankListContent.offsetMax = Vector2.zero;
+        VerticalLayoutGroup vlg = bankListContent.gameObject.AddComponent<VerticalLayoutGroup>();
+        vlg.spacing = 10f;
+        vlg.padding = new RectOffset(4, 4, 4, 4);
+        vlg.childControlWidth = true;
+        vlg.childControlHeight = true;
+        vlg.childForceExpandWidth = true;
+        vlg.childForceExpandHeight = false;
+        ContentSizeFitter csf = bankListContent.gameObject.AddComponent<ContentSizeFitter>();
+        csf.verticalFit = ContentSizeFitter.FitMode.PreferredSize;
+        bankListScroll.content = bankListContent;
+
+        bankManagerEmptyLabel = NewText(
+            listFrame,
+            "目前還沒有自訂題庫\n點擊下方「＋ 新增題庫」即可匯入 HTML、JSON、XML、GIFT、CSV、TXT 或 PDF 題庫。",
+            24,
+            TextAnchor.MiddleCenter,
+            TextDim);
+        Stretch(bankManagerEmptyLabel.rectTransform);
+        bankManagerEmptyLabel.rectTransform.offsetMin = new Vector2(40f, 24f);
+        bankManagerEmptyLabel.rectTransform.offsetMax = new Vector2(-40f, -24f);
+
+        bankManagerSummaryLabel = NewText(card, "", 22, TextAnchor.MiddleLeft, TextDim);
+        Place(bankManagerSummaryLabel.rectTransform, 0f, 1f, 0f, 0f, 36f, -390f, 26f, 84f);
+        FitHeaderText(bankManagerSummaryLabel);
+
+        Button addButton = NewButton(card, "＋ 新增題庫", SelectedBg, OpenQuestionFilePicker, 25);
+        RectTransform addRect = (RectTransform)addButton.transform;
+        addRect.anchorMin = addRect.anchorMax = addRect.pivot = new Vector2(1f, 0f);
+        addRect.anchoredPosition = new Vector2(-180f, 24f);
+        addRect.sizeDelta = new Vector2(204f, 58f);
+
+        Button closeButton = NewButton(card, "關閉", RowBg, CloseBankManagerDialog, 25);
+        RectTransform closeRect = (RectTransform)closeButton.transform;
+        closeRect.anchorMin = closeRect.anchorMax = closeRect.pivot = new Vector2(1f, 0f);
+        closeRect.anchoredPosition = new Vector2(-36f, 24f);
+        closeRect.sizeDelta = new Vector2(130f, 58f);
+
+        bankManagerGO = overlay.gameObject;
+        bankManagerGO.SetActive(false);
+    }
+
+    void BuildDeleteDialog(Transform root)
+    {
+        RectTransform overlay = NewRect("DeleteBankConfirmDialog", root);
+        Stretch(overlay);
+        RectTransform backdrop = NewRect("Backdrop", overlay);
+        Stretch(backdrop);
+        Image shade = backdrop.gameObject.AddComponent<Image>();
+        shade.color = new Color(0f, 0f, 0f, 0.72f);
+        var dismiss = new EventTrigger.Entry { eventID = EventTriggerType.PointerClick };
+        dismiss.callback.AddListener(_ => CloseDeleteDialog());
+        backdrop.gameObject.AddComponent<EventTrigger>().triggers.Add(dismiss);
+
+        RectTransform card = NewRect("DeleteCard", overlay);
+        card.anchorMin = card.anchorMax = card.pivot = new Vector2(0.5f, 0.5f);
+        card.sizeDelta = new Vector2(740f, 370f);
+        Image cardImage = card.gameObject.AddComponent<Image>();
+        cardImage.color = PanelBg;
+        Outline cardOutline = card.gameObject.AddComponent<Outline>();
+        cardOutline.effectColor = DangerBg;
+        cardOutline.effectDistance = new Vector2(2f, -2f);
+
+        Text title = NewText(card, "刪除自訂題庫", 36, TextAnchor.MiddleLeft, TextMain);
+        Place(title.rectTransform, 0f, 1f, 1f, 1f, 40f, -40f, -84f, -26f);
+
+        deleteMessageLabel = NewText(card, "", 24, TextAnchor.UpperLeft, TextMain);
+        Place(deleteMessageLabel.rectTransform, 0f, 1f, 0f, 1f, 40f, -40f, 134f, -96f);
+
+        deleteErrorLabel = NewText(card, "", 21, TextAnchor.MiddleLeft, new Color32(255, 175, 150, 255));
+        Place(deleteErrorLabel.rectTransform, 0f, 1f, 0f, 0f, 40f, -40f, 92f, 132f);
+
+        Button cancelButton = NewButton(card, "取消", RowBg, CloseDeleteDialog, 25);
+        RectTransform cancelRect = (RectTransform)cancelButton.transform;
+        cancelRect.anchorMin = cancelRect.anchorMax = cancelRect.pivot = new Vector2(1f, 0f);
+        cancelRect.anchoredPosition = new Vector2(-236f, 28f);
+        cancelRect.sizeDelta = new Vector2(136f, 56f);
+
+        Button confirmDeleteButton = NewButton(card, "確認刪除", DangerBg, ConfirmDeleteBank, 25);
+        RectTransform confirmRect = (RectTransform)confirmDeleteButton.transform;
+        confirmRect.anchorMin = confirmRect.anchorMax = confirmRect.pivot = new Vector2(1f, 0f);
+        confirmRect.anchoredPosition = new Vector2(-40f, 28f);
+        confirmRect.sizeDelta = new Vector2(180f, 56f);
+
+        deleteDialogGO = overlay.gameObject;
+        deleteDialogGO.SetActive(false);
+    }
+
+    void OpenBankManagerDialog()
+    {
+        CloseDropdown();
+        if (feedbackGO != null) feedbackGO.SetActive(false);
+        SetBankManagerStatus("", false);
+        RefreshBankManagerList();
+        header.interactable = false;
+        bankManagerGO.transform.SetAsLastSibling();
+        bankManagerGO.SetActive(true);
+        UpdateCanvasOrder();
+    }
+
+    void CloseBankManagerDialog()
+    {
+        if (bankManagerGO == null || !bankManagerGO.activeSelf) return;
+        CloseDeleteDialog();
+        bankManagerGO.SetActive(false);
+        UpdateHeaderInteractable();
+        UpdateCanvasOrder();
+    }
+
+    void SetBankManagerStatus(string message, bool isError)
+    {
+        if (bankManagerStatusGO == null || bankManagerStatusLabel == null) return;
+        bool visible = !string.IsNullOrWhiteSpace(message);
+        bankManagerStatusGO.SetActive(visible);
+        if (bankListFrame != null)
+            bankListFrame.offsetMax = new Vector2(-36f, visible ? -174f : -124f);
+        if (!visible) return;
+        bankManagerStatusLabel.color = isError ? new Color32(255, 180, 155, 255) : Accent;
+        bankManagerStatusLabel.text = message;
+    }
+
+    void RefreshBankManagerList()
+    {
+        if (bankListContent == null) return;
+        for (int i = 0; i < bankManagerRows.Count; i++)
+            if (bankManagerRows[i] != null) Destroy(bankManagerRows[i]);
+        bankManagerRows.Clear();
+
+        List<QuestionBank.CustomBankInfo> banks = QuestionBank.CustomBanks;
+        if (bankManagerEmptyLabel != null)
+            bankManagerEmptyLabel.gameObject.SetActive(banks.Count == 0);
+
+        int totalQuestions = 0;
+        for (int i = 0; i < banks.Count; i++)
+        {
+            QuestionBank.CustomBankInfo bank = banks[i];
+            totalQuestions += bank.count;
+            bankManagerRows.Add(BuildBankManagerRow(bank));
+        }
+
+        if (bankManagerSummaryLabel != null)
+            bankManagerSummaryLabel.text = banks.Count == 0
+                ? "尚無自訂題庫"
+                : $"共 {banks.Count} 個自訂題庫　·　合計 {totalQuestions} 題";
+
+        Canvas.ForceUpdateCanvases();
+        if (bankListScroll != null)
+            bankListScroll.verticalNormalizedPosition = 1f;
+    }
+
+    GameObject BuildBankManagerRow(QuestionBank.CustomBankInfo bank)
+    {
+        RectTransform row = NewRect("CustomBankRow_" + bank.id, bankListContent);
+        LayoutElement le = row.gameObject.AddComponent<LayoutElement>();
+        le.minHeight = le.preferredHeight = 86f;
+        Image bg = row.gameObject.AddComponent<Image>();
+        bg.color = RowBg;
+        Outline outline = row.gameObject.AddComponent<Outline>();
+        outline.effectColor = new Color(0.55f, 0.37f, 0.19f, 0.7f);
+        outline.effectDistance = new Vector2(1f, -1f);
+
+        Text nameText = NewText(row, bank.name, 28, TextAnchor.MiddleLeft, TextMain);
+        Place(nameText.rectTransform, 0f, 1f, 0.44f, 1f, 22f, -276f, 0f, -6f);
+        FitHeaderText(nameText);
+
+        Text countText = NewText(row, $"共 {bank.count} 題", 20, TextAnchor.MiddleLeft, TextDim);
+        Place(countText.rectTransform, 0f, 1f, 0f, 0.46f, 22f, -276f, 8f, 0f);
+
+        Button renameButton = NewButton(row, "改名", RenameBg, () => OpenRenameBankDialog(bank), 24);
+        RectTransform renameRect = (RectTransform)renameButton.transform;
+        renameRect.anchorMin = renameRect.anchorMax = renameRect.pivot = new Vector2(1f, 0.5f);
+        renameRect.anchoredPosition = new Vector2(-144f, 0f);
+        renameRect.sizeDelta = new Vector2(114f, 52f);
+
+        Button deleteButton = NewButton(row, "刪除", DangerBg, () => OpenDeleteBankDialog(bank), 24);
+        RectTransform deleteRect = (RectTransform)deleteButton.transform;
+        deleteRect.anchorMin = deleteRect.anchorMax = deleteRect.pivot = new Vector2(1f, 0.5f);
+        deleteRect.anchoredPosition = new Vector2(-18f, 0f);
+        deleteRect.sizeDelta = new Vector2(114f, 52f);
+
+        return row.gameObject;
+    }
+
+    void OpenRenameBankDialog(QuestionBank.CustomBankInfo bank)
+    {
+        if (bank == null) return;
+        renamingBankId = bank.id;
+        renamingBankOldName = bank.name;
+        OpenNameDialog(NameTarget.RenameQuestionBank, bank.name);
+    }
+
+    void OpenDeleteBankDialog(QuestionBank.CustomBankInfo bank)
+    {
+        if (bank == null || IsDeleteDialogOpen) return;
+        deletingBankId = bank.id;
+        deletingBankName = bank.name;
+        deleteMessageLabel.text =
+            $"確定要刪除「{bank.name}」（共 {bank.count} 題）嗎？\n\n刪除後將不再從此題庫抽題，但既有的做題紀錄、題目內容與答題統計皆會完整保留。";
+        deleteErrorLabel.text = "";
+        header.interactable = false;
+        deleteDialogGO.transform.SetAsLastSibling();
+        deleteDialogGO.SetActive(true);
+        UpdateCanvasOrder();
+    }
+
+    void ConfirmDeleteBank()
+    {
+        if (!CustomQuestionBankStore.DeleteBank(deletingBankId, out int removedCount, out string error))
+        {
+            deleteErrorLabel.text = error;
+            return;
+        }
+
+        string removedName = deletingBankName;
+        NormalizeSavedSubjectsAfterBankChange();
+        CloseDeleteDialog();
+        RefreshChoiceCounts();
+        UpdateButtonLabel();
+        if (IsBankManagerOpen)
+        {
+            RefreshBankManagerList();
+            bankManagerGO.transform.SetAsLastSibling();
+        }
+        ShowFeedback($"已刪除「{removedName}」（移除 {removedCount} 題，做題紀錄已完整保留）。", false);
+    }
+
+    void CloseDeleteDialog()
+    {
+        if (deleteDialogGO == null || !deleteDialogGO.activeSelf) return;
+        deleteDialogGO.SetActive(false);
+        deletingBankId = null;
+        deletingBankName = null;
+        UpdateHeaderInteractable();
+        UpdateCanvasOrder();
+    }
+
+    static void NormalizeSavedSubjectsAfterBankChange()
+    {
+        string raw = PlayerPrefs.GetString(SaveKey, PlayerPrefs.GetString(LegacySaveKey, AllSubjects));
+        HashSet<string> selected = ReadSelectedSubjects();
+        string normalized = selected.Contains(AllSubjects)
+            ? AllSubjects
+            : string.Join("|", SelectableKeys().Where(selected.Contains).ToArray());
+        if (!string.Equals(raw, normalized, StringComparison.Ordinal))
+            SaveSelectedSubjects(selected);
+    }
+
+    void UpdateHeaderInteractable()
+    {
+        if (header != null)
+            header.interactable = !IsNameInputDialogActive && !IsBankManagerOpen && !IsDeleteDialogOpen;
     }
 
     void BuildFeedback(Transform root)
@@ -755,7 +1119,7 @@ public sealed class homeSubjectSelector : MonoBehaviour, IJoyConBackHandler
         pendingImportSource = result.source ?? "自訂題庫";
         string suggestedName = result.suggestedName;
         if (string.IsNullOrWhiteSpace(suggestedName)) suggestedName = pendingFileName;
-        OpenNameDialog(NameTarget.QuestionBank, suggestedName);
+        OpenNameDialog(NameTarget.AddQuestionBank, suggestedName);
     }
 
     public void OnQuestionPickerError(string message)
@@ -765,12 +1129,12 @@ public sealed class homeSubjectSelector : MonoBehaviour, IJoyConBackHandler
 
     void OpenNameDialog(NameTarget target, string currentName)
     {
-        if (IsNameDialogOpen) return;
+        if (IsNameInputDialogActive) return;
         CloseDropdown();
         feedbackGO.SetActive(false);
         nameTarget = target;
         bool nickname = target == NameTarget.Nickname;
-        nameTitle.text = nickname ? "修改暱稱" : "新增自訂題庫";
+        nameTitle.text = nickname ? "修改暱稱" : target == NameTarget.RenameQuestionBank ? "重新命名題庫" : "新增自訂題庫";
         namePlaceholder.text = nickname ? "請輸入玩家暱稱" : "輸入題庫名稱";
         nameInput.characterLimit = nickname ? PlayerNickname.MaxLength : 40;
         nameInput.text = currentName;
@@ -790,19 +1154,29 @@ public sealed class homeSubjectSelector : MonoBehaviour, IJoyConBackHandler
     void OnNameInputChanged()
     {
         nameError.text = "";
-        if (IsNameDialogOpen && nameTarget == NameTarget.Nickname)
+        if (IsNameInputDialogActive && nameTarget == NameTarget.Nickname)
             RefreshNameDialogState();
     }
 
     void RefreshNameDialogState()
     {
-        if (nameTarget == NameTarget.QuestionBank)
+        if (nameTarget == NameTarget.AddQuestionBank)
         {
-            nameHint.text = "請為這份題庫命名，名稱會顯示在科目勾選清單。";
+            nameHint.text = "請為這份題庫命名，名稱會顯示在自訂題庫與科目勾選清單。";
             confirmButton.interactable = true;
             confirmButtonImage.color = SelectedBg;
             confirmLabel.color = TextMain;
             confirmLabel.text = "新增題庫";
+            return;
+        }
+
+        if (nameTarget == NameTarget.RenameQuestionBank)
+        {
+            nameHint.text = "請輸入新的題庫名稱（最多 40 字）。\n更改名稱不會影響既有做題紀錄與答題統計。";
+            confirmButton.interactable = true;
+            confirmButtonImage.color = SelectedBg;
+            confirmLabel.color = TextMain;
+            confirmLabel.text = "確認改名";
             return;
         }
 
@@ -843,9 +1217,14 @@ public sealed class homeSubjectSelector : MonoBehaviour, IJoyConBackHandler
 
     void ConfirmName()
     {
-        if (nameTarget == NameTarget.QuestionBank)
+        if (nameTarget == NameTarget.AddQuestionBank)
         {
             ConfirmBankName();
+            return;
+        }
+        if (nameTarget == NameTarget.RenameQuestionBank)
+        {
+            ConfirmBankRename();
             return;
         }
 
@@ -880,14 +1259,7 @@ public sealed class homeSubjectSelector : MonoBehaviour, IJoyConBackHandler
             return;
         }
 
-        string bankId = CustomQuestionBankStore.GetBankId(name);
-        QuestionBank.CustomBankInfo sameId = QuestionBank.CustomBanks.FirstOrDefault(bank => bank.id == bankId);
-        if (sameId != null && !string.Equals(sameId.name, name, StringComparison.CurrentCultureIgnoreCase))
-        {
-            nameError.text = "這個名稱與現有題庫太相似，請換個名稱。";
-            return;
-        }
-        if (CustomQuestionBankStore.HasBankName(name, bankId))
+        if (CustomQuestionBankStore.HasBankName(name))
         {
             nameError.text = "已有同名題庫，請換個名稱。";
             return;
@@ -895,7 +1267,7 @@ public sealed class homeSubjectSelector : MonoBehaviour, IJoyConBackHandler
 
         int added, updated;
         string error;
-        if (!CustomQuestionBankStore.ImportQuestions(pendingQuestions, name, out bankId, out added, out updated, out error))
+        if (!CustomQuestionBankStore.ImportQuestions(pendingQuestions, name, out _, out added, out updated, out error))
         {
             nameError.text = error;
             return;
@@ -904,29 +1276,73 @@ public sealed class homeSubjectSelector : MonoBehaviour, IJoyConBackHandler
         string detectedSource = pendingImportSource ?? "自訂題庫";
         string detectedFormat = pendingImportFormat ?? "題庫檔案";
         CloseNameDialog();
-        SaveSelectedSubjects(new HashSet<string> { BankKeyPrefix + bankId });
         RefreshChoiceCounts();
         UpdateButtonLabel();
-        ShowFeedback($"已自動辨識「{detectedSource}」{detectedFormat}：新增 " + added + " 題、更新 " + updated + " 題。", false);
+        if (IsBankManagerOpen)
+        {
+            RefreshBankManagerList();
+            bankManagerGO.transform.SetAsLastSibling();
+        }
+        ShowFeedback($"已新增「{name}」（{detectedSource} {detectedFormat}，共 {added} 題）。", false);
         pendingQuestions = null;
+    }
+
+    void ConfirmBankRename()
+    {
+        string name = nameInput.text.Trim();
+        if (string.IsNullOrEmpty(name))
+        {
+            nameError.text = "請輸入題庫名稱。";
+            return;
+        }
+
+        if (string.Equals(name, renamingBankOldName, StringComparison.Ordinal))
+        {
+            CloseNameDialog();
+            return;
+        }
+
+        if (!CustomQuestionBankStore.RenameBank(renamingBankId, name, out string error))
+        {
+            nameError.text = error;
+            return;
+        }
+
+        string oldName = renamingBankOldName;
+        CloseNameDialog();
+        RefreshChoiceCounts();
+        UpdateButtonLabel();
+        if (IsBankManagerOpen)
+        {
+            RefreshBankManagerList();
+            bankManagerGO.transform.SetAsLastSibling();
+        }
+        ShowFeedback($"已將「{oldName}」改名為「{name}」（做題紀錄不受影響）。", false);
     }
 
     void CloseNameDialog()
     {
-        if (!nameDialogGO.activeSelf) return;
+        if (nameDialogGO == null || !nameDialogGO.activeSelf) return;
         nameDialogGO.SetActive(false);
+        UpdateHeaderInteractable();
         UpdateCanvasOrder();
-        header.interactable = true;
         GameInput.SetImeEnabled(previousImeEnabled);
         pendingQuestions = null;
         pendingFileName = null;
         pendingImportFormat = null;
         pendingImportSource = null;
+        renamingBankId = null;
+        renamingBankOldName = null;
     }
 
     void ShowFeedback(string message, bool isError)
     {
         Debug.Log("首頁提示：" + message);
+        if (IsBankManagerOpen)
+        {
+            SetBankManagerStatus(message, isError);
+            return;
+        }
         if (feedbackLabel == null || feedbackGO == null) return;
         feedbackLabel.color = isError ? new Color32(255, 180, 155, 255) : TextMain;
         feedbackLabel.text = message;
@@ -947,18 +1363,27 @@ public sealed class homeSubjectSelector : MonoBehaviour, IJoyConBackHandler
         if (instance == null) return;
         if (closeMenus)
         {
+            instance.CloseDeleteDialog();
             instance.CloseNameDialog();
+            instance.CloseBankManagerDialog();
             instance.CloseDropdown();
         }
         instance.UpdateButtonLabel();
         instance.RebuildChoiceMenu();
+        if (instance.IsBankManagerOpen)
+        {
+            instance.RefreshBankManagerList();
+            instance.bankManagerGO.transform.SetAsLastSibling();
+        }
     }
 
     public static void ResetForPlayerDataClear()
     {
         if (instance == null) return;
         SaveSelectedSubjects(new HashSet<string> { AllSubjects });
+        instance.CloseDeleteDialog();
         instance.CloseNameDialog();
+        instance.CloseBankManagerDialog();
         instance.CloseDropdown();
         instance.UpdateButtonLabel();
         instance.RebuildChoiceMenu();
@@ -988,7 +1413,7 @@ public sealed class homeSubjectSelector : MonoBehaviour, IJoyConBackHandler
 
     void UpdateCanvasOrder()
     {
-        bool open = (nameDialogGO != null && nameDialogGO.activeSelf) || (menuGO != null && menuGO.activeSelf);
+        bool open = IsNameInputDialogActive || IsBankManagerOpen || IsDeleteDialogOpen || (menuGO != null && menuGO.activeSelf);
         uiLayoutFix.BringToFront(canvasGO, open);
     }
 

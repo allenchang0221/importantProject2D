@@ -143,6 +143,7 @@ public static class CustomQuestionBankStore
         Directory.CreateDirectory(Path.GetDirectoryName(path));
         File.WriteAllText(path, JsonUtility.ToJson(new Wrapper { questions = byId.Values.ToArray() }, true), new UTF8Encoding(false));
         QuestionBank.Reload();
+        questionHistory.RefreshIfOpen();
         GoogleAccountManager.NotifyLocalDataChanged();
     }
 
@@ -153,17 +154,160 @@ public static class CustomQuestionBankStore
 
     public static bool HasBankName(string name, string exceptBankId = null)
     {
+        string trimmed = (name ?? "").Trim();
         return QuestionBank.CustomBanks.Any(bank => bank.id != exceptBankId &&
-            string.Equals(bank.name, name, StringComparison.CurrentCultureIgnoreCase));
+            string.Equals(bank.name, trimmed, StringComparison.CurrentCultureIgnoreCase));
+    }
+
+    static string AllocateUniqueBankId(string bankName)
+    {
+        string baseId = CustomQuestionHtmlParser.SafeBankId(bankName);
+        var usedIds = new HashSet<string>(
+            QuestionBank.CustomBanks.Select(bank => bank.id),
+            StringComparer.OrdinalIgnoreCase);
+        foreach (string historyBankId in questionHistory.GetReferencedCustomBankIds())
+            usedIds.Add(historyBankId);
+
+        if (!usedIds.Contains(baseId)) return baseId;
+        for (int suffix = 2; suffix < 10000; suffix++)
+        {
+            string candidate = baseId + "_" + suffix;
+            if (!usedIds.Contains(candidate)) return candidate;
+        }
+        return baseId + "_" + Guid.NewGuid().ToString("N").Substring(0, 6);
+    }
+
+    static void WritePersistentQuestions(List<QuestionBank.Question> questions)
+    {
+        string path = PersistentPath;
+        if (questions == null || questions.Count == 0)
+        {
+            if (File.Exists(path)) File.Delete(path);
+        }
+        else
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(path));
+            File.WriteAllText(
+                path,
+                JsonUtility.ToJson(new Wrapper { questions = questions.ToArray() }, true),
+                new UTF8Encoding(false));
+        }
+        QuestionBank.Reload();
+        questionHistory.RefreshIfOpen();
+        GoogleAccountManager.NotifyLocalDataChanged();
+    }
+
+    static List<QuestionBank.Question> LoadPersistentQuestionsOrThrow()
+    {
+        string json = ReadPersistentDataJson();
+        if (string.IsNullOrWhiteSpace(json)) return new List<QuestionBank.Question>();
+        Wrapper current = JsonUtility.FromJson<Wrapper>(json);
+        if (current?.questions == null)
+            throw new InvalidDataException("本機自訂題庫資料格式不正確。");
+        return current.questions.Where(q => q != null && !string.IsNullOrEmpty(q.id)).ToList();
+    }
+
+    /// <summary>重新命名自訂題庫；只更新顯示名稱，保留原本 bankId 與題目 ID，不影響既有做題紀錄。</summary>
+    public static bool RenameBank(string bankId, string newBankName, out string error)
+    {
+        error = "";
+        string trimmed = (newBankName ?? "").Trim();
+        if (string.IsNullOrWhiteSpace(bankId))
+        {
+            error = "找不到要改名的自訂題庫。";
+            return false;
+        }
+        if (string.IsNullOrEmpty(trimmed))
+        {
+            error = "請輸入題庫名稱。";
+            return false;
+        }
+        if (HasBankName(trimmed, bankId))
+        {
+            error = "已有同名題庫，請換個名稱。";
+            return false;
+        }
+
+        try
+        {
+            List<QuestionBank.Question> all = LoadPersistentQuestionsOrThrow();
+            int updatedCount = 0;
+            foreach (QuestionBank.Question q in all)
+            {
+                if (!string.Equals(QuestionBank.ResolveCustomBankId(q), bankId, StringComparison.Ordinal))
+                    continue;
+                q.bankId = bankId;
+                q.bankName = trimmed;
+                updatedCount++;
+            }
+            if (updatedCount == 0)
+            {
+                error = "找不到要改名的自訂題庫。";
+                return false;
+            }
+            WritePersistentQuestions(all);
+            return true;
+        }
+        catch (Exception e)
+        {
+            error = e.Message;
+            Debug.LogException(e);
+            return false;
+        }
+    }
+
+    /// <summary>刪除自訂題庫；刪除前會先將既有做題紀錄補齊題目快照，不影響紀錄與統計。</summary>
+    public static bool DeleteBank(string bankId, out int removedCount, out string error)
+    {
+        removedCount = 0;
+        error = "";
+        if (string.IsNullOrWhiteSpace(bankId))
+        {
+            error = "找不到要刪除的自訂題庫。";
+            return false;
+        }
+
+        try
+        {
+            List<QuestionBank.Question> all = LoadPersistentQuestionsOrThrow();
+            var removed = new List<QuestionBank.Question>();
+            var kept = new List<QuestionBank.Question>(all.Count);
+            foreach (QuestionBank.Question q in all)
+            {
+                if (string.Equals(QuestionBank.ResolveCustomBankId(q), bankId, StringComparison.Ordinal))
+                    removed.Add(q);
+                else
+                    kept.Add(q);
+            }
+
+            if (removed.Count == 0)
+            {
+                error = "找不到要刪除的自訂題庫。";
+                return false;
+            }
+
+            // 刪除題庫前先補齊過去紀錄的題目文字與圖片快照，確保做題紀錄仍可完整瀏覽與 AI 解析。
+            questionHistory.SnapshotQuestionsBeforeRemoval(removed);
+            WritePersistentQuestions(kept);
+            removedCount = removed.Count;
+            return true;
+        }
+        catch (Exception e)
+        {
+            error = e.Message;
+            Debug.LogException(e);
+            return false;
+        }
     }
 
     public static bool ImportQuestions(List<QuestionBank.Question> questions, string bankName,
         out string bankId, out int added, out int updated, out string error)
     {
-        bankId = GetBankId(bankName);
+        bankId = "";
         added = updated = 0;
         error = "";
-        if (string.IsNullOrWhiteSpace(bankName))
+        string trimmedName = (bankName ?? "").Trim();
+        if (string.IsNullOrEmpty(trimmedName))
         {
             error = "請輸入題庫名稱。";
             return false;
@@ -175,7 +319,12 @@ public static class CustomQuestionBankStore
         }
         try
         {
-            string safeName = CustomQuestionHtmlParser.SafeBankId(bankName);
+            // 若已有同名題庫則沿用其 bankId 更新；否則分配不與既有題庫或歷史紀錄衝突的新 bankId。
+            QuestionBank.CustomBankInfo existingByName = QuestionBank.CustomBanks.FirstOrDefault(
+                bank => string.Equals(bank.name, trimmedName, StringComparison.CurrentCultureIgnoreCase));
+            string safeName = existingByName != null ? existingByName.id : AllocateUniqueBankId(trimmedName);
+            bankId = safeName;
+
             for (int i = 0; i < questions.Count; i++)
             {
                 QuestionBank.Question question = questions[i];
@@ -185,7 +334,7 @@ public static class CustomQuestionBankStore
                     continue;
                 question.id = "custom_" + safeName + "_" + (i + 1).ToString("D4");
                 question.bankId = safeName;
-                question.bankName = bankName.Trim();
+                question.bankName = trimmedName;
             }
             List<QuestionBank.Question> valid = questions.Where(q => q != null &&
                 !string.IsNullOrWhiteSpace(q.id) && !string.IsNullOrWhiteSpace(q.stem) &&

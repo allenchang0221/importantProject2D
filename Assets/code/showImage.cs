@@ -55,6 +55,7 @@ public class showImage : MonoBehaviour, IJoyConBackHandler
 
     RectTransform questionImageArea;
     Vector2 lastQuestionImageAreaSize;
+    bool noQuestionsAvailable;
 
     [Header("文字題目（Resources/questionText.json 有資料的題目）")]
     [Tooltip("勾選後只抽有文字資料的題目，方便預覽文字版介面")]
@@ -85,11 +86,18 @@ public class showImage : MonoBehaviour, IJoyConBackHandler
         if (InfinitePracticeMode.HasPendingOutdoorHunt)
             InfinitePracticeMode.ResumeOutdoorHunt();
         ans = 'Z'; // 每題重新開始，避免沿用上一題的答案
+        noQuestionsAvailable = false;
         List<string> allFilesName = homeSubjectSelector.SelectedQuestionIds();
         if (onlyTextQuestions)
         {
             var textOnly = allFilesName.Where(id => QuestionBank.GetLocal(id) != null).ToList();
             if (textOnly.Count > 0) allFilesName = textOnly;
+        }
+        bool hadSelectedQuestions = allFilesName.Count > 0;
+        // 同一題目答對兩次後不再出現（測試指定題目或接續先前未提交的狩獵題目例外）
+        if (string.IsNullOrEmpty(forceQuestion))
+        {
+            allFilesName = allFilesName.Where(id => !questionHistory.IsMastered(id)).ToList();
         }
         // 依正在挑戰的怪物稀有度決定題目難度：越稀有的怪物，題目越難
         if (!string.IsNullOrEmpty(backpack.pendingMonster))
@@ -102,13 +110,32 @@ public class showImage : MonoBehaviour, IJoyConBackHandler
             allFilesName.Add(forceQuestion);
         if (allFilesName.Count == 0)
         {
+            noQuestionsAvailable = true;
             Current = default;
+            InfinitePracticeMode.ClearOutdoorHunt();
+            backpack.pendingMonster = null;
             if (practiceTitle != null) practiceTitle.text = "題目練習";
             if (myRawImage != null) myRawImage.gameObject.SetActive(false);
-            if (questionInfo != null) questionInfo.text = "目前沒有勾選科目的題目，請返回主畫面調整題庫篩選。";
-            if (showYourAns != null) showYourAns.text = "請返回主畫面調整題庫篩選";
+            if (questionInfo != null)
+                questionInfo.text = hadSelectedQuestions
+                    ? "目前勾選題庫的題目皆已答對兩次以上，不會再重複出題。請返回主畫面調整題庫篩選。"
+                    : "目前沒有勾選科目的題目，請返回主畫面調整題庫篩選。";
+            if (showYourAns != null)
+                showYourAns.text = hadSelectedQuestions
+                    ? "所選題庫已全部完成（每題答對兩次）"
+                    : "請返回主畫面調整題庫篩選";
             if (optionButtons != null) foreach (Button button in optionButtons) if (button != null) button.interactable = false;
-            if (submitButton != null) submitButton.interactable = false;
+            if (submitButton != null)
+            {
+                submitButton.interactable = true;
+                TMP_Text submitTmp = submitButton.GetComponentInChildren<TMP_Text>();
+                if (submitTmp != null) submitTmp.text = "返回主畫面";
+                else
+                {
+                    Text submitLegacy = submitButton.GetComponentInChildren<Text>();
+                    if (submitLegacy != null) submitLegacy.text = "返回主畫面";
+                }
+            }
             return;
         }
         // 載入 Resources/electronic 資料夾裡隨機一張題目圖
@@ -201,6 +228,11 @@ public class showImage : MonoBehaviour, IJoyConBackHandler
 
     void Update()
     {
+        if (noQuestionsAvailable && GameInput.GetKeyDown(KeyCode.Escape))
+        {
+            InfinitePracticeMode.ExitToHome();
+            return;
+        }
         // 放大中：Esc / Enter / 空白鍵關掉放大畫面
         if (zoomOverlay != null && zoomOverlay.activeSelf &&
             (GameInput.GetKeyDown(KeyCode.Escape) || GameInput.GetKeyDown(KeyCode.Return) || GameInput.GetKeyDown(KeyCode.KeypadEnter) || GameInput.GetKeyDown(KeyCode.Space)))
@@ -227,6 +259,11 @@ public class showImage : MonoBehaviour, IJoyConBackHandler
 
     public void submit()
     {
+        if (noQuestionsAvailable)
+        {
+            InfinitePracticeMode.ExitToHome();
+            return;
+        }
         InfinitePracticeMode.MarkOutdoorHuntSubmitted();
         SceneManager.LoadScene("showIsTrue");
     }
@@ -527,7 +564,24 @@ public class showImage : MonoBehaviour, IJoyConBackHandler
         var parts = new List<string>();
         Match m = Regex.Match(name, @"ch(\d+)");
         if (m.Success) parts.Add("第 " + int.Parse(m.Groups[1].Value) + " 章");
-        if (subject != "電子學") parts.Add(subject);
+        if (subject == homeSubjectSelector.AllCustomBanksKey)
+        {
+            if (bankQuestion != null)
+            {
+                string bankLabel = !string.IsNullOrWhiteSpace(bankQuestion.bankName)
+                    ? bankQuestion.bankName.Trim()
+                    : QuestionBank.ResolveCustomBankId(bankQuestion);
+                parts.Add(string.IsNullOrEmpty(bankLabel) ? subject : subject + " · " + bankLabel);
+            }
+            else
+            {
+                parts.Add(subject + " · <color=#94A3B8>已刪除</color>");
+            }
+        }
+        else if (subject != "電子學")
+        {
+            parts.Add(subject);
+        }
 
         string[] tokens = name.Split(new[] { '+', '_' }, System.StringSplitOptions.RemoveEmptyEntries);
         string[] sourceLabels = { "實習", "最新", "歷屆", "模擬實習", "模擬電子", "素養" };
