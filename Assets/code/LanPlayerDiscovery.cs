@@ -31,10 +31,21 @@ internal sealed class LanPlayerDiscovery : IDisposable
 
     public void Start()
     {
+#if UNITY_WEBGL && !UNITY_EDITOR
+        return;
+#else
         if (running) return;
         running = true;
-        var thread = new Thread(ReceiveLoop) { IsBackground = true, Name = "Blade LAN discovery" };
-        thread.Start();
+        try
+        {
+            var thread = new Thread(ReceiveLoop) { IsBackground = true, Name = "Blade LAN discovery" };
+            thread.Start();
+        }
+        catch
+        {
+            running = false;
+        }
+#endif
     }
 
     public void SetPresence(string playerName, string playerState, string matchMode)

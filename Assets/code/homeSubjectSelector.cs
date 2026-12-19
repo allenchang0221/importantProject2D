@@ -48,6 +48,7 @@ public sealed class homeSubjectSelector : MonoBehaviour, IJoyConBackHandler
     GameObject bankManagerStatusGO;
     GameObject deleteDialogGO;
     GameObject accountManageButtonGO;
+    Text accountManageLabel;
     Button confirmButton;
     Image confirmButtonImage;
     Text nicknameLabel;
@@ -476,9 +477,12 @@ public sealed class homeSubjectSelector : MonoBehaviour, IJoyConBackHandler
     void RefreshAccountSummary()
     {
         if (accountSummaryLabel == null) return;
+        bool needsSignIn = GoogleAccountManager.NeedsWebSignIn;
+        if (accountManageLabel != null)
+            accountManageLabel.text = needsSignIn ? "重新登入 Google" : "切換／登出 Google 帳號";
         if (!GoogleAccountManager.IsSignedIn)
         {
-            accountSummaryLabel.text = "尚未登入 Google 帳號";
+            accountSummaryLabel.text = needsSignIn ? "同步暫停，點暱稱重新登入" : "尚未登入 Google 帳號";
             return;
         }
         string email = GoogleAccountManager.CurrentEmail;
@@ -671,6 +675,7 @@ public sealed class homeSubjectSelector : MonoBehaviour, IJoyConBackHandler
         accountRect.anchoredPosition = new Vector2(42f, 28f);
         accountRect.sizeDelta = new Vector2(280f, 58f);
         accountManageButtonGO = accountBtn.gameObject;
+        accountManageLabel = accountBtn.GetComponentInChildren<Text>(true);
 
         Button cancel = NewButton(card, "取消", RowBg, CloseNameDialog, 25);
         RectTransform cancelRect = (RectTransform)cancel.transform;

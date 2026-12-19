@@ -1042,6 +1042,7 @@ public class questionHistory : MonoBehaviour, IJoyConBackHandler
         chartCard.offsetMax = new Vector2(-40f, -165f);
         chartCard.gameObject.AddComponent<Image>().color = new Color(0.12f, 0.075f, 0.045f, 0.9f);
         accuracyChart = NewUI("AccuracyChart", chartCard).gameObject.AddComponent<UIChart>();
+        accuracyChart.font = retroPixelTypography.LoadTMPFont();
         accuracyChart.compactLayout = true;
         accuracyChart.rectTransform.anchorMin = Vector2.zero;
         accuracyChart.rectTransform.anchorMax = Vector2.one;

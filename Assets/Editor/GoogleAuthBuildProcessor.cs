@@ -148,8 +148,8 @@ public sealed class GoogleAuthBuildProcessor : IPreprocessBuildWithReport, IPost
         {
             if (File.Exists(fullPath)) File.Delete(fullPath);
             if (File.Exists(fullPath + ".meta")) File.Delete(fullPath + ".meta");
+            AssetDatabase.Refresh();
         }
-        AssetDatabase.Refresh();
     }
 
     public static bool SyncAndroidManifestScheme(string androidClientId)

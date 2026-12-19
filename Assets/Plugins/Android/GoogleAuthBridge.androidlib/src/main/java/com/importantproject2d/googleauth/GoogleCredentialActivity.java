@@ -6,6 +6,8 @@ import android.content.Intent;
 import android.os.Bundle;
 import android.text.TextUtils;
 import android.util.Log;
+import android.view.View;
+import android.view.Window;
 import androidx.core.content.ContextCompat;
 import androidx.credentials.CredentialManager;
 import androidx.credentials.CredentialManagerCallback;
@@ -18,6 +20,7 @@ import com.google.android.gms.auth.api.identity.AuthorizationRequest;
 import com.google.android.gms.auth.api.identity.AuthorizationResult;
 import com.google.android.gms.auth.api.identity.Identity;
 import com.google.android.gms.common.api.ApiException;
+import com.google.android.gms.common.api.CommonStatusCodes;
 import com.google.android.gms.common.api.Scope;
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption;
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential;
@@ -33,6 +36,8 @@ public class GoogleCredentialActivity extends Activity {
 
     private String receiver, callback, error, email, idToken, displayName, pictureUrl;
     private boolean refreshMode;
+    private boolean flowStarted;
+    private boolean awaitingAuthorizeResult;
     private boolean completed;
 
     @Override
@@ -49,14 +54,36 @@ public class GoogleCredentialActivity extends Activity {
             idToken = state.getString("idToken", "");
             displayName = state.getString("displayName", "");
             pictureUrl = state.getString("pictureUrl", "");
-            return;
+            awaitingAuthorizeResult = state.getBoolean("awaitingAuthorizeResult", false);
+            if (awaitingAuthorizeResult) {
+                flowStarted = true;
+                return;
+            }
         }
 
         if (refreshMode) {
+            flowStarted = true;
             authorize(false);
             return;
         }
 
+        scheduleCredentialSignIn();
+    }
+
+    private void scheduleCredentialSignIn() {
+        if (flowStarted || completed) return;
+        flowStarted = true;
+        Window window = getWindow();
+        View decor = window != null ? window.getDecorView() : null;
+        if (decor != null) {
+            decor.post(this::startCredentialSignIn);
+        } else {
+            startCredentialSignIn();
+        }
+    }
+
+    private void startCredentialSignIn() {
+        if (completed || isFinishing() || isDestroyed()) return;
         try {
             String webId = getIntent().getStringExtra("webId");
             if (webId == null || webId.trim().isEmpty()) {
@@ -73,6 +100,7 @@ public class GoogleCredentialActivity extends Activity {
                 new CredentialManagerCallback<GetCredentialResponse, GetCredentialException>() {
                     @Override
                     public void onResult(GetCredentialResponse response) {
+                        if (completed) return;
                         try {
                             if (!(response.getCredential() instanceof CustomCredential))
                                 throw new IllegalStateException("Unexpected credential");
@@ -95,11 +123,12 @@ public class GoogleCredentialActivity extends Activity {
 
                     @Override
                     public void onError(GetCredentialException e) {
-                        Log.e(TAG, "CredentialManager getCredential failed: " + e.getType() + " / " + e.getMessage(), e);
+                        if (completed) return;
                         if (e instanceof GetCredentialCancellationException) {
                             fail("已取消 Google 登入。");
                             return;
                         }
+                        Log.e(TAG, "CredentialManager getCredential failed: " + e.getType(), e);
                         failFallback("Google 原生登入不可用（" + e.getType() + "）：" + describeException(e));
                     }
                 });
@@ -107,6 +136,11 @@ public class GoogleCredentialActivity extends Activity {
             Log.e(TAG, "Failed to start CredentialManager sign-in", e);
             failFallback("無法啟動 Google 原生登入：" + describeException(e));
         }
+    }
+
+    private static boolean isCanceled(Exception e) {
+        return e instanceof java.util.concurrent.CancellationException
+            || (e instanceof ApiException && ((ApiException) e).getStatusCode() == CommonStatusCodes.CANCELED);
     }
 
     private void authorize(boolean interactive) {
@@ -135,8 +169,10 @@ public class GoogleCredentialActivity extends Activity {
                             return;
                         }
                         try {
+                            awaitingAuthorizeResult = true;
                             startIntentSenderForResult(result.getPendingIntent().getIntentSender(), AUTHORIZE, null, 0, 0, 0);
                         } catch (Exception e) {
+                            awaitingAuthorizeResult = false;
                             Log.e(TAG, "Failed to launch authorization resolution", e);
                             failFallback("無法開啟 Google 雲端授權：" + describeException(e));
                         }
@@ -144,7 +180,12 @@ public class GoogleCredentialActivity extends Activity {
                         complete(result);
                     }
                 })
+                .addOnCanceledListener(() -> fail("已取消 Google 雲端授權。"))
                 .addOnFailureListener(e -> {
+                    if (isCanceled(e)) {
+                        fail("已取消 Google 雲端授權。");
+                        return;
+                    }
                     Log.e(TAG, "AuthorizationClient authorize failed", e);
                     if (interactive) {
                         failFallback("Google 雲端授權失敗：" + describeException(e));
@@ -169,19 +210,29 @@ public class GoogleCredentialActivity extends Activity {
         state.putString("idToken", idToken);
         state.putString("displayName", displayName);
         state.putString("pictureUrl", pictureUrl);
+        state.putBoolean("awaitingAuthorizeResult", awaitingAuthorizeResult);
     }
 
     @Override
     protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
-        if (request != AUTHORIZE) return;
-        if (result != RESULT_OK || data == null) {
+        if (request != AUTHORIZE || completed) return;
+        awaitingAuthorizeResult = false;
+        if (result == RESULT_CANCELED) {
             fail("已取消 Google 雲端授權。");
+            return;
+        }
+        if (result != RESULT_OK || data == null) {
+            fail("未收到 Google 雲端授權結果，請重試。");
             return;
         }
         try {
             complete(Identity.getAuthorizationClient(this).getAuthorizationResultFromIntent(data));
         } catch (Exception e) {
+            if (isCanceled(e)) {
+                fail("已取消 Google 雲端授權。");
+                return;
+            }
             Log.e(TAG, "getAuthorizationResultFromIntent failed", e);
             failFallback("無法取得 Google 雲端授權：" + describeException(e));
         }
@@ -196,6 +247,7 @@ public class GoogleCredentialActivity extends Activity {
     }
 
     private void complete(AuthorizationResult result) {
+        if (completed) return;
         if (result == null) {
             failFallback("未收到 Google 授權結果。");
             return;

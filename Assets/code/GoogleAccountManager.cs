@@ -75,7 +75,6 @@ public sealed class GoogleAccountManager : MonoBehaviour
     const string AuthEndpoint = "https://accounts.google.com/o/oauth2/v2/auth";
     const string TokenEndpoint = "https://oauth2.googleapis.com/token";
     const string UserInfoEndpoint = "https://openidconnect.googleapis.com/v1/userinfo";
-    const string RevokeEndpoint = "https://oauth2.googleapis.com/revoke";
     const string DriveScope = "https://www.googleapis.com/auth/drive.appdata";
     const string OAuthScopes = "openid email profile " + DriveScope;
     const string DrivePermissionHint = "請重新登入，勾選 Google 雲端硬碟的應用程式設定資料權限後再繼續。";
@@ -113,7 +112,19 @@ public sealed class GoogleAccountManager : MonoBehaviour
     public static GoogleAccountManager Instance => EnsureInstance();
 
     static bool HasLocalSession => instance != null && instance.session != null && !string.IsNullOrWhiteSpace(instance.session.sub);
-    public static bool IsSignedIn => HasLocalSession && instance.session.driveAppDataGranted;
+    static bool HasLocalProfile => HasLocalSession && instance.session.driveAppDataGranted;
+    public static bool NeedsWebSignIn
+    {
+        get
+        {
+#if UNITY_WEBGL && !UNITY_EDITOR
+            return HasLocalSession && string.IsNullOrEmpty(instance.session.accessToken);
+#else
+            return false;
+#endif
+        }
+    }
+    public static bool IsSignedIn => HasLocalProfile && !NeedsWebSignIn;
     public static bool IsBusy => instance != null && (instance.isSigningIn || instance.isSigningOut);
     public static bool IsSigningIn => instance != null && instance.isSigningIn;
     public static SyncState CurrentSyncState => instance != null ? instance.syncState : SyncState.Idle;
@@ -146,6 +157,7 @@ public sealed class GoogleAccountManager : MonoBehaviour
     string statusMessage = "";
     string errorMessage = "";
     bool isSigningIn;
+    int signInAttempt;
     bool isSigningOut;
     bool isStartingUp;
     bool isApplyingCloudData;
@@ -192,7 +204,7 @@ public sealed class GoogleAccountManager : MonoBehaviour
     static extern void GoogleAuthStartWebGL(string receiver, string tokenCallback, string errorCallback, string clientId, string scope, string prompt);
 
     [DllImport("__Internal")]
-    static extern void GoogleAuthRevokeWebGL(string token);
+    static extern void GoogleAuthCancelWebGL();
 #endif
 
     void Awake()
@@ -363,6 +375,13 @@ public sealed class GoogleAccountManager : MonoBehaviour
 
         if (IsSignedIn && !isStartingUp && !isSyncingNow && !isSigningIn && !isSigningOut)
         {
+#if UNITY_WEBGL && !UNITY_EDITOR
+            if (DateTime.UtcNow.Ticks >= session.accessTokenExpiresUtcTicks)
+            {
+                RequireWebSignIn();
+                return;
+            }
+#endif
             if (hasPendingUpload && nextAutoSyncTime < 0f &&
                 (syncState == SyncState.OfflinePending || syncState == SyncState.Error))
                 nextAutoSyncTime = Time.unscaledTime + 15f;
@@ -399,6 +418,7 @@ public sealed class GoogleAccountManager : MonoBehaviour
 #if UNITY_IOS && !UNITY_EDITOR
         GoogleAuthCancelIOS();
 #endif
+        instance.signInAttempt++;
         instance.ClearQueuedCallbacks();
         instance.ClearPendingAuth();
         instance.isSigningIn = false;
@@ -433,7 +453,8 @@ public sealed class GoogleAccountManager : MonoBehaviour
     /// <summary>當本機遊戲資料變更（圖鑑、背包、紀錄、金幣、題庫、暱稱）時呼叫，觸發自動備份與雲端同步。</summary>
     public static void NotifyLocalDataChanged(bool immediate = false)
     {
-        if (instance == null || instance.isApplyingCloudData || !IsSignedIn) return;
+        // 網頁授權過期時仍要保存同一帳號的離線進度，重新登入後再合併。
+        if (instance == null || instance.isApplyingCloudData || !HasLocalProfile) return;
 
         long nowTicks = Math.Max(DateTime.UtcNow.Ticks, instance.localUpdatedUtcTicks + 1);
         instance.localUpdatedUtcTicks = nowTicks;
@@ -442,7 +463,7 @@ public sealed class GoogleAccountManager : MonoBehaviour
         instance.SetPendingUpload(true);
         instance.SaveCurrentAccountLocalCache();
         instance.nextAutoSyncTime = Time.unscaledTime + (immediate ? 0.25f : AutoSyncDebounceSeconds);
-        if (instance.syncState != SyncState.Syncing)
+        if (!NeedsWebSignIn && instance.syncState != SyncState.Syncing)
             instance.syncState = SyncState.OfflinePending;
         NotifyStateChanged();
     }
@@ -496,6 +517,15 @@ public sealed class GoogleAccountManager : MonoBehaviour
             return;
 
         session = loaded;
+#if UNITY_WEBGL && !UNITY_EDITOR
+        if (NeedsWebSignIn || DateTime.UtcNow.Ticks >= session.accessTokenExpiresUtcTicks)
+        {
+            // Keep the last saved account profile available offline after a browser reload.
+            RestoreSessionProfile();
+            RequireWebSignIn();
+            return;
+        }
+#endif
         if (IsSignedIn) RestoreSessionProfile();
         statusMessage = "正在確認 Google 雲端存檔…";
         syncState = SyncState.Syncing;
@@ -541,7 +571,7 @@ public sealed class GoogleAccountManager : MonoBehaviour
 
         bool tokenReady = false;
         yield return EnsureValidAccessTokenCoroutine(ok => tokenReady = ok);
-        if (!HasLocalSession || isSigningIn)
+        if (!HasLocalSession || isSigningIn || NeedsWebSignIn)
         {
             isStartingUp = false;
             yield break;
@@ -589,12 +619,16 @@ public sealed class GoogleAccountManager : MonoBehaviour
             else if (req.responseCode == 401)
             {
                 isStartingUp = false;
+#if UNITY_WEBGL && !UNITY_EDITOR
+                RequireWebSignIn();
+#else
                 session = null;
                 DeleteSavedSession();
                 syncState = SyncState.Error;
                 statusMessage = "";
                 errorMessage = "Google 登入授權已失效，請重新登入。";
                 NotifyStateChanged();
+#endif
                 yield break;
             }
         }
@@ -656,7 +690,10 @@ public sealed class GoogleAccountManager : MonoBehaviour
         }
 
         ClearQueuedCallbacks();
+#if UNITY_ANDROID && !UNITY_EDITOR
         androidPkceFallbackAttempted = false;
+#endif
+        signInAttempt++;
         isSigningIn = true;
         errorMessage = "";
         statusMessage = "正在開啟 Google 登入畫面…";
@@ -665,7 +702,7 @@ public sealed class GoogleAccountManager : MonoBehaviour
 #if UNITY_WEBGL && !UNITY_EDITOR
         pendingClientId = config.webClientId;
         GoogleAuthStartWebGL(gameObject.name, nameof(OnWebAuthToken), nameof(OnMobileAuthError),
-            config.webClientId, OAuthScopes, forceAccountChooser ? "select_account consent" : "consent");
+            config.webClientId, OAuthScopes, NeedsWebSignIn ? "select_account" : "select_account consent");
 #elif UNITY_ANDROID && !UNITY_EDITOR
         if (!string.IsNullOrWhiteSpace(config.webClientId))
             StartAndroidCredentialSignIn(config.webClientId);
@@ -1091,6 +1128,7 @@ public sealed class GoogleAccountManager : MonoBehaviour
         string fallbackIdToken = null, string fallbackName = null, string fallbackPicture = null)
     {
         if (!isSigningIn) yield break;
+        int attempt = signInAttempt;
         // 僅接受 Google 實際核准的範圍，未授權前不切換帳號或讀寫存檔。
         if (!string.IsNullOrWhiteSpace(grantedScopes) && !HasDriveScope(grantedScopes))
         {
@@ -1101,6 +1139,7 @@ public sealed class GoogleAccountManager : MonoBehaviour
         {
             GoogleDriveAppDataClient.DriveResult<string> permissionCheck = null;
             yield return GoogleDriveAppDataClient.FindSaveFile(accessToken, result => permissionCheck = result);
+            if (!isSigningIn || attempt != signInAttempt) yield break;
             if (permissionCheck == null || !permissionCheck.ok)
             {
                 string message = permissionCheck != null && permissionCheck.insufficientScope
@@ -1162,7 +1201,7 @@ public sealed class GoogleAccountManager : MonoBehaviour
         if (string.IsNullOrWhiteSpace(email) && !string.IsNullOrWhiteSpace(expectedEmail))
             email = expectedEmail;
 
-        if (!isSigningIn) yield break;
+        if (!isSigningIn || attempt != signInAttempt) yield break;
         if (string.IsNullOrWhiteSpace(sub))
         {
             HandleAuthFailure(!string.IsNullOrWhiteSpace(userInfoError) ? userInfoError : "無法取得 Google 帳號識別碼（sub）。");
@@ -1925,10 +1964,14 @@ public sealed class GoogleAccountManager : MonoBehaviour
             if (hasPendingUpload)
                 yield return SyncWithCloudCoroutine(preserveActiveGameplayState: true, silentWhenUnchanged: false, forceFullFetch: true);
 
-            string tokenToRevoke = session != null ? session.accessToken : null;
-#if UNITY_WEBGL && !UNITY_EDITOR
-            if (!string.IsNullOrWhiteSpace(tokenToRevoke))
-                GoogleAuthRevokeWebGL(tokenToRevoke);
+            // 登出與切換帳號只清除本機登入狀態，不撤銷其他裝置的 Google 授權。
+#if UNITY_ANDROID && !UNITY_EDITOR
+            try
+            {
+                using (var bridge = new AndroidJavaClass("com.importantproject2d.googleauth.GoogleAuthBridge"))
+                    bridge.CallStatic("clearCredentialState");
+            }
+            catch { }
 #endif
         }
 
@@ -1956,6 +1999,25 @@ public sealed class GoogleAccountManager : MonoBehaviour
     }
 
     // ───────────── Token 刷新 ─────────────
+
+#if UNITY_WEBGL && !UNITY_EDITOR
+    // GIS 的權杖到期或被拒絕後，必須等使用者再次點擊登入，不能從背景同步開啟彈窗。
+    void RequireWebSignIn()
+    {
+        if (!HasLocalSession) return;
+        if (!NeedsWebSignIn)
+        {
+            session.accessToken = "";
+            session.accessTokenExpiresUtcTicks = 0;
+            SaveSession(session);
+        }
+        nextAutoSyncTime = nextBackgroundPollTime = -1f;
+        syncState = SyncState.Error;
+        statusMessage = "";
+        errorMessage = "Google 授權已失效。請重新登入原帳號，繼續同步本機進度。";
+        NotifyStateChanged();
+    }
+#endif
 
     IEnumerator EnsureValidAccessTokenCoroutine(Action<bool> onResult)
     {
@@ -1988,6 +2050,9 @@ public sealed class GoogleAccountManager : MonoBehaviour
 #endif
         if (!HasLocalSession || string.IsNullOrWhiteSpace(session.refreshToken))
         {
+#if UNITY_WEBGL && !UNITY_EDITOR
+            RequireWebSignIn();
+#endif
             onResult?.Invoke(false);
             yield break;
         }
@@ -2442,6 +2507,7 @@ public sealed class GoogleAccountManager : MonoBehaviour
 
     void HandleAuthFailure(string message)
     {
+        signInAttempt++;
         StopLoopbackListener();
         ClearPendingAuth();
         isSigningIn = false;
@@ -2461,6 +2527,9 @@ public sealed class GoogleAccountManager : MonoBehaviour
 
     void ClearPendingAuth()
     {
+#if UNITY_WEBGL && !UNITY_EDITOR
+        GoogleAuthCancelWebGL();
+#endif
         pendingCodeVerifier = null;
         pendingState = null;
         pendingRedirectUri = null;

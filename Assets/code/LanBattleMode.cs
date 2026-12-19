@@ -1029,6 +1029,10 @@ public sealed class LanBattleMode : MonoBehaviour, IJoyConBackHandler
 
     void StartHosting()
     {
+#if UNITY_WEBGL && !UNITY_EDITOR
+        lobbyStatusText.text = "網頁版（WebGL）受瀏覽器限制不支援區網連線，請使用電腦版或手機版進行連機對戰。";
+        return;
+#else
         string name = RequireNickname();
         if (name == null) return;
         int value = 0;
@@ -1073,6 +1077,7 @@ public sealed class LanBattleMode : MonoBehaviour, IJoyConBackHandler
         {
             ReturnToLobby("建立房間失敗：" + e.Message);
         }
+#endif
     }
 
     // 先確認房主的題目可用。缺圖時從後面的候選題補足，加入者不必連到外部圖床。
@@ -1145,6 +1150,10 @@ public sealed class LanBattleMode : MonoBehaviour, IJoyConBackHandler
 
     void JoinRoom()
     {
+#if UNITY_WEBGL && !UNITY_EDITOR
+        lobbyStatusText.text = "網頁版（WebGL）受瀏覽器限制不支援區網連線，請使用電腦版或手機版進行連機對戰。";
+        return;
+#else
         string name = RequireNickname();
         if (name == null) return;
         string address = (addressInput.text ?? "").Trim();
@@ -1164,6 +1173,7 @@ public sealed class LanBattleMode : MonoBehaviour, IJoyConBackHandler
         {
             ReturnToLobby("無法連線：" + e.Message);
         }
+#endif
     }
 
     void ResetRoom(bool asHost, string name)

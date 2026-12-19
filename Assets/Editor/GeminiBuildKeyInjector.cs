@@ -63,8 +63,8 @@ public class GeminiBuildKeyInjector : IPreprocessBuildWithReport, IPostprocessBu
         {
             if (File.Exists(fullPath)) File.Delete(fullPath);
             if (File.Exists(fullPath + ".meta")) File.Delete(fullPath + ".meta");
+            AssetDatabase.Refresh();
         }
-        AssetDatabase.Refresh();
     }
 
     [MenuItem("Tools/Gemini/檢查打包金鑰狀態")]

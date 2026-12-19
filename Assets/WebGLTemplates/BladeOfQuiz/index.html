@@ -1,0 +1,213 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+  <head>
+    <meta charset="utf-8" />
+    <meta http-equiv="Content-Type" content="text/html; charset=utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, height=device-height, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+    />
+    <title>{{{ PRODUCT_NAME }}}</title>
+    <script id="google-gsi-client-script" src="https://accounts.google.com/gsi/client" async onerror="this.remove()"></script>
+    <style>
+      html,
+      body {
+        width: 100%;
+        height: 100%;
+        margin: 0;
+        padding: 0;
+        overflow: hidden;
+        background: #1e120a;
+        color: #faeacf;
+        font-family: "Microsoft JhengHei", "PingFang TC", system-ui, -apple-system, sans-serif;
+        -webkit-user-select: none;
+        user-select: none;
+        touch-action: none;
+      }
+
+      #unity-container {
+        position: fixed;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        background: #1e120a;
+      }
+
+      #unity-canvas {
+        width: 100%;
+        height: 100%;
+        display: block;
+        background: #1e120a;
+        outline: none;
+      }
+
+      #unity-loading-overlay {
+        position: fixed;
+        inset: 0;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 18px;
+        background: radial-gradient(circle at center, #321e11 0%, #1e120a 75%);
+        z-index: 10;
+        padding: 24px;
+        box-sizing: border-box;
+      }
+
+      #unity-title {
+        font-size: clamp(24px, 4vw, 38px);
+        font-weight: 700;
+        letter-spacing: 0.06em;
+        color: #faeacf;
+        text-shadow: 0 2px 10px rgba(0, 0, 0, 0.55);
+      }
+
+      #unity-progress-track {
+        width: min(440px, 82vw);
+        height: 18px;
+        border-radius: 999px;
+        background: rgba(14, 8, 4, 0.78);
+        border: 2px solid #d4964c;
+        overflow: hidden;
+        box-shadow: 0 4px 16px rgba(0, 0, 0, 0.45);
+      }
+
+      #unity-progress-fill {
+        width: 0%;
+        height: 100%;
+        background: linear-gradient(90deg, #b85b2c, #f2ad57);
+        transition: width 0.12s ease-out;
+      }
+
+      #unity-progress-text {
+        font-size: 15px;
+        color: #d9be95;
+      }
+
+      #unity-warning {
+        position: fixed;
+        top: 12px;
+        left: 50%;
+        transform: translateX(-50%);
+        max-width: min(640px, 92vw);
+        z-index: 20;
+        display: none;
+        pointer-events: auto;
+      }
+
+      .unity-banner {
+        padding: 10px 16px;
+        border-radius: 8px;
+        margin-bottom: 8px;
+        font-size: 14px;
+        line-height: 1.45;
+        box-shadow: 0 4px 14px rgba(0, 0, 0, 0.4);
+      }
+
+      .unity-banner.error {
+        background: #9f2920;
+        color: #fff6ee;
+      }
+
+      .unity-banner.warning {
+        background: #7c5218;
+        color: #fff6ee;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="unity-container">
+      <canvas id="unity-canvas" width={{{ WIDTH }}} height={{{ HEIGHT }}} tabindex="-1"></canvas>
+    </div>
+
+    <div id="unity-loading-overlay">
+      <div id="unity-title">{{{ PRODUCT_NAME }}}</div>
+      <div id="unity-progress-track">
+        <div id="unity-progress-fill"></div>
+      </div>
+      <div id="unity-progress-text">正在載入遊戲資源… 0%</div>
+    </div>
+
+    <div id="unity-warning"></div>
+
+    <script>
+      var canvas = document.querySelector("#unity-canvas");
+      var loadingOverlay = document.querySelector("#unity-loading-overlay");
+      var progressFill = document.querySelector("#unity-progress-fill");
+      var progressText = document.querySelector("#unity-progress-text");
+      var warningBanner = document.querySelector("#unity-warning");
+
+      function unityShowBanner(msg, type) {
+        function updateBannerVisibility() {
+          warningBanner.style.display = warningBanner.children.length ? "block" : "none";
+        }
+        var div = document.createElement("div");
+        div.className = "unity-banner " + (type === "error" ? "error" : "warning");
+        div.textContent = msg;
+        warningBanner.appendChild(div);
+        if (type !== "error") {
+          setTimeout(function () {
+            if (div.parentNode) div.parentNode.removeChild(div);
+            updateBannerVisibility();
+          }, 5000);
+        }
+        updateBannerVisibility();
+      }
+
+      var buildUrl = "Build";
+      var loaderUrl = buildUrl + "/{{{ LOADER_FILENAME }}}";
+      var config = {
+        dataUrl: buildUrl + "/{{{ DATA_FILENAME }}}",
+        frameworkUrl: buildUrl + "/{{{ FRAMEWORK_FILENAME }}}",
+#if USE_THREADS
+        workerUrl: buildUrl + "/{{{ WORKER_FILENAME }}}",
+#endif
+#if USE_WASM
+        codeUrl: buildUrl + "/{{{ CODE_FILENAME }}}",
+#endif
+#if MEMORY_FILENAME
+        memoryUrl: buildUrl + "/{{{ MEMORY_FILENAME }}}",
+#endif
+#if SYMBOLS_FILENAME
+        symbolsUrl: buildUrl + "/{{{ SYMBOLS_FILENAME }}}",
+#endif
+        streamingAssetsUrl: "StreamingAssets",
+        companyName: {{{ JSON.stringify(COMPANY_NAME) }}},
+        productName: {{{ JSON.stringify(PRODUCT_NAME) }}},
+        productVersion: {{{ JSON.stringify(PRODUCT_VERSION) }}},
+        showBanner: unityShowBanner,
+        autoSyncPersistentDataPath: true,
+      };
+
+#if BACKGROUND_FILENAME
+      canvas.style.background = "url('" + buildUrl + "/{{{ BACKGROUND_FILENAME.replace(/'/g, '%27') }}}') center / cover";
+#endif
+
+      var script = document.createElement("script");
+      script.src = loaderUrl;
+      script.onload = function () {
+        createUnityInstance(canvas, config, function (progress) {
+          var pct = Math.min(100, Math.round(progress * 100));
+          progressFill.style.width = pct + "%";
+          progressText.textContent = pct >= 90
+            ? "正在初始化遊戲引擎… " + pct + "%"
+            : "正在載入遊戲資源… " + pct + "%";
+        })
+          .then(function () {
+            loadingOverlay.style.display = "none";
+          })
+          .catch(function (message) {
+            progressText.textContent = "遊戲載入失敗";
+            unityShowBanner("無法啟動 WebGL：" + message, "error");
+          });
+      };
+      script.onerror = function () {
+        progressText.textContent = "無法載入遊戲啟動檔";
+        unityShowBanner("找不到 Build/{{{ LOADER_FILENAME }}}，請確認是透過 http:// 或 https:// 網址開啟，而非直接雙擊檔案。", "error");
+      };
+
+      document.body.appendChild(script);
+    </script>
+  </body>
+</html>

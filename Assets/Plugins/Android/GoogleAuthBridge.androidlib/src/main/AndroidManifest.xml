@@ -4,6 +4,7 @@
             android:name="com.importantproject2d.googleauth.GoogleAuthRedirectActivity"
             android:exported="true"
             android:launchMode="singleTask"
+            android:configChanges="mcc|mnc|locale|touchscreen|keyboard|keyboardHidden|navigation|orientation|screenLayout|uiMode|screenSize|smallestScreenSize|fontScale|layoutDirection|density"
             android:theme="@android:style/Theme.Translucent.NoTitleBar">
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
@@ -12,6 +13,10 @@
                 <data android:scheme="com.googleusercontent.apps.656201551870-865oc8djfmgsod14sb73ng4a5epvq0e0" />
             </intent-filter>
         </activity>
-        <activity android:name="com.importantproject2d.googleauth.GoogleCredentialActivity" android:exported="false" android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+        <activity
+            android:name="com.importantproject2d.googleauth.GoogleCredentialActivity"
+            android:exported="false"
+            android:configChanges="mcc|mnc|locale|touchscreen|keyboard|keyboardHidden|navigation|orientation|screenLayout|uiMode|screenSize|smallestScreenSize|fontScale|layoutDirection|density"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
     </application>
 </manifest>

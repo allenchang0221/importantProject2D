@@ -4,6 +4,11 @@ import android.app.Activity;
 import android.content.Intent;
 import android.net.Uri;
 import android.os.Bundle;
+import androidx.core.content.ContextCompat;
+import androidx.credentials.ClearCredentialStateRequest;
+import androidx.credentials.CredentialManager;
+import androidx.credentials.CredentialManagerCallback;
+import androidx.credentials.exceptions.ClearCredentialException;
 
 public final class GoogleAuthBridge {
     private static volatile String receiverObject = "";
@@ -62,6 +67,30 @@ public final class GoogleAuthBridge {
                     activity.startActivity(intent);
                 } catch (Exception e) {
                     sendUnityMessage(receiver, error, "fallback_pkce:無法啟動 Google 原生登入：" + e.getMessage());
+                }
+            }
+        });
+    }
+
+    public static void clearCredentialState() {
+        final Activity activity = getUnityActivity();
+        if (activity == null) return;
+        activity.runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    CredentialManager.create(activity).clearCredentialStateAsync(
+                        new ClearCredentialStateRequest(),
+                        null,
+                        ContextCompat.getMainExecutor(activity),
+                        new CredentialManagerCallback<Void, ClearCredentialException>() {
+                            @Override
+                            public void onResult(Void result) {}
+
+                            @Override
+                            public void onError(ClearCredentialException e) {}
+                        });
+                } catch (Exception ignored) {
                 }
             }
         });

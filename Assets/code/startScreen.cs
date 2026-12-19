@@ -131,7 +131,8 @@ public class startScreen : MonoBehaviour
         {
             if (googleSignInButton != null) googleSignInButton.interactable = !busy;
             if (googleSignInLabel != null)
-                googleSignInLabel.text = signingIn ? "等待 Google 授權…" : "使用 Google 帳號登入";
+                googleSignInLabel.text = signingIn ? "等待 Google 授權…" :
+                    GoogleAccountManager.NeedsWebSignIn ? "重新登入 Google" : "使用 Google 帳號登入";
             if (cancelSignInButtonGO != null) cancelSignInButtonGO.SetActive(signingIn);
         }
         else

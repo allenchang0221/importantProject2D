@@ -57,7 +57,7 @@ public sealed class LeaderboardBuildProcessor : IPreprocessBuildWithReport, IPos
         {
             if (File.Exists(fullPath)) File.Delete(fullPath);
             if (File.Exists(fullPath + ".meta")) File.Delete(fullPath + ".meta");
+            AssetDatabase.Refresh();
         }
-        AssetDatabase.Refresh();
     }
 }

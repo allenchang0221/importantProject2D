@@ -38,6 +38,8 @@ public sealed class retroPixelTypography : MonoBehaviour
             new[] { "Microsoft JhengHei", "Microsoft YaHei", "PingFang TC", "Noto Sans CJK TC", "Arial" }, 32);
     }
 
+    Coroutine sceneRefreshCoroutine;
+
     void Awake()
     {
         if (instance != null && instance != this)
@@ -51,7 +53,7 @@ public sealed class retroPixelTypography : MonoBehaviour
         SceneManager.sceneLoaded += OnSceneLoaded;
         BuildTMPFont();
         ApplyToLoadedUI();
-        StartCoroutine(RefreshRuntimeUI());
+        ScheduleSceneRefresh();
     }
 
     void OnDestroy()
@@ -64,6 +66,7 @@ public sealed class retroPixelTypography : MonoBehaviour
     void OnSceneLoaded(Scene scene, LoadSceneMode mode)
     {
         ApplyToLoadedUI();
+        ScheduleSceneRefresh();
     }
 
     /// <summary>Returns the bundled CJK pixel font asset for TextMeshPro UI text.</summary>
@@ -89,14 +92,20 @@ public sealed class retroPixelTypography : MonoBehaviour
         LoadTMPFont();
     }
 
-    IEnumerator RefreshRuntimeUI()
+    void ScheduleSceneRefresh()
     {
-        var wait = new WaitForSeconds(0.35f);
-        while (true)
-        {
-            ApplyToLoadedUI();
-            yield return wait;
-        }
+        if (sceneRefreshCoroutine != null) StopCoroutine(sceneRefreshCoroutine);
+        sceneRefreshCoroutine = StartCoroutine(RefreshAfterSceneLoad());
+    }
+
+    IEnumerator RefreshAfterSceneLoad()
+    {
+        // 只在場景載入後補掃幾次以涵蓋 AfterSceneLoad 建立的 UI，避免每 0.35 秒全場 FindObjectsOfType 造成手機卡頓
+        yield return null;
+        ApplyToLoadedUI();
+        yield return new WaitForSecondsRealtime(0.5f);
+        ApplyToLoadedUI();
+        sceneRefreshCoroutine = null;
     }
 
     void ApplyToLoadedUI()
