@@ -120,7 +120,7 @@ public class GoogleCredentialActivity extends Activity {
                             if (!GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL.equals(credential.getType()))
                                 throw new IllegalStateException("Unexpected credential type: " + credential.getType());
                             GoogleIdTokenCredential googleCred = GoogleIdTokenCredential.createFrom(credential.getData());
-                            email = googleCred.getId();
+                            email = googleCred.getEmail();
                             idToken = googleCred.getIdToken() != null ? googleCred.getIdToken() : "";
                             displayName = googleCred.getDisplayName() != null ? googleCred.getDisplayName() : "";
                             pictureUrl = googleCred.getProfilePictureUri() != null
