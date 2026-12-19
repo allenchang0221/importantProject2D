@@ -185,12 +185,14 @@ public sealed class GoogleAuthConfig
     public bool IsConfiguredForCurrentPlatform(out string reason)
     {
 #if UNITY_ANDROID && !UNITY_EDITOR
-        if (!string.IsNullOrWhiteSpace(webClientId) || !string.IsNullOrWhiteSpace(androidClientId))
+        if (!string.IsNullOrWhiteSpace(webClientId) && !string.IsNullOrWhiteSpace(androidClientId))
         {
             reason = "";
             return true;
         }
-        reason = "尚未設定 Android 或網頁應用程式 Google OAuth Client ID，請先完成 Google 登入設定並重新打包。";
+        reason = string.IsNullOrWhiteSpace(webClientId)
+            ? "Android 登入需要設定 Web Client ID，供 Google Credential Manager 取得帳號，請完成 Google 登入設定並重新打包。"
+            : "Android 登入需要設定 Android Client ID，並在 Google Cloud Console 以此 APK 的套件名稱與簽章 SHA-1 建立 Android OAuth 用戶端，請完成設定並重新打包。";
         return false;
 #else
         string clientId = GetActiveClientId();
@@ -215,7 +217,7 @@ public sealed class GoogleAuthConfig
 
     /// <summary>
     /// 將 Google Client ID（例如 12345-abc.apps.googleusercontent.com）
-    /// 轉換為行動端反向 Scheme（com.googleusercontent.apps.12345-abc）。
+    /// 轉換為 iOS 反向 Scheme（com.googleusercontent.apps.12345-abc）。
     /// </summary>
     public static string BuildReverseClientIdScheme(string clientId)
     {

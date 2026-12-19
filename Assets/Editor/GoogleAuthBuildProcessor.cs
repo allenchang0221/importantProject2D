@@ -1,7 +1,7 @@
 using System;
 using System.IO;
 using System.Text;
-using System.Text.RegularExpressions;
+
 using UnityEditor;
 using UnityEditor.Build;
 using UnityEditor.Build.Reporting;
@@ -13,14 +13,12 @@ using UnityEditor.iOS.Xcode;
 /// <summary>
 /// 打包時自動處理 Google OAuth 設定：
 /// 1. 從 google_auth.local.json / google_auth.enc 加密嵌入暫存檔 Assets/Resources/google_auth_cfg.bytes，打包完成立刻刪除（絕不進入 Git）。
-/// 2. Android：自動將反向 Client ID Scheme 寫入 GoogleAuthBridge.androidlib/src/main/AndroidManifest.xml。
-/// 3. iOS：自動將 URL Scheme 與 AuthenticationServices.framework 加入 Xcode 專案。
+
+/// 2. iOS：自動將 URL Scheme 與 AuthenticationServices.framework 加入 Xcode 專案。
 /// </summary>
 [InitializeOnLoad]
 public sealed class GoogleAuthBuildProcessor : IPreprocessBuildWithReport, IPostprocessBuildWithReport
 {
-    public const string AndroidManifestRelativePath =
-        "Assets/Plugins/Android/GoogleAuthBridge.androidlib/src/main/AndroidManifest.xml";
 
     public int callbackOrder => 10;
 
@@ -47,9 +45,11 @@ public sealed class GoogleAuthBuildProcessor : IPreprocessBuildWithReport, IPost
 
         if (report.summary.platform == BuildTarget.Android)
         {
-            SyncAndroidManifestScheme(config.androidClientId);
+
             if (string.IsNullOrWhiteSpace(config.androidClientId))
                 Debug.LogWarning("[GoogleAuth] 尚未設定 Android Client ID，Android 版的 Google 登入將無法使用。請至 Tools > Google 登入 > 設定與教學 填入。");
+            if (string.IsNullOrWhiteSpace(config.webClientId))
+                Debug.LogWarning("[GoogleAuth] Android 版也需要 Web Client ID，供 Google Credential Manager 取得帳號。請設定 Web Client ID 後重新打包。");
         }
         else if (report.summary.platform == BuildTarget.iOS && string.IsNullOrWhiteSpace(config.iosClientId))
         {
@@ -152,24 +152,4 @@ public sealed class GoogleAuthBuildProcessor : IPreprocessBuildWithReport, IPost
         }
     }
 
-    public static bool SyncAndroidManifestScheme(string androidClientId)
-    {
-        string fullPath = Path.GetFullPath(Path.Combine(Application.dataPath, "..", AndroidManifestRelativePath));
-        if (!File.Exists(fullPath)) return false;
-
-        string scheme = GoogleAuthConfig.BuildReverseClientIdScheme(androidClientId);
-        if (string.IsNullOrEmpty(scheme))
-            scheme = GoogleAuthConfig.PlaceholderAndroidScheme;
-
-        string xml = File.ReadAllText(fullPath, Encoding.UTF8);
-        string updated = Regex.Replace(
-            xml,
-            @"android:scheme=""[^""]*""",
-            "android:scheme=\"" + scheme + "\"");
-
-        if (updated == xml) return false;
-        File.WriteAllText(fullPath, updated, new UTF8Encoding(false));
-        AssetDatabase.ImportAsset(AndroidManifestRelativePath, ImportAssetOptions.ForceUpdate);
-        return true;
-    }
 }

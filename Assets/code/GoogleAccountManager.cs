@@ -182,7 +182,7 @@ public sealed class GoogleAccountManager : MonoBehaviour
     string pendingRedirectUri;
     string pendingClientId;
     string pendingClientSecret;
-    bool androidPkceFallbackAttempted;
+
 
     // 電腦版 / Editor 迴圈監聽器
 #if UNITY_EDITOR || UNITY_STANDALONE
@@ -690,9 +690,6 @@ public sealed class GoogleAccountManager : MonoBehaviour
         }
 
         ClearQueuedCallbacks();
-#if UNITY_ANDROID && !UNITY_EDITOR
-        androidPkceFallbackAttempted = false;
-#endif
         signInAttempt++;
         isSigningIn = true;
         errorMessage = "";
@@ -704,12 +701,9 @@ public sealed class GoogleAccountManager : MonoBehaviour
         GoogleAuthStartWebGL(gameObject.name, nameof(OnWebAuthToken), nameof(OnMobileAuthError),
             config.webClientId, OAuthScopes, NeedsWebSignIn ? "select_account" : "select_account consent");
 #elif UNITY_ANDROID && !UNITY_EDITOR
-        if (!string.IsNullOrWhiteSpace(config.webClientId))
-            StartAndroidCredentialSignIn(config.webClientId);
-        else
-            StartMobilePkceAuth(config.androidClientId, isIos: false, forceAccountChooser);
+        StartAndroidCredentialSignIn(config.webClientId);
 #elif UNITY_IOS && !UNITY_EDITOR
-        StartMobilePkceAuth(config.iosClientId, isIos: true, forceAccountChooser);
+        StartIosPkceAuth(config.iosClientId, forceAccountChooser);
 #else
         StartDesktopLoopbackAuth(config.desktopClientId, config.desktopClientSecret, forceAccountChooser);
 #endif
@@ -924,13 +918,14 @@ public sealed class GoogleAccountManager : MonoBehaviour
         onResult?.Invoke(true);
     }
 #endif
-    void StartMobilePkceAuth(string clientId, bool isIos, bool forceAccountChooser)
+#if UNITY_IOS && !UNITY_EDITOR
+    void StartIosPkceAuth(string clientId, bool forceAccountChooser)
     {
         string redirectUri = GoogleAuthConfig.BuildMobileRedirectUri(clientId);
         string scheme = GoogleAuthConfig.BuildReverseClientIdScheme(clientId);
         if (string.IsNullOrEmpty(redirectUri) || string.IsNullOrEmpty(scheme))
         {
-            HandleAuthFailure("行動端 Google OAuth Client ID 格式不正確，應以 .apps.googleusercontent.com 結尾。");
+            HandleAuthFailure("iOS Google OAuth Client ID 格式不正確，應以 .apps.googleusercontent.com 結尾。");
             return;
         }
 
@@ -945,21 +940,9 @@ public sealed class GoogleAccountManager : MonoBehaviour
 
         statusMessage = "請在系統瀏覽器中完成 Google 登入…";
         NotifyStateChanged();
-
-#if UNITY_ANDROID && !UNITY_EDITOR
-        try
-        {
-            using (var bridge = new AndroidJavaClass("com.importantproject2d.googleauth.GoogleAuthBridge"))
-                bridge.CallStatic("startAuth", gameObject.name, nameof(OnMobileAuthRedirect), nameof(OnMobileAuthError), authUrl);
-        }
-        catch (Exception ex)
-        {
-            HandleAuthFailure("啟動 Android Google 登入失敗：" + ex.Message);
-        }
-#elif UNITY_IOS && !UNITY_EDITOR
         GoogleAuthStartIOS(gameObject.name, nameof(OnMobileAuthRedirect), nameof(OnMobileAuthError), authUrl, scheme);
-#endif
     }
+#endif
 
     // UnitySendMessage 回呼（Android / iOS）
     [Preserve]
@@ -973,26 +956,7 @@ public sealed class GoogleAccountManager : MonoBehaviour
     public void OnMobileAuthError(string message)
     {
         if (!isSigningIn) return;
-        const string FallbackPrefix = "fallback_pkce:";
-        if (!string.IsNullOrEmpty(message) && message.StartsWith(FallbackPrefix, StringComparison.Ordinal))
-        {
-            string detail = message.Substring(FallbackPrefix.Length).Trim();
-#if UNITY_ANDROID && !UNITY_EDITOR
-            GoogleAuthConfig config = GoogleAuthConfig.Load();
-            if (!androidPkceFallbackAttempted && config != null && !string.IsNullOrWhiteSpace(config.androidClientId))
-            {
-                androidPkceFallbackAttempted = true;
-                Debug.LogWarning("[GoogleAuth] Android 原生登入退回瀏覽器 OAuth：" + detail);
-                statusMessage = "正在改用瀏覽器進行 Google 登入…";
-                errorMessage = "";
-                NotifyStateChanged();
-                StartMobilePkceAuth(config.androidClientId, isIos: false, forceAccountChooser: true);
-                return;
-            }
-#endif
-            HandleAuthFailure(string.IsNullOrWhiteSpace(detail) ? "Google 登入失敗，請重試。" : detail);
-            return;
-        }
+
         if (message == "drive_permission_required") message = DrivePermissionHint;
         HandleAuthFailure(string.IsNullOrWhiteSpace(message) ? "Google 登入已取消或失敗。" : message);
     }

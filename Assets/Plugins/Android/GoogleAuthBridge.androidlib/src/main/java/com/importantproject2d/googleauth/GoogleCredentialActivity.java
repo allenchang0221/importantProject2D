@@ -16,12 +16,14 @@ import androidx.credentials.GetCredentialRequest;
 import androidx.credentials.GetCredentialResponse;
 import androidx.credentials.exceptions.GetCredentialCancellationException;
 import androidx.credentials.exceptions.GetCredentialException;
+import androidx.credentials.exceptions.NoCredentialException;
 import com.google.android.gms.auth.api.identity.AuthorizationRequest;
 import com.google.android.gms.auth.api.identity.AuthorizationResult;
 import com.google.android.gms.auth.api.identity.Identity;
 import com.google.android.gms.common.api.ApiException;
 import com.google.android.gms.common.api.CommonStatusCodes;
 import com.google.android.gms.common.api.Scope;
+import com.google.android.libraries.identity.googleid.GetGoogleIdOption;
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption;
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential;
 import java.util.Arrays;
@@ -32,7 +34,7 @@ public class GoogleCredentialActivity extends Activity {
     private static final String TAG = "GoogleAuth";
     private static final int AUTHORIZE = 4312;
     private static final String DRIVE_SCOPE = "https://www.googleapis.com/auth/drive.appdata";
-    private static final String FALLBACK_PREFIX = "fallback_pkce:";
+
 
     private String receiver, callback, error, email, idToken, displayName, pictureUrl;
     private boolean refreshMode;
@@ -87,11 +89,21 @@ public class GoogleCredentialActivity extends Activity {
         try {
             String webId = getIntent().getStringExtra("webId");
             if (webId == null || webId.trim().isEmpty()) {
-                failFallback("未設定 Web Client ID。");
+                fail("未設定 Web Client ID，無法啟動 Android Google 登入。");
                 return;
             }
             GetSignInWithGoogleOption option = new GetSignInWithGoogleOption.Builder(webId.trim()).build();
             GetCredentialRequest request = new GetCredentialRequest.Builder().addCredentialOption(option).build();
+            requestCredential(request, webId.trim(), true);
+        } catch (Exception e) {
+            Log.e(TAG, "Failed to start CredentialManager sign-in", e);
+            fail("無法啟動 Google 原生登入：" + describeException(e));
+        }
+    }
+
+    private void requestCredential(GetCredentialRequest request, String webId, boolean allowAccountFallback) {
+        if (completed || isFinishing() || isDestroyed()) return;
+        try {
             CredentialManager.create(this).getCredentialAsync(
                 this,
                 request,
@@ -102,8 +114,8 @@ public class GoogleCredentialActivity extends Activity {
                     public void onResult(GetCredentialResponse response) {
                         if (completed) return;
                         try {
-                            if (!(response.getCredential() instanceof CustomCredential))
-                                throw new IllegalStateException("Unexpected credential");
+                            if (response == null || !(response.getCredential() instanceof CustomCredential))
+                                throw new IllegalStateException("Google did not return a custom credential");
                             CustomCredential credential = (CustomCredential) response.getCredential();
                             if (!GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL.equals(credential.getType()))
                                 throw new IllegalStateException("Unexpected credential type: " + credential.getType());
@@ -117,7 +129,7 @@ public class GoogleCredentialActivity extends Activity {
                             authorize(true);
                         } catch (Exception e) {
                             Log.e(TAG, "Failed to parse GoogleIdTokenCredential", e);
-                            failFallback("無法讀取 Google 帳號資料：" + describeException(e));
+                            fail("無法讀取 Google 帳號資料：" + describeException(e));
                         }
                     }
 
@@ -128,13 +140,40 @@ public class GoogleCredentialActivity extends Activity {
                             fail("已取消 Google 登入。");
                             return;
                         }
+                        if (allowAccountFallback && e instanceof NoCredentialException) {
+                            Log.i(TAG, "No credential found for the explicit Google sign-in button; showing all device accounts.");
+                            requestAnyGoogleAccount(webId);
+                            return;
+                        }
                         Log.e(TAG, "CredentialManager getCredential failed: " + e.getType(), e);
-                        failFallback("Google 原生登入不可用（" + e.getType() + "）：" + describeException(e));
+                        if (e instanceof NoCredentialException) {
+                            fail("手機找不到可用的 Google 帳號。請先在 Android 設定加入 Google 帳號，並更新 Google Play 服務後重試。");
+                        } else {
+                            fail("Google 原生登入失敗（" + e.getType() + "）：" + describeException(e));
+                        }
                     }
                 });
         } catch (Exception e) {
-            Log.e(TAG, "Failed to start CredentialManager sign-in", e);
-            failFallback("無法啟動 Google 原生登入：" + describeException(e));
+            Log.e(TAG, "CredentialManager request failed", e);
+            fail("無法啟動 Google 帳號選擇：" + describeException(e));
+        }
+    }
+
+    private void requestAnyGoogleAccount(String webId) {
+        if (completed || isFinishing() || isDestroyed()) return;
+        try {
+            GetGoogleIdOption option = new GetGoogleIdOption.Builder()
+                .setFilterByAuthorizedAccounts(false)
+                .setServerClientId(webId)
+                .setAutoSelectEnabled(false)
+                .build();
+            GetCredentialRequest request = new GetCredentialRequest.Builder()
+                .addCredentialOption(option)
+                .build();
+            requestCredential(request, webId, false);
+        } catch (Exception e) {
+            Log.e(TAG, "Failed to start Google account fallback", e);
+            fail("無法列出手機上的 Google 帳號：" + describeException(e));
         }
     }
 
@@ -174,7 +213,7 @@ public class GoogleCredentialActivity extends Activity {
                         } catch (Exception e) {
                             awaitingAuthorizeResult = false;
                             Log.e(TAG, "Failed to launch authorization resolution", e);
-                            failFallback("無法開啟 Google 雲端授權：" + describeException(e));
+                            fail("無法開啟 Google 雲端授權：" + describeException(e));
                         }
                     } else {
                         complete(result);
@@ -188,7 +227,7 @@ public class GoogleCredentialActivity extends Activity {
                     }
                     Log.e(TAG, "AuthorizationClient authorize failed", e);
                     if (interactive) {
-                        failFallback("Google 雲端授權失敗：" + describeException(e));
+                        fail("Google 雲端授權失敗：" + describeException(e));
                     } else {
                         fail("Google 雲端授權失敗：" + describeException(e));
                     }
@@ -196,7 +235,7 @@ public class GoogleCredentialActivity extends Activity {
         } catch (Exception e) {
             Log.e(TAG, "AuthorizationClient request exception", e);
             if (interactive) {
-                failFallback("Google 雲端授權例外：" + describeException(e));
+                fail("Google 雲端授權例外：" + describeException(e));
             } else {
                 fail("Google 雲端授權失敗：" + describeException(e));
             }
@@ -234,7 +273,7 @@ public class GoogleCredentialActivity extends Activity {
                 return;
             }
             Log.e(TAG, "getAuthorizationResultFromIntent failed", e);
-            failFallback("無法取得 Google 雲端授權：" + describeException(e));
+            fail("無法取得 Google 雲端授權：" + describeException(e));
         }
     }
 
@@ -249,7 +288,7 @@ public class GoogleCredentialActivity extends Activity {
     private void complete(AuthorizationResult result) {
         if (completed) return;
         if (result == null) {
-            failFallback("未收到 Google 授權結果。");
+            fail("未收到 Google 授權結果。");
             return;
         }
         List<String> granted = result.getGrantedScopes();
@@ -258,7 +297,7 @@ public class GoogleCredentialActivity extends Activity {
             return;
         }
         if (result.getAccessToken() == null || result.getAccessToken().isEmpty()) {
-            failFallback("未取得 Google 存取權杖。");
+            fail("未取得 Google 存取權杖。");
             return;
         }
         try {
@@ -278,9 +317,6 @@ public class GoogleCredentialActivity extends Activity {
         }
     }
 
-    private void failFallback(String detail) {
-        fail(FALLBACK_PREFIX + (detail != null ? detail : ""));
-    }
 
     private void fail(String message) {
         if (completed) return;
@@ -293,6 +329,9 @@ public class GoogleCredentialActivity extends Activity {
         if (e == null) return "unknown";
         if (e instanceof ApiException) {
             ApiException api = (ApiException) e;
+            if (api.getStatusCode() == CommonStatusCodes.DEVELOPER_ERROR) {
+                return "Google Android 用戶端設定不符。請確認 Google Cloud Console 中 Android 用戶端的套件名稱與此 APK 簽章 SHA-1。";
+            }
             return "code=" + api.getStatusCode() + " " + api.getMessage();
         }
         return e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();

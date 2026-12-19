@@ -34,6 +34,15 @@ mergeInto(LibraryManager.library, {
       SendMessage(receiver, method, payload);
     }
 
+    function friendlyOAuthError(code, detail) {
+      if (code === 'access_denied' || code === 'popup_closed') return '已取消 Google 登入。';
+      if (code === 'popup_failed_to_open') return '瀏覽器封鎖了 Google 登入視窗，請允許彈出式視窗後再試。';
+      if (code === 'disallowed_useragent') return 'Google 不允許在應用程式內建瀏覽器登入，請用 Chrome 或 Safari 開啟遊戲網址。';
+      if (code === 'origin_mismatch') return '此網站網址尚未加入 Google Web Client 的「已授權 JavaScript 來源」。';
+      if (code === 'invalid_client') return 'Google Web Client ID 無效，請檢查登入設定並重新部署。';
+      return detail || code || 'Google 登入失敗，請重試。';
+    }
+
     function ready() {
       return window.google && window.google.accounts && window.google.accounts.oauth2;
     }
@@ -49,7 +58,7 @@ mergeInto(LibraryManager.library, {
         return;
       }
       stopLoading(false);
-      startTokenFlow();
+      finish(errorCallback, 'Google 登入元件剛載入完成，請再點一次登入。');
     }
 
     function startTokenFlow() {
@@ -59,7 +68,7 @@ mergeInto(LibraryManager.library, {
           scope: scope,
           callback: function (resp) {
             if (!resp || resp.error || !resp.access_token) {
-              var err = (resp && (resp.error_description || resp.error)) || 'Google 登入未取得存取權杖。';
+              var err = friendlyOAuthError(resp && resp.error, resp && resp.error_description);
               finish(errorCallback, String(err));
               return;
             }
@@ -71,9 +80,7 @@ mergeInto(LibraryManager.library, {
             finish(tokenCallback, payload);
           },
           error_callback: function (err) {
-            var reason = (err && (err.message || err.type)) || '已取消或無法開啟 Google 登入視窗。';
-            if (err && err.type === 'popup_closed') reason = '已取消 Google 登入。';
-            if (err && err.type === 'popup_failed_to_open') reason = '請允許此網站開啟彈出式視窗後再試一次。';
+            var reason = friendlyOAuthError(err && err.type, err && err.message);
             finish(errorCallback, String(reason));
           }
         });
@@ -84,6 +91,13 @@ mergeInto(LibraryManager.library, {
     }
 
     Module['cancelGoogleLogin'] = cancel;
+    var host = window.location.hostname;
+    var localhost = host === 'localhost' || host === '127.0.0.1' || host === '::1' || host === '[::1]';
+    if (window.location.protocol !== 'https:' && !localhost) {
+      finish(errorCallback, '手機版 Google 登入需要使用 HTTPS 網址開啟遊戲；請勿使用 HTTP 網址或直接開啟本機檔案。');
+      return;
+    }
+
     if (ready()) {
       startTokenFlow();
       return;

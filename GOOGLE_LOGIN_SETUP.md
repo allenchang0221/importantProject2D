@@ -71,23 +71,18 @@ Google Cloud 新版介面叫做 **Google Auth Platform**（舊版叫 **OAuth 同
 
 ---
 
-## 步驟 5：需要打包 Android 時再做（選做）
+## 步驟 5：打包 Android 前必須設定
 
-1. 先取得你的 **Android Debug SHA-1 憑證指紋**（在 Windows PowerShell 執行這行）：
-   ```powershell
-   & "C:\Program Files\Unity\Hub\Editor\2022.3.62f3\Editor\Data\PlaybackEngines\AndroidPlayer\OpenJDK\bin\keytool.exe" -list -v -keystore "$env:USERPROFILE\.android\debug.keystore" -alias androiddebugkey -storepass android -keypass android
-   ```
-   - 從輸出中找到 `SHA1:` 後面那串（像 `AA:BB:CC:DD:...` 共 20 組十六進位）並複製。
-   - *註：如果找不到 `debug.keystore`，先在 Unity 建置一次 Android APK，Unity 就會自動產生；若未來要上架 Google Play 使用正式簽署金鑰（Keystore），記得把正式 Keystore 的 SHA-1 也建一組或替換進去。*
-2. 回到 Google Cloud Console → **用戶端 → + 建立用戶端**：
-   - **應用程式類型**：選擇 **「Android」**
-   - **名稱**：`Android`
-   - **套件名稱（Package name）**：填 `com.allenchang.studyGame`（要跟 Unity 視窗上顯示的完全一樣）
-   - **SHA-1 憑證指紋**：貼上剛剛複製的 `SHA1`
-   - 點 **「建立」**。
-3. 複製產生的 **Android Client ID**（Android 沒有 Client Secret）。
-4. 貼到 Unity 設定視窗的 **`Android Client ID`**，此時下方「自動產生的 Redirect Scheme」會自動顯示 `com.googleusercontent.apps.xxxxx`。
-5. 按 **「儲存至專案設定」**，系統會自動把 Scheme 寫進 `AndroidManifest.xml`，即可打包 APK 測試！
+Android 使用 Google Credential Manager 顯示帳號選擇，必須同時設定 Android Client ID 與 Web Client ID。Web Client ID 是 Credential Manager 用來取得 Google ID Token 的 server client ID。
+
+1. 取得要安裝之 APK 的簽章 SHA-1。測試 APK 通常使用 Android Debug 憑證；正式 APK 使用正式 Keystore；從 Play 商店下載則要使用 Play App Signing 憑證。Windows 上可用 keytool 從對應的 keystore 查看 SHA-1。
+2. 在 Google Cloud Console 建立 Android OAuth 用戶端：
+   - 套件名稱填 com.allenchang.studyGame，必須與 Unity Android Bundle Identifier 完全相同。
+   - SHA-1 填上一步取得的簽章指紋。
+   - 複製 Android Client ID。
+3. 在 Google Cloud Console 建立或沿用 Web application Client ID，複製 Web Client ID。
+4. 在 Unity 的 Google 登入設定分別填入 Android Client ID 和 Web Client ID，儲存後重新打包。
+5. 將測試用 Gmail 加入 OAuth 同意畫面的測試使用者。若從 Play 商店安裝，請把 Play App Signing SHA-1 也登記在 Android OAuth 用戶端。
 
 ---
 
@@ -104,21 +99,19 @@ Google Cloud 新版介面叫做 **Google Auth Platform**（舊版叫 **OAuth 同
 
 ## 步驟 7：需要打包 WebGL 時再做（選做）
 
-1. Google Cloud Console → **用戶端 → + 建立用戶端**：
-   - **應用程式類型**：選擇 **「網頁應用程式（Web application）」**
-   - **已授權的 JavaScript 來源（Authorized JavaScript origins）** → 點 **+ 新增 URI**：
-     - 填入你部署 WebGL 的網址（例如 `https://yourname.github.io`；本機測試可加 `http://localhost:8000`；注意**結尾不要加斜線 `/`**）。
-   - 點 **「建立」**。
-2. 複製 **Web Client ID**，貼進 Unity 設定視窗的 **`Web Client ID`** → 按 **「儲存至專案設定」**。
+Android 與 WebGL 可共用同一個 Web Client ID。手機上的 WebGL 登入需使用 HTTPS，並從 Chrome 或 Safari 開啟遊戲網址；社群軟體內建瀏覽器可能會封鎖 Google 登入。
+
+1. 在 Google Cloud Console 選擇既有的 Web application Client ID，或建立新的 Web application Client ID。
+2. 確認「已授權的 JavaScript 來源（Authorized JavaScript origins）」有加入 WebGL 網址的來源，例如 https://yourname.github.io；本機測試可加 http://localhost:8000。網址結尾不要加斜線。
+3. 如果 Android 已設定共用的 Web Client ID，直接沿用；否則將 Web Client ID 貼進 Unity 的 Google 登入設定並儲存。
 
 ---
-
 ## 常見問題排解
 
 | 遇到的訊息 | 原因與解法 |
 | --- | --- |
 | `Error 403: access_denied`（應用程式目前僅供測試人員使用） | 步驟 3 的「測試使用者（Test users）」沒有把這個 Gmail 加進去，加入並儲存即可。 |
 | 瀏覽器顯示「Google 尚未驗證這個應用程式」 | 測試階段的正常提示。點左下角 **「進階（Advanced）」→「前往 blade of quiz（不安全）」** 繼續即可。 |
-| `Error 400: redirect_uri_mismatch` | 確認電腦版選的是 **「電腦版應用程式（Desktop app）」** 而不是「網頁應用程式」；Android 確認貼進 Unity 後有按「儲存至專案設定」並重新打包。 |
+| Error 400: redirect_uri_mismatch | 電腦版請使用 Desktop Client ID；WebGL 請確認網址來源已加入 Web Client。Android 使用 Credential Manager，需確認套件名稱、簽章 SHA-1 與 Android OAuth 用戶端相符。 |
 | 登入成功但雲端同步報 `403 Drive API has not been used` | 步驟 2 的 **Google Drive API** 還沒啟用，回程式庫點啟用後等 1 分鐘重試。 |
 | 想讓所有人不用加測試名單就能登入 | 在 Google Cloud Console 的 **對象（Audience）** 點 **「發布應用程式（Publish app）」**（僅使用 `openid / email / profile / drive.appdata` 不需付費）。 |
