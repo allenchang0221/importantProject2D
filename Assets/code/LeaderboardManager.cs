@@ -390,7 +390,9 @@ public sealed class LeaderboardManager : MonoBehaviour
             ApplyRankedEntries(parsed, current);
 
             sourceMode = SourceMode.CloudSynced;
-            statusMessage = $"雲端排行榜已更新 · 共 {entries.Count} 位玩家";
+            statusMessage = GoogleAccountManager.IsGuest
+                ? $"雲端排行榜已更新 · 共 {entries.Count} 位玩家（訪客模式不上傳成績）"
+                : $"雲端排行榜已更新 · 共 {entries.Count} 位玩家";
             errorMessage = string.IsNullOrWhiteSpace(uploadWarning) ? "" : uploadWarning;
             isFetching = false;
             NotifyUpdated();

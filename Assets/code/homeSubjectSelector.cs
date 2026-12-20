@@ -478,8 +478,15 @@ public sealed class homeSubjectSelector : MonoBehaviour, IJoyConBackHandler
     {
         if (accountSummaryLabel == null) return;
         bool needsSignIn = GoogleAccountManager.NeedsWebSignIn;
+        bool isGuest = GoogleAccountManager.IsGuest;
         if (accountManageLabel != null)
-            accountManageLabel.text = needsSignIn ? "重新登入 Google" : "切換／登出 Google 帳號";
+            accountManageLabel.text = isGuest ? "切換／登入 Google 帳號" :
+                needsSignIn ? "重新登入 Google" : "切換／登出 Google 帳號";
+        if (isGuest)
+        {
+            accountSummaryLabel.text = "訪客模式 · 僅儲存在本機";
+            return;
+        }
         if (!GoogleAccountManager.IsSignedIn)
         {
             accountSummaryLabel.text = needsSignIn ? "同步暫停，點暱稱重新登入" : "尚未登入 Google 帳號";

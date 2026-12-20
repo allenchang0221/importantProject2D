@@ -6,8 +6,8 @@ using UnityEngine.UI;
 
 /// <summary>
 /// 起始畫面（start 場景，非 home）：
-/// - 使用 Google 帳號登入並透過 Google Drive AppData 自動雲端同步遊戲進度。
-/// - 登入後允許玩家自訂遊戲暱稱，不強制套用 Google 帳號名稱。
+/// - 支援使用 Google 帳號登入並透過 Google Drive AppData 自動雲端同步遊戲進度，或以訪客身分僅在本機遊玩。
+/// - 進入後允許玩家自訂遊戲暱稱，不強制套用 Google 帳號名稱。
 /// </summary>
 public class startScreen : MonoBehaviour
 {
@@ -45,14 +45,18 @@ public class startScreen : MonoBehaviour
     GameObject signInSection;
     Button googleSignInButton;
     Text googleSignInLabel;
+    Button guestSignInButton;
     GameObject cancelSignInButtonGO;
 
     // 已登入區塊
     GameObject signedInSection;
+    GameObject googleBadgeGO;
     Text accountEmailLabel;
     Text syncBadgeLabel;
     Button syncNowButton;
     Button switchAccountButton;
+    Text switchAccountLabel;
+    RectTransform switchAccountRect;
     Button signOutButton;
     GameObject nicknameRow;
     InputField nicknameInput;
@@ -110,58 +114,89 @@ public class startScreen : MonoBehaviour
         if (canvasGO == null) return;
 
         bool signedIn = GoogleAccountManager.IsSignedIn;
+        bool isGuest = GoogleAccountManager.IsGuest;
+        bool accountReady = GoogleAccountManager.IsAccountReady;
         bool signingIn = GoogleAccountManager.IsSigningIn;
         bool busy = GoogleAccountManager.IsBusy || GoogleAccountManager.CurrentSyncState == GoogleAccountManager.SyncState.Syncing;
         bool resumeHunt = InfinitePracticeMode.HasPendingOutdoorHunt;
 
         if (subtitleLabel != null)
         {
-            if (!signedIn)
-                subtitleLabel.text = "請在 Google 授權頁勾選雲端硬碟的應用程式設定資料權限，才能開始遊戲。";
+            if (!accountReady)
+                subtitleLabel.text = "使用 Google 帳號可跨裝置雲端同步，或以訪客身分僅在本機遊玩。";
             else if (resumeHunt)
                 subtitleLabel.text = "偵測到未完成狩獵，開始後會接續同一題";
+            else if (isGuest)
+                subtitleLabel.text = "訪客模式：進度僅儲存在本機，答對題目收服怪獸吧";
             else
                 subtitleLabel.text = "答對題目收服怪獸，打造你的學習圖鑑";
         }
 
-        if (signInSection != null) signInSection.SetActive(!signedIn);
-        if (signedInSection != null) signedInSection.SetActive(signedIn);
+        if (signInSection != null) signInSection.SetActive(!accountReady);
+        if (signedInSection != null) signedInSection.SetActive(accountReady);
 
-        if (!signedIn)
+        if (!accountReady)
         {
             if (googleSignInButton != null) googleSignInButton.interactable = !busy;
             if (googleSignInLabel != null)
                 googleSignInLabel.text = signingIn ? "等待 Google 授權…" :
                     GoogleAccountManager.NeedsWebSignIn ? "重新登入 Google" : "使用 Google 帳號登入";
+            if (guestSignInButton != null) guestSignInButton.interactable = !busy;
             if (cancelSignInButtonGO != null) cancelSignInButtonGO.SetActive(signingIn);
         }
         else
         {
-            string email = GoogleAccountManager.CurrentEmail;
+            if (googleBadgeGO != null) googleBadgeGO.SetActive(signedIn);
+
+            float textLeft = signedIn ? 82f : 26f;
+            float textRight = signedIn ? -380f : -272f;
             if (accountEmailLabel != null)
-                accountEmailLabel.text = string.IsNullOrEmpty(email) ? "Google 帳號已登入" : email;
+            {
+                accountEmailLabel.rectTransform.offsetMin = new Vector2(textLeft, 0f);
+                accountEmailLabel.rectTransform.offsetMax = new Vector2(textRight, 0f);
+                string email = GoogleAccountManager.CurrentEmail;
+                accountEmailLabel.text = isGuest
+                    ? "訪客模式"
+                    : string.IsNullOrEmpty(email) ? "Google 帳號已登入" : email;
+            }
 
             if (syncBadgeLabel != null)
             {
+                syncBadgeLabel.rectTransform.offsetMin = new Vector2(textLeft, 0f);
+                syncBadgeLabel.rectTransform.offsetMax = new Vector2(textRight, 0f);
                 syncBadgeLabel.text = GoogleAccountManager.GetSyncBadgeText();
-                switch (GoogleAccountManager.CurrentSyncState)
+                if (isGuest)
                 {
-                    case GoogleAccountManager.SyncState.Synced:
-                        syncBadgeLabel.color = StatusGood;
-                        break;
-                    case GoogleAccountManager.SyncState.Error:
-                        syncBadgeLabel.color = StatusErr;
-                        break;
-                    default:
-                        syncBadgeLabel.color = StatusWarn;
-                        break;
+                    syncBadgeLabel.color = StatusWarn;
+                }
+                else
+                {
+                    switch (GoogleAccountManager.CurrentSyncState)
+                    {
+                        case GoogleAccountManager.SyncState.Synced:
+                            syncBadgeLabel.color = StatusGood;
+                            break;
+                        case GoogleAccountManager.SyncState.Error:
+                            syncBadgeLabel.color = StatusErr;
+                            break;
+                        default:
+                            syncBadgeLabel.color = StatusWarn;
+                            break;
+                    }
                 }
             }
 
             if (syncNowButton != null)
-                syncNowButton.interactable = !busy && GoogleAccountManager.CurrentSyncState != GoogleAccountManager.SyncState.Syncing;
+            {
+                syncNowButton.gameObject.SetActive(signedIn);
+                syncNowButton.interactable = signedIn && !busy && GoogleAccountManager.CurrentSyncState != GoogleAccountManager.SyncState.Syncing;
+            }
             if (switchAccountButton != null)
                 switchAccountButton.interactable = !busy;
+            if (switchAccountLabel != null)
+                switchAccountLabel.text = isGuest ? "登入 Google" : "切換帳號";
+            if (switchAccountRect != null)
+                switchAccountRect.sizeDelta = new Vector2(isGuest ? 136f : 116f, 54f);
             if (signOutButton != null)
                 signOutButton.interactable = !busy;
 
@@ -214,10 +249,16 @@ public class startScreen : MonoBehaviour
         instance.RefreshUI();
     }
 
+    void OnGuestSignInClicked()
+    {
+        if (studyGuard.IsBlocked || GoogleAccountManager.IsBusy || GoogleAccountManager.CurrentSyncState == GoogleAccountManager.SyncState.Syncing) return;
+        GoogleAccountManager.SignInAsGuest();
+    }
+
     void StartGame()
     {
         if (studyGuard.IsBlocked || GoogleAccountManager.IsBusy || GoogleAccountManager.CurrentSyncState == GoogleAccountManager.SyncState.Syncing) return;
-        if (!GoogleAccountManager.IsSignedIn)
+        if (!GoogleAccountManager.IsAccountReady)
         {
             GoogleAccountManager.SignIn();
             return;
@@ -301,7 +342,7 @@ public class startScreen : MonoBehaviour
         // Google 登入主按鈕
         var btnRect = NewUI("GoogleSignInButton", section);
         btnRect.anchorMin = btnRect.anchorMax = btnRect.pivot = new Vector2(0.5f, 0.5f);
-        btnRect.anchoredPosition = new Vector2(0f, 12f);
+        btnRect.anchoredPosition = new Vector2(0f, 34f);
         btnRect.sizeDelta = new Vector2(600f, 106f);
         var btnImg = btnRect.gameObject.AddComponent<Image>();
         btnImg.color = GoogleBtnBg;
@@ -326,12 +367,23 @@ public class startScreen : MonoBehaviour
         googleSignInLabel.rectTransform.offsetMin = new Vector2(92f, 4f);
         googleSignInLabel.rectTransform.offsetMax = new Vector2(-24f, -4f);
 
+        // 訪客登入按鈕（位於 Google 登入按鈕下方，僅於本機儲存進度）
+        guestSignInButton = NewButton(section, "訪客登入（僅本機存檔）", AccentSub, OnGuestSignInClicked, 30);
+        guestSignInButton.gameObject.name = "GuestSignInButton";
+        var guestRect = (RectTransform)guestSignInButton.transform;
+        guestRect.anchorMin = guestRect.anchorMax = guestRect.pivot = new Vector2(0.5f, 0.5f);
+        guestRect.anchoredPosition = new Vector2(0f, -78f);
+        guestRect.sizeDelta = new Vector2(600f, 82f);
+        var guestOl = guestSignInButton.gameObject.AddComponent<Outline>();
+        guestOl.effectColor = Accent;
+        guestOl.effectDistance = new Vector2(2f, -2f);
+
         // 取消登入按鈕（僅等待瀏覽器回呼時顯示）
         var cancelBtn = NewButton(section, "取消登入", AccentSub, GoogleAccountManager.CancelSignIn, 26);
         var cancelRect = (RectTransform)cancelBtn.transform;
         cancelRect.anchorMin = cancelRect.anchorMax = cancelRect.pivot = new Vector2(0.5f, 0.5f);
-        cancelRect.anchoredPosition = new Vector2(0f, -84f);
-        cancelRect.sizeDelta = new Vector2(220f, 56f);
+        cancelRect.anchoredPosition = new Vector2(0f, -168f);
+        cancelRect.sizeDelta = new Vector2(220f, 54f);
         var cancelOl = cancelBtn.gameObject.AddComponent<Outline>();
         cancelOl.effectColor = Accent;
         cancelOl.effectDistance = new Vector2(2f, -2f);
@@ -362,6 +414,7 @@ public class startScreen : MonoBehaviour
         var badgeRaw = badgeIcon.gameObject.AddComponent<RawImage>();
         badgeRaw.texture = MakeGoogleIcon(64);
         badgeRaw.raycastTarget = false;
+        googleBadgeGO = badgeIcon.gameObject;
 
         accountEmailLabel = NewText(bar, "", 25, TextAnchor.MiddleLeft, TextMain);
         accountEmailLabel.verticalOverflow = VerticalWrapMode.Truncate;
@@ -387,10 +440,18 @@ public class startScreen : MonoBehaviour
         syncRect.sizeDelta = new Vector2(116f, 54f);
 
         switchAccountButton = NewButton(bar, "切換帳號", AccentSub, GoogleAccountManager.SwitchAccount, 21);
+        switchAccountLabel = switchAccountButton.GetComponentInChildren<Text>();
+        if (switchAccountLabel != null)
+        {
+            switchAccountLabel.resizeTextForBestFit = true;
+            switchAccountLabel.resizeTextMinSize = 16;
+            switchAccountLabel.resizeTextMaxSize = 21;
+        }
         var switchRect = (RectTransform)switchAccountButton.transform;
         switchRect.anchorMin = switchRect.anchorMax = switchRect.pivot = new Vector2(1f, 0.5f);
         switchRect.anchoredPosition = new Vector2(-120f, 0f);
         switchRect.sizeDelta = new Vector2(116f, 54f);
+        switchAccountRect = switchRect;
 
         signOutButton = NewButton(bar, "登出", new Color(0.50f, 0.23f, 0.15f, 1f), GoogleAccountManager.SignOut, 21);
         var signOutRect = (RectTransform)signOutButton.transform;

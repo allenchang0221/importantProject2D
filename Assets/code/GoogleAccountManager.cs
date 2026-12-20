@@ -81,8 +81,10 @@ public sealed class GoogleAccountManager : MonoBehaviour
     const string SessionEncryptionPassphrase = "bladeofquiz#google_session_v1";
     const string WebSessionPrefsKey = "google_auth_session_enc_v1";
     const string WebOwnerPrefsKey = "google_auth_active_owner_v1";
+    const string WebGuestModePrefsKey = "google_auth_guest_mode_v1";
     const string WebProfilePrefix = "google_auth_profile_v1_";
     const string WebBasePrefix = "google_auth_base_v1_";
+    const string GuestProfileId = "__guest__";
     const float AutoSyncDebounceSeconds = 2.0f;
     const float BackgroundPollIntervalSeconds = 12.0f;
 
@@ -125,6 +127,8 @@ public sealed class GoogleAccountManager : MonoBehaviour
         }
     }
     public static bool IsSignedIn => HasLocalProfile && !NeedsWebSignIn;
+    public static bool IsGuest => instance != null && instance.isGuestMode && !HasLocalSession;
+    public static bool IsAccountReady => IsSignedIn || IsGuest;
     public static bool IsBusy => instance != null && (instance.isSigningIn || instance.isSigningOut);
     public static bool IsSigningIn => instance != null && instance.isSigningIn;
     public static SyncState CurrentSyncState => instance != null ? instance.syncState : SyncState.Idle;
@@ -153,6 +157,7 @@ public sealed class GoogleAccountManager : MonoBehaviour
     }
 
     GoogleUserSession session;
+    bool isGuestMode;
     SyncState syncState = SyncState.Idle;
     string statusMessage = "";
     string errorMessage = "";
@@ -248,6 +253,11 @@ public sealed class GoogleAccountManager : MonoBehaviour
 
     void OnApplicationPause(bool paused)
     {
+        if (IsGuest)
+        {
+            if (paused) SaveProfileSnapshotForSub(GuestProfileId);
+            return;
+        }
         if (!IsSignedIn) return;
         if (paused)
         {
@@ -348,6 +358,8 @@ public sealed class GoogleAccountManager : MonoBehaviour
         StopLoopbackListener();
         if (IsSignedIn && hasPendingUpload)
             SaveCurrentAccountLocalCache();
+        else if (IsGuest)
+            SaveProfileSnapshotForSub(GuestProfileId);
     }
 
     void Update()
@@ -411,6 +423,11 @@ public sealed class GoogleAccountManager : MonoBehaviour
         EnsureInstance().BeginSignIn(forceAccountChooser: true);
     }
 
+    public static void SignInAsGuest()
+    {
+        EnsureInstance().BeginGuestSession();
+    }
+
     public static void CancelSignIn()
     {
         if (instance == null || !instance.isSigningIn) return;
@@ -429,7 +446,13 @@ public sealed class GoogleAccountManager : MonoBehaviour
 
     public static void SignOut()
     {
-        if (instance == null || !IsSignedIn || instance.isSigningOut) return;
+        if (instance == null || instance.isSigningOut) return;
+        if (IsGuest)
+        {
+            instance.ExitGuestModeInternal(reSignInAfter: false);
+            return;
+        }
+        if (!IsSignedIn) return;
         instance.StartCoroutine(instance.SignOutCoroutine(reSignInAfter: false));
     }
 
@@ -439,6 +462,8 @@ public sealed class GoogleAccountManager : MonoBehaviour
         if (instance.isSigningIn || instance.isSigningOut) return;
         if (IsSignedIn)
             instance.StartCoroutine(instance.SignOutCoroutine(reSignInAfter: true));
+        else if (IsGuest)
+            instance.ExitGuestModeInternal(reSignInAfter: true);
         else
             instance.BeginSignIn(forceAccountChooser: true);
     }
@@ -453,8 +478,20 @@ public sealed class GoogleAccountManager : MonoBehaviour
     /// <summary>當本機遊戲資料變更（圖鑑、背包、紀錄、金幣、題庫、暱稱）時呼叫，觸發自動備份與雲端同步。</summary>
     public static void NotifyLocalDataChanged(bool immediate = false)
     {
+        if (instance == null || instance.isApplyingCloudData) return;
+
+        if (IsGuest)
+        {
+            long guestTicks = Math.Max(DateTime.UtcNow.Ticks, instance.localUpdatedUtcTicks + 1);
+            instance.localUpdatedUtcTicks = guestTicks;
+            instance.UpdateChangedFieldTimestamps(guestTicks);
+            instance.localChangeVersion++;
+            instance.SaveProfileSnapshotForSub(GuestProfileId);
+            return;
+        }
+
         // 網頁授權過期時仍要保存同一帳號的離線進度，重新登入後再合併。
-        if (instance == null || instance.isApplyingCloudData || !HasLocalProfile) return;
+        if (!HasLocalProfile) return;
 
         long nowTicks = Math.Max(DateTime.UtcNow.Ticks, instance.localUpdatedUtcTicks + 1);
         instance.localUpdatedUtcTicks = nowTicks;
@@ -487,16 +524,20 @@ public sealed class GoogleAccountManager : MonoBehaviour
         instance.nextAutoSyncTime = -1f;
         instance.nextBackgroundPollTime = -1f;
         instance.session = null;
+        instance.isGuestMode = false;
         instance.syncState = SyncState.Idle;
         instance.statusMessage = "已清除本機紀錄並登出本機帳號（雲端既有備份不受影響）。";
         instance.errorMessage = "";
         instance.DeleteSavedSession();
+        instance.SetGuestModeActive(false);
+        instance.DeleteLocalProfileCache(GuestProfileId);
         instance.WriteActiveOwnerSub("");
         NotifyStateChanged();
     }
 
     public static string GetSyncBadgeText()
     {
+        if (IsGuest) return "僅儲存在本機（不同步雲端）";
         if (!IsSignedIn) return "";
         switch (CurrentSyncState)
         {
@@ -514,8 +555,14 @@ public sealed class GoogleAccountManager : MonoBehaviour
     {
         GoogleUserSession loaded = LoadSavedSession();
         if (loaded == null || string.IsNullOrWhiteSpace(loaded.sub))
+        {
+            if (IsGuestModePersisted())
+                RestoreGuestSession();
             return;
+        }
 
+        isGuestMode = false;
+        SetGuestModeActive(false);
         session = loaded;
 #if UNITY_WEBGL && !UNITY_EDITOR
         if (NeedsWebSignIn || DateTime.UtcNow.Ticks >= session.accessTokenExpiresUtcTicks)
@@ -555,6 +602,138 @@ public sealed class GoogleAccountManager : MonoBehaviour
         {
             SyncObservedFieldsAndTimestampsFrom(cached);
         }
+    }
+
+    void RestoreGuestSession()
+    {
+        CloudSaveEnvelope cached = LoadLocalProfileCache(GuestProfileId);
+        if (cached != null && cached.updatedUtcTicks > 0)
+            localUpdatedUtcTicks = cached.updatedUtcTicks;
+
+        string activeOwner = ReadActiveOwnerSub();
+        if (!string.Equals(activeOwner, GuestProfileId, StringComparison.Ordinal))
+        {
+            if (!string.IsNullOrEmpty(activeOwner))
+            {
+                SaveProfileSnapshotForSub(activeOwner);
+                ResetActiveLocalGameData();
+            }
+            if (cached != null && cached.data != null)
+                ApplyEnvelopeToLiveLocal(cached, preserveActiveGameplayState: false);
+            WriteActiveOwnerSub(GuestProfileId);
+        }
+        else
+        {
+            SyncObservedFieldsAndTimestampsFrom(cached);
+        }
+
+        session = null;
+        isGuestMode = true;
+        hasPendingUpload = false;
+        lastSyncedBase = null;
+        nextAutoSyncTime = -1f;
+        nextBackgroundPollTime = -1f;
+        syncState = SyncState.Idle;
+        errorMessage = "";
+        statusMessage = "目前為訪客模式，進度僅儲存在本機。";
+        NotifyStateChanged();
+    }
+
+    void BeginGuestSession()
+    {
+        if (IsSignedIn || IsGuest || isSigningIn || isSigningOut || isStartingUp || syncState == SyncState.Syncing)
+            return;
+
+        string previousOwner = ReadActiveOwnerSub();
+        if (HasLocalSession)
+        {
+            if (string.Equals(previousOwner, session.sub, StringComparison.Ordinal))
+                SaveProfileSnapshotForSub(session.sub);
+            session = null;
+            DeleteSavedSession();
+        }
+
+        CloudSaveEnvelope guestCache = LoadLocalProfileCache(GuestProfileId);
+        if (!string.IsNullOrEmpty(previousOwner) && !string.Equals(previousOwner, GuestProfileId, StringComparison.Ordinal))
+        {
+            SaveProfileSnapshotForSub(previousOwner);
+            ResetActiveLocalGameData();
+            if (guestCache != null && guestCache.data != null)
+            {
+                ApplyEnvelopeToLiveLocal(guestCache, preserveActiveGameplayState: false);
+                localUpdatedUtcTicks = guestCache.updatedUtcTicks;
+            }
+            else
+            {
+                localUpdatedUtcTicks = 0;
+                SyncObservedFieldsAndTimestampsFrom(null);
+            }
+        }
+        else if (string.Equals(previousOwner, GuestProfileId, StringComparison.Ordinal))
+        {
+            if (guestCache != null && guestCache.updatedUtcTicks > 0)
+                localUpdatedUtcTicks = guestCache.updatedUtcTicks;
+            SyncObservedFieldsAndTimestampsFrom(guestCache);
+        }
+        else
+        {
+            if (guestCache != null && guestCache.data != null && !HasMeaningfulLiveLocalData())
+            {
+                ApplyEnvelopeToLiveLocal(guestCache, preserveActiveGameplayState: false);
+                localUpdatedUtcTicks = guestCache.updatedUtcTicks;
+            }
+            else if (HasMeaningfulLiveLocalData())
+            {
+                localUpdatedUtcTicks = DateTime.UtcNow.Ticks;
+                SyncObservedFieldsAndTimestampsFrom(guestCache);
+            }
+            else
+            {
+                ResetActiveLocalGameData();
+                localUpdatedUtcTicks = 0;
+                SyncObservedFieldsAndTimestampsFrom(null);
+            }
+        }
+
+        isGuestMode = true;
+        hasPendingUpload = false;
+        lastSyncedBase = null;
+        nextAutoSyncTime = -1f;
+        nextBackgroundPollTime = -1f;
+        syncState = SyncState.Idle;
+        errorMessage = "";
+        statusMessage = "已進入訪客模式，進度僅儲存在本機。";
+        WriteActiveOwnerSub(GuestProfileId);
+        SetGuestModeActive(true);
+        SaveProfileSnapshotForSub(GuestProfileId);
+        NotifyStateChanged();
+    }
+
+    void ExitGuestModeInternal(bool reSignInAfter)
+    {
+        if (!isGuestMode || isSigningIn || isSigningOut) return;
+
+        SaveProfileSnapshotForSub(GuestProfileId);
+        isGuestMode = false;
+        SetGuestModeActive(false);
+        hasPendingUpload = false;
+        lastSyncedBase = null;
+        localFieldTimestamps = new FieldTimestamps();
+        lastObservedNickname = "";
+        lastObservedPet = "";
+        lastObservedSubject = "";
+        nextAutoSyncTime = -1f;
+        nextBackgroundPollTime = -1f;
+        ResetActiveLocalGameData();
+        WriteActiveOwnerSub("");
+
+        syncState = SyncState.Idle;
+        statusMessage = reSignInAfter ? "準備登入 Google 帳號…" : "已登出訪客模式（本機訪客進度已保留）。";
+        errorMessage = "";
+        NotifyStateChanged();
+
+        if (reSignInAfter)
+            BeginSignIn(forceAccountChooser: true);
     }
 
     IEnumerator StartupRefreshAndSyncCoroutine()
@@ -1197,6 +1376,8 @@ public sealed class GoogleAccountManager : MonoBehaviour
         if (string.IsNullOrWhiteSpace(effectiveRefresh) && session != null && session.sub == sub)
             effectiveRefresh = session.refreshToken;
 
+        isGuestMode = false;
+        SetGuestModeActive(false);
         session = new GoogleUserSession
         {
             sub = sub,
@@ -2279,6 +2460,7 @@ public sealed class GoogleAccountManager : MonoBehaviour
     static string AccountsDir => Path.Combine(Application.persistentDataPath, "google_accounts");
     static string SessionFilePath => Path.Combine(AccountsDir, "session.dat");
     static string ActiveOwnerFilePath => Path.Combine(AccountsDir, "active_owner.txt");
+    static string GuestModeFilePath => Path.Combine(AccountsDir, "guest_mode.txt");
 
     static string ProfileCachePath(string sub) =>
         Path.Combine(AccountsDir, "profile_" + ShortHash(sub) + ".json");
@@ -2302,7 +2484,8 @@ public sealed class GoogleAccountManager : MonoBehaviour
                     if (string.IsNullOrWhiteSpace(json)) continue;
                     CloudSaveEnvelope env = JsonConvert.DeserializeObject<CloudSaveEnvelope>(json);
                     if (env != null && env.data != null && !string.IsNullOrWhiteSpace(env.googleSub) &&
-                        !string.Equals(env.googleSub, "guest_backup", StringComparison.Ordinal))
+                        !string.Equals(env.googleSub, "guest_backup", StringComparison.Ordinal) &&
+                        !string.Equals(env.googleSub, GuestProfileId, StringComparison.Ordinal))
                     {
                         list.Add(env);
                     }
@@ -2396,6 +2579,55 @@ public sealed class GoogleAccountManager : MonoBehaviour
         {
             return null;
         }
+    }
+
+    void DeleteLocalProfileCache(string sub)
+    {
+        if (string.IsNullOrWhiteSpace(sub)) return;
+#if UNITY_WEBGL && !UNITY_EDITOR
+        PlayerPrefs.DeleteKey(WebProfilePrefix + ShortHash(sub));
+        PlayerPrefs.Save();
+#else
+        try
+        {
+            string path = ProfileCachePath(sub);
+            if (File.Exists(path)) File.Delete(path);
+        }
+        catch { }
+#endif
+    }
+
+    bool IsGuestModePersisted()
+    {
+#if UNITY_WEBGL && !UNITY_EDITOR
+        return PlayerPrefs.GetInt(WebGuestModePrefsKey, 0) == 1;
+#else
+        try { return File.Exists(GuestModeFilePath) && File.ReadAllText(GuestModeFilePath, Encoding.UTF8).Trim() == "1"; }
+        catch { return false; }
+#endif
+    }
+
+    void SetGuestModeActive(bool active)
+    {
+#if UNITY_WEBGL && !UNITY_EDITOR
+        if (active) PlayerPrefs.SetInt(WebGuestModePrefsKey, 1);
+        else PlayerPrefs.DeleteKey(WebGuestModePrefsKey);
+        PlayerPrefs.Save();
+#else
+        try
+        {
+            if (active)
+            {
+                Directory.CreateDirectory(AccountsDir);
+                File.WriteAllText(GuestModeFilePath, "1", new UTF8Encoding(false));
+            }
+            else if (File.Exists(GuestModeFilePath))
+            {
+                File.Delete(GuestModeFilePath);
+            }
+        }
+        catch { }
+#endif
     }
 
     void SaveLocalBaseCache(string sub, CloudSaveEnvelope envelope)
