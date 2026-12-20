@@ -26,6 +26,8 @@ public class questionHistory : MonoBehaviour, IJoyConBackHandler
     public const string CorrectCountsSaveKey = "question_correct_counts";
     public const int MasteryCorrectCount = 2;
     const int MaxRecords = 500;
+    const float RowHeight = 92f;
+    const float RowSpacing = 10f;
 
     public static event Action StatsChanged;
 
@@ -439,16 +441,18 @@ public class questionHistory : MonoBehaviour, IJoyConBackHandler
     Font font;
     aiFeedBack gemini;
     GameObject canvasGO, openButtonGO, panelGO, detailGO, detailZoomGO;
-    GameObject accuracyChartGO, accuracyEmptyGO;
     RectTransform listContent;
     ScrollRect scroll, detailExplanationScroll;
-    Text summaryText, activityText, emptyText, detailTitle, detailInfo, detailAnswer, detailHint, accuracyEmpty, accuracyTitle, accuracyUnit;
+    Text summaryText, emptyText, detailTitle, detailInfo, detailAnswer, detailHint;
+    Text accuracyValue, activityValue, accuracyCaption, activityCaption, accuracyEmpty, activityEmpty;
     Text detailFigureStatus;
     TextMeshProUGUI detailMissing, detailExplanationText;
     RawImage detailImage, detailFigure, detailZoomImage;
     Button detailZoomButton;
     LayoutElement detailExplanationAction;
-    UIChart accuracyChart;
+    UIChart accuracyChart, activityChart;
+    static readonly Color AccuracyColor = new Color32(255, 194, 86, 255);
+    static readonly Color ActivityColor = new Color32(100, 221, 197, 255);
     RectTransform detailImageArea, detailExplanationContent;
     Texture2D detailZoomTexture;
     Record showingDetailRecord;
@@ -557,15 +561,12 @@ public class questionHistory : MonoBehaviour, IJoyConBackHandler
         int correctedCount = 0;
         for (int i = 0; i < list.Count; i++)
             if (list[i].IsCorrect && correctedFlags[i]) correctedCount++;
-        string statsSummary = list.Count == 0 ? "" :
+        summaryText.text = list.Count == 0 ? "" :
             $"共 {list.Count} 題　·　答對 {right}　·　答錯 {answered - right}" +
             (correctedCount > 0 ? $"　·　已訂正 {correctedCount}" : "") +
-            (list.Count - answered > 0 ? $"　·　未作答 {list.Count - answered}" : "") +
-            (answered > 0 ? $"　·　正確率 {Mathf.RoundToInt(right * 100f / answered)}%" : "");
-        summaryText.text = statsSummary;
-        activityText.text = $"活躍度\n帳號建立至今\n{FormatAccountActiveTime(PlayerNickname.AccountCreatedUtcTicks)}";
+            (list.Count - answered > 0 ? $"　·　未作答 {list.Count - answered}" : "");
         emptyText.gameObject.SetActive(list.Count == 0);
-        RefreshAccuracyChart(list);
+        RefreshTrends(list);
 
         for (int i = 0; i < list.Count; i++)
             rows.Add(BuildRow(list[i], list.Count - i, correctedFlags[i]));
@@ -574,54 +575,88 @@ public class questionHistory : MonoBehaviour, IJoyConBackHandler
         scroll.verticalNormalizedPosition = 1f;
     }
 
-    void RefreshAccuracyChart(List<Record> records)
+    void RefreshTrends(List<Record> list)
     {
-        List<Record> answered = records.Where(record => record.Answered).Reverse().ToList();
-        if (answered.Count == 0)
-        {
-            accuracyChartGO.SetActive(false);
-            accuracyEmpty.text = "尚無已作答紀錄";
-            accuracyEmptyGO.SetActive(true);
-            return;
-        }
+        // 明細由新到舊。未作答也佔一筆明細，但不計入兩張圖的作答數。
+        var recent = list.Count <= MaxRecords ? list : list.GetRange(0, MaxRecords);
+        var answered = recent.Where(r => r.Answered).Reverse().ToList();
+        var rates = AccuracyPoints(answered);
+        accuracyCaption.text = rates.Count == 0 ? "依作答順序" : $"最近 {rates.Count} 次作答";
+        accuracyValue.text = rates.Count == 0 ? "" : $"{Mathf.RoundToInt(rates[rates.Count - 1].y)}%";
+        accuracyEmpty.gameObject.SetActive(rates.Count == 0);
+        accuracyChart.gameObject.SetActive(rates.Count > 0);
+        if (rates.Count > 0)
+            accuracyChart.SetTrend(rates, AccuracyColor, true, attempt => attempt.ToString());
 
-        const int visibleAttempts = 30;
-        int firstVisible = Mathf.Max(0, answered.Count - visibleAttempts);
-        int correctBeforeWindow = answered.Take(firstVisible).Count(record => record.IsCorrect);
-        int completedBeforeWindow = firstVisible;
-        int correct = correctBeforeWindow;
-        int completed = completedBeforeWindow;
+        long created = PlayerNickname.AccountCreatedUtcTicks;
+        DateTime today = DateTime.Today;
+        DateTime start = new DateTime(created, DateTimeKind.Utc).ToLocalTime().Date;
+        // 滿 500 筆以前的活動未知，不能把已淘汰的日期顯示為零。
+        if (recent.Count == MaxRecords)
+            start = recent.Where(r => r.time.Year >= 2000 && r.time.Date <= today)
+                          .Select(r => r.time.Date).DefaultIfEmpty(start).Min();
+        string range = recent.Count == MaxRecords ? $"最近 {MaxRecords} 筆" :
+            $"創帳至今 {FormatAccountActiveTime(created)}";
+        activityCaption.text = $"每日作答題數　·　{range}";
+        var activity = ActivityPoints(answered, start, today);
+        activityEmpty.gameObject.SetActive(activity.Count == 0);
+        activityChart.gameObject.SetActive(activity.Count > 0);
+        activityValue.text = activity.Count == 0 ? "" : $"今日 {activity[activity.Count - 1].y:0} 題";
+        if (activity.Count > 0)
+        {
+            string format = start.Year == today.Year ? "MM/dd" : "yy/MM/dd";
+            activityChart.SetTrend(activity, ActivityColor, false,
+                day => start.AddDays(day).ToString(format, CultureInfo.InvariantCulture));
+        }
+    }
+
+    // 前面的作答仍計入累積比例，圖上只畫最後 30 次。第一題前沒有答對率。
+    static List<Vector2> AccuracyPoints(List<Record> answered)
+    {
         var points = new List<Vector2>();
-        float startingRate = completed == 0 ? 0f : correct * 100f / completed;
-        points.Add(new Vector2(0f, startingRate));
-
-        for (int i = firstVisible; i < answered.Count; i++)
+        int correct = 0;
+        for (int i = 0; i < answered.Count; i++)
         {
-            completed++;
             if (answered[i].IsCorrect) correct++;
-            points.Add(new Vector2(i - firstVisible + 1, correct * 100f / completed));
+            if (i >= answered.Count - 30)
+                points.Add(new Vector2(points.Count + 1, 100f * correct / (i + 1)));
+        }
+        return points;
+    }
+
+    static List<Vector2> ActivityPoints(List<Record> answered, DateTime start, DateTime today)
+    {
+        var daily = new SortedDictionary<int, int>();
+        int last = (today - start).Days;
+        foreach (Record record in answered)
+        {
+            int day = (record.time.Date - start).Days;
+            if (day < 0 || day > last) continue;
+            daily.TryGetValue(day, out int count);
+            daily[day] = count + 1;
         }
 
-        var spec = new ChartSpec
+        var points = new List<Vector2>();
+        if (daily.Count == 0) return points;
+        // 連續空白日只畫零線兩端，長期帳號也不必為每一天建立頂點。
+        int next = 0;
+        foreach (var pair in daily)
         {
-            title = "",
-            xLabel = "最近作答次數",
-            yLabel = "",
-            series = new List<ChartSpec.Series>
-            {
-                new ChartSpec.Series { name = "累積答對率", points = points }
-            }
-        };
-        accuracyChart.SetSpec(spec);
-        accuracyChartGO.SetActive(true);
-        accuracyEmptyGO.SetActive(false);
+            if (next < pair.Key) points.Add(new Vector2(next, 0));
+            if (next < pair.Key - 1) points.Add(new Vector2(pair.Key - 1, 0));
+            points.Add(new Vector2(pair.Key, pair.Value));
+            next = pair.Key + 1;
+        }
+        if (next <= last) points.Add(new Vector2(next, 0));
+        if (next < last) points.Add(new Vector2(last, 0));
+        return points;
     }
 
     GameObject BuildRow(Record r, int number, bool isCorrected)
     {
         var row = NewUI("row_" + number, listContent);
         var le = row.gameObject.AddComponent<LayoutElement>();
-        le.minHeight = le.preferredHeight = 92f;
+        le.minHeight = le.preferredHeight = RowHeight;
         var bg = row.gameObject.AddComponent<Image>();
         bg.color = RowBg;
         var btn = row.gameObject.AddComponent<Button>();
@@ -1019,6 +1054,36 @@ public class questionHistory : MonoBehaviour, IJoyConBackHandler
     }
 
     // ───────────── 建立 UI ─────────────
+    UIChart BuildTrendCard(RectTransform parent, string name, string heading, Color accent,
+        out Text value, out Text caption, out Text empty)
+    {
+        var card = NewUI(name + "Card", parent);
+        card.gameObject.AddComponent<Image>().color = new Color32(36, 23, 14, 255);
+        card.gameObject.AddComponent<LayoutElement>().preferredWidth = 700f;
+        var stripe = NewUI("Accent", card);
+        Place(stripe, 0f, 0f, 1f, 1f, 0f, 7f, -56f, -14f);
+        stripe.gameObject.AddComponent<Image>().color = accent;
+
+        var title = NewText(card, heading, 32, TextAnchor.MiddleLeft, TextMain);
+        Place(title.rectTransform, 0f, 0.55f, 1f, 1f, 24f, 0f, -56f, -10f);
+        value = NewText(card, "", 32, TextAnchor.MiddleRight, accent);
+        Place(value.rectTransform, 0.55f, 1f, 1f, 1f, 0f, -24f, -56f, -10f);
+        caption = NewText(card, "", 23, TextAnchor.MiddleLeft, TextDim);
+        Place(caption.rectTransform, 0f, 1f, 1f, 1f, 24f, -16f, -90f, -56f);
+
+        var chart = NewUI(name, card).gameObject.AddComponent<UIChart>();
+        chart.font = retroPixelTypography.LoadTMPFont();
+        chart.compactLayout = true;
+        chart.tickColor = TextDim;
+        chart.gridColor = new Color(1f, 0.92f, 0.8f, 0.13f);
+        chart.lineWidth = 5f;
+        chart.raycastTarget = false;
+        Place(chart.rectTransform, 0f, 1f, 0f, 1f, 8f, -12f, 8f, -92f);
+        empty = NewText(card, "尚無已作答紀錄", 26, TextAnchor.MiddleCenter, TextDim);
+        Place(empty.rectTransform, 0f, 1f, 0f, 1f, 8f, -8f, 8f, -92f);
+        return chart;
+    }
+
     void BuildUI()
     {
         canvasGO = new GameObject("QuestionHistoryCanvas", typeof(RectTransform));
@@ -1072,13 +1137,15 @@ public class questionHistory : MonoBehaviour, IJoyConBackHandler
         crt.anchoredPosition = new Vector2(-24f, -24f);
         crt.sizeDelta = new Vector2(64f, 64f);
 
-        // LazyRow-style horizontal statistics carousel containing the summary, activity and chart.
+        summaryText = NewText(win, "", 25, TextAnchor.MiddleRight, TextMain);
+        Place(summaryText.rectTransform, 0f, 1f, 1f, 1f, 300f, -128f, -90f, -20f);
+        summaryText.resizeTextForBestFit = true;
+        summaryText.resizeTextMinSize = 20;
+        summaryText.resizeTextMaxSize = 25;
+
+        // 左右兩張等寬圖共用一列，摘要和下方明細不占用圖表寬度。
         var statsRow = NewUI("StatsLazyRow", win);
-        statsRow.anchorMin = new Vector2(0f, 1f);
-        statsRow.anchorMax = new Vector2(1f, 1f);
-        statsRow.offsetMin = new Vector2(40f, -415f);
-        statsRow.offsetMax = new Vector2(-40f, -105f);
-        statsRow.gameObject.AddComponent<Image>().color = new Color(0f, 0f, 0f, 0f);
+        Place(statsRow, 0f, 1f, 1f, 1f, 40f, -40f, -434f, -100f);
         var statsScroll = statsRow.gameObject.AddComponent<ScrollRect>();
         statsScroll.horizontal = true;
         statsScroll.vertical = false;
@@ -1088,75 +1155,28 @@ public class questionHistory : MonoBehaviour, IJoyConBackHandler
         var statsViewport = NewUI("StatsLazyRowViewport", statsRow);
         Stretch(statsViewport);
         statsViewport.gameObject.AddComponent<RectMask2D>();
-        statsViewport.gameObject.AddComponent<Image>().color = new Color(0f, 0f, 0f, 0f);
+        statsViewport.gameObject.AddComponent<Image>().color = Color.clear;
         var statsContent = NewUI("StatsLazyRowContent", statsViewport);
-        statsContent.anchorMin = statsContent.anchorMax = new Vector2(0f, 1f);
-        statsContent.pivot = new Vector2(0f, 1f);
+        statsContent.anchorMin = Vector2.zero;
+        statsContent.anchorMax = Vector2.up;
+        statsContent.pivot = new Vector2(0f, 0.5f);
         statsContent.anchoredPosition = Vector2.zero;
         statsContent.sizeDelta = Vector2.zero;
         var statsLayout = statsContent.gameObject.AddComponent<HorizontalLayoutGroup>();
-        statsLayout.spacing = 16f;
-        statsLayout.padding = new RectOffset(12, 12, 10, 10);
+        statsLayout.spacing = 20f;
         statsLayout.childControlWidth = true;
         statsLayout.childControlHeight = true;
         statsLayout.childForceExpandWidth = false;
         statsLayout.childForceExpandHeight = true;
         var statsFitter = statsContent.gameObject.AddComponent<ContentSizeFitter>();
         statsFitter.horizontalFit = ContentSizeFitter.FitMode.PreferredSize;
-        statsFitter.verticalFit = ContentSizeFitter.FitMode.PreferredSize;
         statsScroll.viewport = statsViewport;
         statsScroll.content = statsContent;
 
-        var summaryCard = NewUI("SummaryCard", statsContent);
-        summaryCard.gameObject.AddComponent<Image>().color = ExplanationCardBg;
-        var summaryOutline = summaryCard.gameObject.AddComponent<Outline>();
-        summaryOutline.effectColor = Accent;
-        summaryOutline.effectDistance = new Vector2(1f, -1f);
-        var summaryLayout = summaryCard.gameObject.AddComponent<LayoutElement>();
-        summaryLayout.preferredWidth = 360f;
-        summaryLayout.preferredHeight = 290f;
-        var summaryHeading = NewText(summaryCard, "作答統計", 27, TextAnchor.MiddleLeft, TextMain);
-        Place(summaryHeading.rectTransform, 0f, 1f, 1f, 1f, 20f, -20f, -56f, -12f);
-        summaryText = NewText(summaryCard, "", 24, TextAnchor.UpperLeft, TextDim);
-        Place(summaryText.rectTransform, 0f, 1f, 0f, 1f, 20f, -20f, 18f, -62f);
-
-        var activityCard = NewUI("ActivityCard", statsContent);
-        activityCard.gameObject.AddComponent<Image>().color = new Color(0.24f, 0.15f, 0.09f, 0.98f);
-        var activityOutline = activityCard.gameObject.AddComponent<Outline>();
-        activityOutline.effectColor = Warn;
-        activityOutline.effectDistance = new Vector2(2f, -2f);
-        var activityLayout = activityCard.gameObject.AddComponent<LayoutElement>();
-        activityLayout.preferredWidth = 300f;
-        activityLayout.preferredHeight = 290f;
-        activityText = NewText(activityCard, "", 28, TextAnchor.MiddleCenter, TextMain);
-        activityText.fontStyle = FontStyle.Bold;
-        Place(activityText.rectTransform, 0f, 1f, 0f, 1f, 20f, -20f, 16f, -16f);
-
-        // 答對率折線圖
-        var chartCard = NewUI("AccuracyChartCard", statsContent);
-        chartCard.gameObject.AddComponent<Image>().color = new Color(0.12f, 0.075f, 0.045f, 0.95f);
-        var chartLayout = chartCard.gameObject.AddComponent<LayoutElement>();
-        chartLayout.preferredWidth = 720f;
-        chartLayout.preferredHeight = 290f;
-        accuracyChart = NewUI("AccuracyChart", chartCard).gameObject.AddComponent<UIChart>();
-        accuracyChart.font = retroPixelTypography.LoadTMPFont();
-        accuracyChart.compactLayout = true;
-        accuracyChart.rectTransform.anchorMin = Vector2.zero;
-        accuracyChart.rectTransform.anchorMax = Vector2.one;
-        accuracyChart.rectTransform.offsetMin = new Vector2(8f, 8f);
-        accuracyChart.rectTransform.offsetMax = new Vector2(-8f, -48f);
-        accuracyChart.raycastTarget = false;
-        accuracyChartGO = accuracyChart.gameObject;
-        accuracyTitle = NewText(chartCard, "累積答對率趨勢（最近 30 題）", 25, TextAnchor.MiddleLeft, TextMain);
-        Place(accuracyTitle.rectTransform, 0f, 0.68f, 1f, 1f, 18f, -6f, -48f, -8f);
-        accuracyUnit = NewText(chartCard, "答對率 (%)", 21, TextAnchor.MiddleRight, TextDim);
-        Place(accuracyUnit.rectTransform, 0.68f, 1f, 1f, 1f, 0f, -18f, -48f, -8f);
-        accuracyEmpty = NewText(chartCard, "尚無已作答紀錄", 27, TextAnchor.MiddleCenter, TextDim);
-        accuracyEmpty.rectTransform.anchorMin = Vector2.zero;
-        accuracyEmpty.rectTransform.anchorMax = Vector2.one;
-        accuracyEmpty.rectTransform.offsetMin = new Vector2(8f, 8f);
-        accuracyEmpty.rectTransform.offsetMax = new Vector2(-8f, -48f);
-        accuracyEmptyGO = accuracyEmpty.gameObject;
+        accuracyChart = BuildTrendCard(statsContent, "AccuracyChart", "累積答對率", AccuracyColor,
+            out accuracyValue, out accuracyCaption, out accuracyEmpty);
+        activityChart = BuildTrendCard(statsContent, "ActivityChart", "活躍度", ActivityColor,
+            out activityValue, out activityCaption, out activityEmpty);
 
         // 可捲動的列表
         var sv = NewUI("Scroll", win);
@@ -1164,10 +1184,16 @@ public class questionHistory : MonoBehaviour, IJoyConBackHandler
         sv.offsetMin = new Vector2(40f, 40f); sv.offsetMax = new Vector2(-40f, -455f);
         var svImg = sv.gameObject.AddComponent<Image>();
         svImg.color = new Color(0f, 0f, 0f, 0.15f);
+#if UNITY_EDITOR_WIN || (UNITY_STANDALONE_WIN && !UNITY_EDITOR)
+        var windowsScroll = sv.gameObject.AddComponent<QuestionHistoryScrollRect>();
+        windowsScroll.wheelStep = 3f * (RowHeight + RowSpacing);
+        scroll = windowsScroll;
+#else
         scroll = sv.gameObject.AddComponent<ScrollRect>();
+        scroll.scrollSensitivity = 40f;
+#endif
         scroll.horizontal = false;
         scroll.movementType = ScrollRect.MovementType.Clamped;
-        scroll.scrollSensitivity = 40f;
 
         var viewport = NewUI("Viewport", sv);
         Stretch(viewport);
@@ -1182,7 +1208,7 @@ public class questionHistory : MonoBehaviour, IJoyConBackHandler
         listContent.pivot = new Vector2(0.5f, 1f);
         listContent.offsetMin = listContent.offsetMax = Vector2.zero;
         var vlg = listContent.gameObject.AddComponent<VerticalLayoutGroup>();
-        vlg.spacing = 10f;
+        vlg.spacing = RowSpacing;
         vlg.padding = new RectOffset(10, 10, 10, 10);
         vlg.childControlWidth = true; vlg.childControlHeight = true;
         vlg.childForceExpandWidth = true; vlg.childForceExpandHeight = false;
@@ -1209,8 +1235,8 @@ public class questionHistory : MonoBehaviour, IJoyConBackHandler
         scroll.verticalScrollbar = bar;
         scroll.verticalScrollbarVisibility = ScrollRect.ScrollbarVisibility.AutoHideAndExpandViewport;
 
-        emptyText = NewText(win, "還沒有做題紀錄，到戶外挑戰怪獸答題吧！", 34, TextAnchor.MiddleCenter, TextDim);
-        Place(emptyText.rectTransform, 0f, 1f, 0f, 1f, 40f, -40f, 40f, -405f);
+        emptyText = NewText(sv, "還沒有做題紀錄，到戶外挑戰怪獸答題吧！", 34, TextAnchor.MiddleCenter, TextDim);
+        Stretch(emptyText.rectTransform);
 
         BuildDetail(root);
         detailGO.SetActive(false);

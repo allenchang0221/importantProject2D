@@ -31,22 +31,67 @@ public class UIChart : MaskableGraphic
         new Color32(178, 81, 63, 255),  // 紅
     };
 
-    float PadL => compactLayout ? 142f : 92f;
-    float PadR => compactLayout ? 88f : 120f;
-    float PadT => compactLayout ? 50f : 92f;
-    float PadB => compactLayout ? 58f : 76f;
+    float PadL => compactLayout ? 82f : 92f;
+    float PadR => compactLayout ? 48f : 120f;
+    float PadT => compactLayout ? 20f : 92f;
+    float PadB => compactLayout ? 46f : 76f;
 
     ChartSpec spec;
     float xMin, xMax, yMin, yMax, xStep, yStep;
     Vector2 builtSize;
     readonly List<GameObject> labels = new List<GameObject>();
+    readonly List<int> trendTicks = new List<int>();
+    System.Func<int, string> trendLabel;
+    Color trendColor;
+    bool percentAxis;
 
     public void SetSpec(ChartSpec s)
     {
+        trendLabel = null;
+        percentAxis = false;
         spec = s;
         ComputeBounds();
         builtSize = Vector2.zero;
         SetVerticesDirty();
+    }
+
+    // 做題紀錄的橫軸只標整次作答或整天，固定包含起點與終點。
+    internal void SetTrend(List<Vector2> points, Color stroke, bool percent, System.Func<int, string> label)
+    {
+        if (points == null || points.Count == 0) throw new System.ArgumentException(nameof(points));
+        spec = new ChartSpec();
+        spec.series.Add(new ChartSpec.Series { points = points });
+        trendLabel = label;
+        trendColor = stroke;
+        percentAxis = percent;
+
+        int first = Mathf.RoundToInt(points[0].x);
+        int last = Mathf.RoundToInt(points[points.Count - 1].x);
+        xMin = first == last ? first - 0.5f : first;
+        xMax = first == last ? last + 0.5f : last;
+        trendTicks.Clear();
+        int intervals = Mathf.Min(4, last - first);
+        trendTicks.Add(first);
+        for (int i = 1; i <= intervals; i++)
+            trendTicks.Add(first + Mathf.RoundToInt((last - first) * i / (float)intervals));
+
+        float peak = 1f;
+        foreach (Vector2 p in points) peak = Mathf.Max(peak, p.y);
+        yMin = 0f;
+        yStep = percent ? 25f : Mathf.Ceil(peak / 4f);
+        yMax = percent ? 100f : Mathf.Ceil(peak / yStep) * yStep;
+        builtSize = Vector2.zero;
+        SetVerticesDirty();
+    }
+
+    IEnumerable<float> XTicks()
+    {
+        if (trendLabel != null)
+        {
+            foreach (int tick in trendTicks) yield return tick;
+            yield break;
+        }
+        for (float x = xMin; x <= xMax + xStep * 0.01f; x += xStep) yield return x;
     }
 
     void Update()
@@ -122,13 +167,14 @@ public class UIChart : MaskableGraphic
         Rect pr = PlotRect();
 
         // 格線
-        for (float x = xMin; x <= xMax + xStep * 0.01f; x += xStep)
+        foreach (float x in XTicks())
             Line(vh, Map(new Vector2(x, yMin), pr), Map(new Vector2(x, yMax), pr), 1.5f, gridColor);
         for (float y = yMin; y <= yMax + yStep * 0.01f; y += yStep)
             Line(vh, Map(new Vector2(xMin, y), pr), Map(new Vector2(xMax, y), pr), 1.5f, gridColor);
 
         // 座標軸（通過原點）
-        float ax = Mathf.Clamp(0f, xMin, xMax), ay = Mathf.Clamp(0f, yMin, yMax);
+        float ax = trendLabel != null ? xMin : Mathf.Clamp(0f, xMin, xMax);
+        float ay = Mathf.Clamp(0f, yMin, yMax);
         Line(vh, Map(new Vector2(xMin, ay), pr), Map(new Vector2(xMax, ay), pr), 2.5f, axisColor);
         Line(vh, Map(new Vector2(ax, yMin), pr), Map(new Vector2(ax, yMax), pr), 2.5f, axisColor);
 
@@ -137,7 +183,16 @@ public class UIChart : MaskableGraphic
 
         // 曲線
         for (int i = 0; i < spec.series.Count; i++)
-            Polyline(vh, spec.series[i].points, pr, lineWidth, Palette[i % Palette.Length], spec.series[i].dashed);
+        {
+            var series = spec.series[i];
+            Color stroke = trendLabel != null ? trendColor : Palette[i % Palette.Length];
+            Polyline(vh, series.points, pr, lineWidth, stroke, series.dashed);
+            if (trendLabel == null) continue;
+            // 單日、單題也有可見的資料點。
+            for (int j = 0; j < series.points.Count; j++)
+                if (xMax - xMin <= 12 || j == series.points.Count - 1)
+                    Disc(vh, Map(series.points[j], pr), 6f, stroke);
+        }
 
         // 標記點
         foreach (var m in spec.markers)
@@ -233,10 +288,14 @@ public class UIChart : MaskableGraphic
             Label(spec.xLabel, new Vector2(pr.xMax, pr.yMin - 40f), new Vector2(1, 1), 22f, tickColor, false, 400f);
 
         string xf = Fmt(xStep), yf = Fmt(yStep);
-        for (float x = xMin; x <= xMax + xStep * 0.01f; x += xStep)
-            Label(Clean(x).ToString(xf, CultureInfo.InvariantCulture), Map(new Vector2(x, yMin), pr) + new Vector2(0, -10f), new Vector2(0.5f, 1), 20f, tickColor, false, 120f);
+        float tickSize = trendLabel == null ? 20f : 22f;
+        foreach (float x in XTicks())
+        {
+            string value = trendLabel != null ? trendLabel((int)x) : Clean(x).ToString(xf, CultureInfo.InvariantCulture);
+            Label(value, Map(new Vector2(x, yMin), pr) + new Vector2(0, -10f), new Vector2(0.5f, 1), tickSize, tickColor, false, 120f);
+        }
         for (float y = yMin; y <= yMax + yStep * 0.01f; y += yStep)
-            Label(Clean(y).ToString(yf, CultureInfo.InvariantCulture), Map(new Vector2(xMin, y), pr) + new Vector2(-12f, 0), new Vector2(1, 0.5f), 20f, tickColor, false, 120f);
+            Label(Clean(y).ToString(yf, CultureInfo.InvariantCulture) + (percentAxis ? "%" : ""), Map(new Vector2(xMin, y), pr) + new Vector2(-12f, 0), new Vector2(1, 0.5f), tickSize, tickColor, false, 120f);
 
         // 多條曲線：名稱標在曲線尾端
         bool many = spec.series.Count + spec.guides.Count > 1;
