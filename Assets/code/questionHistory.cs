@@ -563,7 +563,7 @@ public class questionHistory : MonoBehaviour, IJoyConBackHandler
             (list.Count - answered > 0 ? $"　·　未作答 {list.Count - answered}" : "") +
             (answered > 0 ? $"　·　正確率 {Mathf.RoundToInt(right * 100f / answered)}%" : "");
         summaryText.text = statsSummary;
-        activityText.text = $"活躍度（帳號建立至今）　{FormatAccountActiveTime(PlayerNickname.AccountCreatedUtcTicks)}";
+        activityText.text = $"活躍度\n帳號建立至今\n{FormatAccountActiveTime(PlayerNickname.AccountCreatedUtcTicks)}";
         emptyText.gameObject.SetActive(list.Count == 0);
         RefreshAccuracyChart(list);
 
@@ -1066,45 +1066,102 @@ public class questionHistory : MonoBehaviour, IJoyConBackHandler
         var title = NewText(win, "做題紀錄", 46, TextAnchor.MiddleLeft, TextMain);
         Place(title.rectTransform, 0f, 0.5f, 1f, 1f, 50f, 0f, -90f, -20f);
 
-        summaryText = NewText(win, "", 26, TextAnchor.MiddleLeft, TextDim);
-        Place(summaryText.rectTransform, 0f, 1f, 1f, 1f, 50f, -130f, -150f, -90f);
-        activityText = NewText(win, "", 23, TextAnchor.MiddleLeft, Accent);
-        Place(activityText.rectTransform, 0f, 1f, 1f, 1f, 50f, -170f, -205f, -150f);
-
         var close = NewButton(win, "X", new Color(0.55f, 0.15f, 0.15f, 1f), ClosePanel, 34);
         var crt = (RectTransform)close.transform;
         crt.anchorMin = crt.anchorMax = crt.pivot = new Vector2(1f, 1f);
         crt.anchoredPosition = new Vector2(-24f, -24f);
         crt.sizeDelta = new Vector2(64f, 64f);
 
+        // LazyRow-style horizontal statistics carousel containing the summary, activity and chart.
+        var statsRow = NewUI("StatsLazyRow", win);
+        statsRow.anchorMin = new Vector2(0f, 1f);
+        statsRow.anchorMax = new Vector2(1f, 1f);
+        statsRow.offsetMin = new Vector2(40f, -415f);
+        statsRow.offsetMax = new Vector2(-40f, -105f);
+        statsRow.gameObject.AddComponent<Image>().color = new Color(0f, 0f, 0f, 0f);
+        var statsScroll = statsRow.gameObject.AddComponent<ScrollRect>();
+        statsScroll.horizontal = true;
+        statsScroll.vertical = false;
+        statsScroll.movementType = ScrollRect.MovementType.Clamped;
+        statsScroll.scrollSensitivity = 40f;
+
+        var statsViewport = NewUI("StatsLazyRowViewport", statsRow);
+        Stretch(statsViewport);
+        statsViewport.gameObject.AddComponent<RectMask2D>();
+        statsViewport.gameObject.AddComponent<Image>().color = new Color(0f, 0f, 0f, 0f);
+        var statsContent = NewUI("StatsLazyRowContent", statsViewport);
+        statsContent.anchorMin = statsContent.anchorMax = new Vector2(0f, 1f);
+        statsContent.pivot = new Vector2(0f, 1f);
+        statsContent.anchoredPosition = Vector2.zero;
+        statsContent.sizeDelta = Vector2.zero;
+        var statsLayout = statsContent.gameObject.AddComponent<HorizontalLayoutGroup>();
+        statsLayout.spacing = 16f;
+        statsLayout.padding = new RectOffset(12, 12, 10, 10);
+        statsLayout.childControlWidth = true;
+        statsLayout.childControlHeight = true;
+        statsLayout.childForceExpandWidth = false;
+        statsLayout.childForceExpandHeight = true;
+        var statsFitter = statsContent.gameObject.AddComponent<ContentSizeFitter>();
+        statsFitter.horizontalFit = ContentSizeFitter.FitMode.PreferredSize;
+        statsFitter.verticalFit = ContentSizeFitter.FitMode.PreferredSize;
+        statsScroll.viewport = statsViewport;
+        statsScroll.content = statsContent;
+
+        var summaryCard = NewUI("SummaryCard", statsContent);
+        summaryCard.gameObject.AddComponent<Image>().color = ExplanationCardBg;
+        var summaryOutline = summaryCard.gameObject.AddComponent<Outline>();
+        summaryOutline.effectColor = Accent;
+        summaryOutline.effectDistance = new Vector2(1f, -1f);
+        var summaryLayout = summaryCard.gameObject.AddComponent<LayoutElement>();
+        summaryLayout.preferredWidth = 360f;
+        summaryLayout.preferredHeight = 290f;
+        var summaryHeading = NewText(summaryCard, "作答統計", 27, TextAnchor.MiddleLeft, TextMain);
+        Place(summaryHeading.rectTransform, 0f, 1f, 1f, 1f, 20f, -20f, -56f, -12f);
+        summaryText = NewText(summaryCard, "", 24, TextAnchor.UpperLeft, TextDim);
+        Place(summaryText.rectTransform, 0f, 1f, 0f, 1f, 20f, -20f, 18f, -62f);
+
+        var activityCard = NewUI("ActivityCard", statsContent);
+        activityCard.gameObject.AddComponent<Image>().color = new Color(0.24f, 0.15f, 0.09f, 0.98f);
+        var activityOutline = activityCard.gameObject.AddComponent<Outline>();
+        activityOutline.effectColor = Warn;
+        activityOutline.effectDistance = new Vector2(2f, -2f);
+        var activityLayout = activityCard.gameObject.AddComponent<LayoutElement>();
+        activityLayout.preferredWidth = 300f;
+        activityLayout.preferredHeight = 290f;
+        activityText = NewText(activityCard, "", 28, TextAnchor.MiddleCenter, TextMain);
+        activityText.fontStyle = FontStyle.Bold;
+        Place(activityText.rectTransform, 0f, 1f, 0f, 1f, 20f, -20f, 16f, -16f);
+
         // 答對率折線圖
-        var chartCard = NewUI("AccuracyChartCard", win);
-        chartCard.anchorMin = new Vector2(0f, 1f);
-        chartCard.anchorMax = new Vector2(1f, 1f);
-        chartCard.offsetMin = new Vector2(40f, -405f);
-        chartCard.offsetMax = new Vector2(-40f, -225f);
-        chartCard.gameObject.AddComponent<Image>().color = new Color(0.12f, 0.075f, 0.045f, 0.9f);
+        var chartCard = NewUI("AccuracyChartCard", statsContent);
+        chartCard.gameObject.AddComponent<Image>().color = new Color(0.12f, 0.075f, 0.045f, 0.95f);
+        var chartLayout = chartCard.gameObject.AddComponent<LayoutElement>();
+        chartLayout.preferredWidth = 720f;
+        chartLayout.preferredHeight = 290f;
         accuracyChart = NewUI("AccuracyChart", chartCard).gameObject.AddComponent<UIChart>();
         accuracyChart.font = retroPixelTypography.LoadTMPFont();
         accuracyChart.compactLayout = true;
         accuracyChart.rectTransform.anchorMin = Vector2.zero;
         accuracyChart.rectTransform.anchorMax = Vector2.one;
-        accuracyChart.rectTransform.offsetMin = new Vector2(8f, 4f);
-        accuracyChart.rectTransform.offsetMax = new Vector2(-8f, -4f);
+        accuracyChart.rectTransform.offsetMin = new Vector2(8f, 8f);
+        accuracyChart.rectTransform.offsetMax = new Vector2(-8f, -48f);
         accuracyChart.raycastTarget = false;
         accuracyChartGO = accuracyChart.gameObject;
         accuracyTitle = NewText(chartCard, "累積答對率趨勢（最近 30 題）", 25, TextAnchor.MiddleLeft, TextMain);
-        Place(accuracyTitle.rectTransform, 0f, 0.68f, 1f, 1f, 18f, -6f, -4f, -40f);
+        Place(accuracyTitle.rectTransform, 0f, 0.68f, 1f, 1f, 18f, -6f, -48f, -8f);
         accuracyUnit = NewText(chartCard, "答對率 (%)", 21, TextAnchor.MiddleRight, TextDim);
-        Place(accuracyUnit.rectTransform, 0.68f, 1f, 1f, 1f, 0f, -18f, -4f, -40f);
+        Place(accuracyUnit.rectTransform, 0.68f, 1f, 1f, 1f, 0f, -18f, -48f, -8f);
         accuracyEmpty = NewText(chartCard, "尚無已作答紀錄", 27, TextAnchor.MiddleCenter, TextDim);
-        Stretch(accuracyEmpty.rectTransform);
+        accuracyEmpty.rectTransform.anchorMin = Vector2.zero;
+        accuracyEmpty.rectTransform.anchorMax = Vector2.one;
+        accuracyEmpty.rectTransform.offsetMin = new Vector2(8f, 8f);
+        accuracyEmpty.rectTransform.offsetMax = new Vector2(-8f, -48f);
         accuracyEmptyGO = accuracyEmpty.gameObject;
 
         // 可捲動的列表
         var sv = NewUI("Scroll", win);
         sv.anchorMin = new Vector2(0f, 0f); sv.anchorMax = new Vector2(1f, 1f);
-        sv.offsetMin = new Vector2(40f, 40f); sv.offsetMax = new Vector2(-40f, -470f);
+        sv.offsetMin = new Vector2(40f, 40f); sv.offsetMax = new Vector2(-40f, -455f);
         var svImg = sv.gameObject.AddComponent<Image>();
         svImg.color = new Color(0f, 0f, 0f, 0.15f);
         scroll = sv.gameObject.AddComponent<ScrollRect>();
@@ -1132,11 +1189,6 @@ public class questionHistory : MonoBehaviour, IJoyConBackHandler
         var fitter = listContent.gameObject.AddComponent<ContentSizeFitter>();
         fitter.verticalFit = ContentSizeFitter.FitMode.PreferredSize;
         scroll.content = listContent;
-
-        // Keep the statistics and chart above the scroll viewport in the canvas draw order.
-        summaryText.transform.SetAsLastSibling();
-        activityText.transform.SetAsLastSibling();
-        chartCard.transform.SetAsLastSibling();
 
         // 捲軸
         var sb = NewUI("Scrollbar", sv);
