@@ -70,6 +70,7 @@ public static class CloudSaveMerger
             coins = src.coins,
             totalCorrect = src.totalCorrect,
             totalAnswered = src.totalAnswered,
+            accountCreatedUtcTicks = src.accountCreatedUtcTicks,
             customQuestions = src.customQuestions,
             subjectSelection = src.subjectSelection,
             legacySubjectSelection = src.legacySubjectSelection
@@ -88,6 +89,7 @@ public static class CloudSaveMerger
                a.coins == b.coins &&
                a.totalCorrect == b.totalCorrect &&
                a.totalAnswered == b.totalAnswered &&
+               a.accountCreatedUtcTicks == b.accountCreatedUtcTicks &&
                string.Equals(a.customQuestions ?? "", b.customQuestions ?? "", StringComparison.Ordinal) &&
                string.Equals(NormalizeSubject(a.subjectSelection), NormalizeSubject(b.subjectSelection), StringComparison.Ordinal) &&
                string.Equals(NormalizeSubject(a.legacySubjectSelection ?? a.subjectSelection),
@@ -227,10 +229,17 @@ public static class CloudSaveMerger
         long nowTicks = Math.Max(DateTime.UtcNow.Ticks,
             Math.Max(localEnv.updatedUtcTicks, cloudEnv.updatedUtcTicks) + 1);
         long nextRevision = Math.Max(localEnv.revision, cloudEnv.revision) + 1;
+        long accountCreatedUtcTicks = EarliestPositive(
+            hasBase ? baseData.accountCreatedUtcTicks : 0,
+            localData.accountCreatedUtcTicks,
+            cloudData.accountCreatedUtcTicks);
+        if (accountCreatedUtcTicks <= 0)
+            accountCreatedUtcTicks = questionHistory.GetEarliestRecordUtcTicks(mergedHistory);
+        if (accountCreatedUtcTicks <= 0) accountCreatedUtcTicks = DateTime.UtcNow.Ticks;
 
         var mergedData = new saveCode.SaveData
         {
-            version = Math.Max(4, Math.Max(localData.version, cloudData.version)),
+            version = Math.Max(5, Math.Max(localData.version, cloudData.version)),
             created = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"),
             nickname = mergedNickname,
             dex = mergedDex,
@@ -240,6 +249,7 @@ public static class CloudSaveMerger
             coins = mergedCoins,
             totalCorrect = mergedCorrect,
             totalAnswered = mergedAnswered,
+            accountCreatedUtcTicks = accountCreatedUtcTicks,
             customQuestions = mergedCustomQuestions,
             subjectSelection = mergedSubj,
             legacySubjectSelection = mergedLegacySubj
@@ -262,6 +272,15 @@ public static class CloudSaveMerger
             },
             data = mergedData
         };
+    }
+
+    static long EarliestPositive(params long[] values)
+    {
+        long nowTicks = DateTime.UtcNow.Ticks;
+        long earliest = long.MaxValue;
+        foreach (long value in values)
+            if (value > 0 && value <= nowTicks && value < earliest) earliest = value;
+        return earliest == long.MaxValue ? 0 : earliest;
     }
 
     static void EnsureEnvelopeMetadata(GoogleAccountManager.CloudSaveEnvelope env, string deviceId, long minRevision)

@@ -202,6 +202,45 @@ public class questionHistory : MonoBehaviour, IJoyConBackHandler
         }
     }
 
+    public static long GetEarliestRecordUtcTicks(string historyText)
+    {
+        if (string.IsNullOrWhiteSpace(historyText)) return 0;
+        long earliest = long.MaxValue;
+        long minSupported = new DateTime(2000, 1, 1).Ticks;
+        foreach (string line in historyText.Split(new[] { '\n' }, StringSplitOptions.RemoveEmptyEntries))
+        {
+            string[] fields = line.Split('\t');
+            if (fields.Length < 4 ||
+                !long.TryParse(fields[3], NumberStyles.Integer, CultureInfo.InvariantCulture, out long ticks) ||
+                ticks < minSupported || ticks > DateTime.MaxValue.Ticks)
+                continue;
+
+            long utcTicks = new DateTime(ticks, DateTimeKind.Local).ToUniversalTime().Ticks;
+            if (utcTicks < earliest) earliest = utcTicks;
+        }
+        return earliest == long.MaxValue ? 0 : earliest;
+    }
+
+    static string FormatAccountActiveTime(long createdUtcTicks)
+    {
+        DateTime now = DateTime.UtcNow;
+        DateTime created = createdUtcTicks > 0 && createdUtcTicks <= now.Ticks
+            ? new DateTime(createdUtcTicks, DateTimeKind.Utc)
+            : now;
+        TimeSpan elapsed = now - created;
+        int totalDays = Mathf.Max(0, (int)elapsed.TotalDays);
+        int years = totalDays / 365;
+        int days = totalDays % 365;
+        int hours = elapsed.Hours;
+        int minutes = elapsed.Minutes;
+
+        if (years > 0) return $"{years} 年 {days} 天 {hours} 小時";
+        if (totalDays > 0) return $"{totalDays} 天 {hours} 小時";
+        if (elapsed.TotalHours >= 1) return $"{Mathf.Max(1, (int)elapsed.TotalHours)} 小時 {minutes} 分鐘";
+        if (elapsed.TotalMinutes >= 1) return $"{Mathf.Max(1, (int)elapsed.TotalMinutes)} 分鐘";
+        return "未滿 1 分鐘";
+    }
+
     /// <summary>從做題紀錄原始字串統計答對與已作答題數（相容舊存檔）。</summary>
     public static void CountFromHistoryString(string historyText, out int correctCount, out int answeredCount)
     {
@@ -403,7 +442,7 @@ public class questionHistory : MonoBehaviour, IJoyConBackHandler
     GameObject accuracyChartGO, accuracyEmptyGO;
     RectTransform listContent;
     ScrollRect scroll, detailExplanationScroll;
-    Text summaryText, emptyText, detailTitle, detailInfo, detailAnswer, detailHint, accuracyEmpty, accuracyTitle, accuracyUnit;
+    Text summaryText, activityText, emptyText, detailTitle, detailInfo, detailAnswer, detailHint, accuracyEmpty, accuracyTitle, accuracyUnit;
     Text detailFigureStatus;
     TextMeshProUGUI detailMissing, detailExplanationText;
     RawImage detailImage, detailFigure, detailZoomImage;
@@ -518,11 +557,13 @@ public class questionHistory : MonoBehaviour, IJoyConBackHandler
         int correctedCount = 0;
         for (int i = 0; i < list.Count; i++)
             if (list[i].IsCorrect && correctedFlags[i]) correctedCount++;
-        summaryText.text = list.Count == 0 ? "" :
+        string statsSummary = list.Count == 0 ? "" :
             $"共 {list.Count} 題　·　答對 {right}　·　答錯 {answered - right}" +
             (correctedCount > 0 ? $"　·　已訂正 {correctedCount}" : "") +
             (list.Count - answered > 0 ? $"　·　未作答 {list.Count - answered}" : "") +
             (answered > 0 ? $"　·　正確率 {Mathf.RoundToInt(right * 100f / answered)}%" : "");
+        summaryText.text = statsSummary;
+        activityText.text = $"活躍度（帳號建立至今）　{FormatAccountActiveTime(PlayerNickname.AccountCreatedUtcTicks)}";
         emptyText.gameObject.SetActive(list.Count == 0);
         RefreshAccuracyChart(list);
 
@@ -1027,6 +1068,8 @@ public class questionHistory : MonoBehaviour, IJoyConBackHandler
 
         summaryText = NewText(win, "", 26, TextAnchor.MiddleLeft, TextDim);
         Place(summaryText.rectTransform, 0f, 1f, 1f, 1f, 50f, -130f, -150f, -90f);
+        activityText = NewText(win, "", 23, TextAnchor.MiddleLeft, Accent);
+        Place(activityText.rectTransform, 0f, 1f, 1f, 1f, 50f, -170f, -205f, -150f);
 
         var close = NewButton(win, "X", new Color(0.55f, 0.15f, 0.15f, 1f), ClosePanel, 34);
         var crt = (RectTransform)close.transform;
@@ -1038,8 +1081,8 @@ public class questionHistory : MonoBehaviour, IJoyConBackHandler
         var chartCard = NewUI("AccuracyChartCard", win);
         chartCard.anchorMin = new Vector2(0f, 1f);
         chartCard.anchorMax = new Vector2(1f, 1f);
-        chartCard.offsetMin = new Vector2(40f, -385f);
-        chartCard.offsetMax = new Vector2(-40f, -165f);
+        chartCard.offsetMin = new Vector2(40f, -405f);
+        chartCard.offsetMax = new Vector2(-40f, -225f);
         chartCard.gameObject.AddComponent<Image>().color = new Color(0.12f, 0.075f, 0.045f, 0.9f);
         accuracyChart = NewUI("AccuracyChart", chartCard).gameObject.AddComponent<UIChart>();
         accuracyChart.font = retroPixelTypography.LoadTMPFont();
@@ -1061,7 +1104,7 @@ public class questionHistory : MonoBehaviour, IJoyConBackHandler
         // 可捲動的列表
         var sv = NewUI("Scroll", win);
         sv.anchorMin = new Vector2(0f, 0f); sv.anchorMax = new Vector2(1f, 1f);
-        sv.offsetMin = new Vector2(40f, 40f); sv.offsetMax = new Vector2(-40f, -405f);
+        sv.offsetMin = new Vector2(40f, 40f); sv.offsetMax = new Vector2(-40f, -470f);
         var svImg = sv.gameObject.AddComponent<Image>();
         svImg.color = new Color(0f, 0f, 0f, 0.15f);
         scroll = sv.gameObject.AddComponent<ScrollRect>();
@@ -1089,6 +1132,11 @@ public class questionHistory : MonoBehaviour, IJoyConBackHandler
         var fitter = listContent.gameObject.AddComponent<ContentSizeFitter>();
         fitter.verticalFit = ContentSizeFitter.FitMode.PreferredSize;
         scroll.content = listContent;
+
+        // Keep the statistics and chart above the scroll viewport in the canvas draw order.
+        summaryText.transform.SetAsLastSibling();
+        activityText.transform.SetAsLastSibling();
+        chartCard.transform.SetAsLastSibling();
 
         // 捲軸
         var sb = NewUI("Scrollbar", sv);

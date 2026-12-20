@@ -31,11 +31,31 @@ public sealed class GoogleAuthBuildProcessor : IPreprocessBuildWithReport, IPost
         };
     }
 
+    // 僅複製登入所需的欄位，避免把桌面版密鑰一併放入 APK 或網頁版。
+    internal static GoogleAuthConfig ForPlayer(BuildTarget platform, GoogleAuthConfig source)
+    {
+        switch (platform)
+        {
+            case BuildTarget.StandaloneWindows64:
+                return new GoogleAuthConfig
+                {
+                    desktopClientId = source.desktopClientId,
+                    desktopClientSecret = source.desktopClientSecret
+                };
+            case BuildTarget.Android:
+                return new GoogleAuthConfig { androidClientId = source.androidClientId, webClientId = source.webClientId };
+            case BuildTarget.WebGL:
+                return new GoogleAuthConfig { webClientId = source.webClientId };
+            default:
+                return source;
+        }
+    }
+
     public void OnPreprocessBuild(BuildReport report)
     {
         CleanupBundledAsset();
         GoogleAuthConfig.InvalidateCache();
-        GoogleAuthConfig config = GoogleAuthConfig.Load();
+        GoogleAuthConfig config = ForPlayer(report.summary.platform, GoogleAuthConfig.Load());
 
         string encrypted = GoogleAuthConfig.EncryptToText(config);
         string fullPath = Path.GetFullPath(Path.Combine(Application.dataPath, "..", GoogleAuthConfig.BundledAssetPath));

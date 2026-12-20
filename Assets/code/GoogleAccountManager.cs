@@ -96,6 +96,7 @@ public sealed class GoogleAccountManager : MonoBehaviour
         questionHistory.CorrectCountsSaveKey,
         questionHistory.TotalCorrectSaveKey,
         questionHistory.TotalAnsweredSaveKey,
+        PlayerNickname.AccountCreatedSaveKey,
         "backpack_monsters",
         petSystem.SaveKey,
         "question_subjects",
@@ -2372,6 +2373,7 @@ public sealed class GoogleAccountManager : MonoBehaviour
                 PlayerNickname.TrySave(d.nickname, out _);
             else if (!preserveActiveGameplayState)
                 PlayerNickname.Clear();
+            PlayerNickname.RestoreAccountCreatedUtcTicks(d.version >= 5 ? d.accountCreatedUtcTicks : 0, d.history);
 
             PlayerPrefs.Save();
             InfinitePracticeMode.ReloadFromPrefs();

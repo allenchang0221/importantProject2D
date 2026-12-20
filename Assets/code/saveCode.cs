@@ -27,7 +27,7 @@ public class saveCode : MonoBehaviour, IJoyConBackHandler
     [Serializable]
     public class SaveData
     {
-        public int version = 4;
+        public int version = 5;
         public string created;     // 產生代碼的時間
         public string nickname;    // 舊代碼無此欄位，還原時保留本機暱稱
         public string dex;         // 圖鑑：怪物名稱以 | 分隔
@@ -37,6 +37,7 @@ public class saveCode : MonoBehaviour, IJoyConBackHandler
         public int coins;          // 無限刷題金幣
         public int totalCorrect;   // 累計答對題數（排行榜與統計用）
         public int totalAnswered;  // 累計已作答題數
+        public long accountCreatedUtcTicks; // 遊戲帳號建立時間（UTC ticks）
         public string customQuestions; // 裝置匯入的自訂題庫 JSON
         public string subjectSelection; // 科目／自訂題庫篩選
         public string legacySubjectSelection;
@@ -60,6 +61,7 @@ public class saveCode : MonoBehaviour, IJoyConBackHandler
             coins = InfinitePracticeMode.Coins,
             totalCorrect = questionHistory.TotalCorrectCount,
             totalAnswered = questionHistory.TotalAnsweredCount,
+            accountCreatedUtcTicks = PlayerNickname.AccountCreatedUtcTicks,
             customQuestions = customQuestions,
             subjectSelection = PlayerPrefs.HasKey(KeySubjectSelection)
                 ? PlayerPrefs.GetString(KeySubjectSelection, "")
@@ -108,6 +110,7 @@ public class saveCode : MonoBehaviour, IJoyConBackHandler
         PlayerPrefs.SetString(KeyBackpack, d.backpack ?? "");
         PlayerPrefs.SetString(KeyPet, d.pet ?? "");
         if (!string.IsNullOrWhiteSpace(d.nickname)) PlayerNickname.TrySave(d.nickname, out _);
+        PlayerNickname.RestoreAccountCreatedUtcTicks(d.version >= 5 ? d.accountCreatedUtcTicks : 0, d.history);
         PlayerPrefs.Save();
         backpack.ReloadFromPrefs();
         questionHistory.ReloadFromPrefs();

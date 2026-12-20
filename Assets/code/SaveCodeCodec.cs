@@ -41,6 +41,7 @@ internal static class SaveCodeCodec
                     writer.Write(data.totalCorrect);
                     writer.Write(data.totalAnswered);
                 }
+                if (data.version >= 5) writer.Write(data.accountCreatedUtcTicks);
             }
 
             // 檢查複製途中漏字、改字或被截斷的情形，避免還原不完整的資料。
@@ -94,6 +95,7 @@ internal static class SaveCodeCodec
                 data.totalCorrect = reader.ReadInt32();
                 data.totalAnswered = reader.ReadInt32();
             }
+            if (data.version >= 5) data.accountCreatedUtcTicks = reader.ReadInt64();
             return stream.ReadByte() == -1 ? data : null;
         }
     }
