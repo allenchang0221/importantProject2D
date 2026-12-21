@@ -143,6 +143,9 @@ public sealed class LanBattleMode : MonoBehaviour, IJoyConBackHandler
         ((instance.lobbyPanel != null && instance.lobbyPanel.activeSelf) ||
          (instance.battlePanel != null && instance.battlePanel.activeSelf));
 
+    internal static bool IsBattleVisible => instance != null && instance.battlePanel != null &&
+        instance.battlePanel.activeInHierarchy;
+
     public bool IsJoyConBackAvailable => IsBlockingPlayer;
     public int JoyConBackPriority => canvasObject != null && canvasObject.GetComponent<Canvas>() != null
         ? canvasObject.GetComponent<Canvas>().sortingOrder : 0;

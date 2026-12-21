@@ -14,6 +14,7 @@ using UnityEngine.UI;
 public class backpack : MonoBehaviour, IJoyConBackHandler
 {
     const string SaveKey = "backpack_monsters";
+    internal const string PendingStampsKey = "backpack_pending_stamps";
 
     // 這些場景不顯示背包按鈕
     static readonly string[] hiddenScenes = { "start", "question", "showIsTrue" };
@@ -39,17 +40,25 @@ public class backpack : MonoBehaviour, IJoyConBackHandler
     /// <summary>重新從 PlayerPrefs 讀取（還原存檔代碼後呼叫）</summary>
     public static void ReloadFromPrefs() { items = null; }
 
-    public static void Add(string spriteName)
+    /// <summary>每次捕獲都放進背包，只有首次登錄圖鑑才回傳 true 並安排返家蓋章。</summary>
+    public static bool Add(string spriteName)
     {
-        if (string.IsNullOrEmpty(spriteName)) return;
+        if (string.IsNullOrEmpty(spriteName)) return false;
+        bool firstCapture = monsterBook.RegisterCapture(spriteName);
+        if (firstCapture)
+        {
+            string pending = PlayerPrefs.GetString(PendingStampsKey, "");
+            PlayerPrefs.SetString(PendingStampsKey, pending.Length == 0 ? spriteName : pending + "|" + spriteName);
+        }
         Items.Add(spriteName);
         Save();
-        monsterBook.Register(spriteName);   // 同時登記到圖鑑
+        return firstCapture;
     }
 
     public static void Clear()
     {
         Items.Clear();
+        PlayerPrefs.DeleteKey(PendingStampsKey);
         Save();
     }
 
@@ -136,14 +145,20 @@ public class backpack : MonoBehaviour, IJoyConBackHandler
         SceneManager.sceneLoaded -= OnSceneLoaded;
     }
 
-    // 先完成存檔，再由圖鑑依照原本的背包順序播放蓋章。
+    // 返家時照常清空背包，依捕獲順序只播放本趟首次登錄的怪獸。
     public static string[] DepositInBook()
     {
-        string[] deposited = Items.ToArray();
-        if (deposited.Length == 0) return deposited;
-        foreach (var n in deposited) monsterBook.Register(n);
+        if (Items.Count == 0) return Array.Empty<string>();
+        var pending = new HashSet<string>(PlayerPrefs.GetString(PendingStampsKey, "")
+            .Split(new[] { '|' }, StringSplitOptions.RemoveEmptyEntries));
+        var stamps = new List<string>();
+        foreach (string name in Items)
+        {
+            // IsCaught 同時補齊舊存檔的圖鑑。Remove 確保同一種只蓋一次。
+            if (monsterBook.IsCaught(name) && pending.Remove(name)) stamps.Add(name);
+        }
         Clear();
-        return deposited;
+        return stamps.ToArray();
     }
 
     void OnSceneLoaded(Scene scene, LoadSceneMode mode)

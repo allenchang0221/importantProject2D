@@ -108,6 +108,7 @@ public class saveCode : MonoBehaviour, IJoyConBackHandler
         PlayerPrefs.SetInt(questionHistory.TotalCorrectSaveKey, restoredCorrect);
         PlayerPrefs.SetInt(questionHistory.TotalAnsweredSaveKey, restoredAnswered);
         PlayerPrefs.SetString(KeyBackpack, d.backpack ?? "");
+        PlayerPrefs.DeleteKey(backpack.PendingStampsKey);
         PlayerPrefs.SetString(KeyPet, d.pet ?? "");
         if (!string.IsNullOrWhiteSpace(d.nickname)) PlayerNickname.TrySave(d.nickname, out _);
         PlayerNickname.RestoreAccountCreatedUtcTicks(d.version >= 5 ? d.accountCreatedUtcTicks : 0, d.history);

@@ -100,8 +100,7 @@ public class showIsTrue : MonoBehaviour, IJoyConBackHandler
         if (monster != null && ReturnHomeIfFull()) return;
         if (isCorrect && monster != null)
         {
-            bool isNew = !monsterBook.IsCaught(monster);
-            backpack.Add(monster);
+            bool isNew = backpack.Add(monster);
             if (ReturnHomeIfFull()) return;
             capturePopup.Show(monster, isNew);
         }

@@ -98,6 +98,7 @@ public sealed class GoogleAccountManager : MonoBehaviour
         questionHistory.TotalAnsweredSaveKey,
         PlayerNickname.AccountCreatedSaveKey,
         "backpack_monsters",
+        backpack.PendingStampsKey,
         petSystem.SaveKey,
         "question_subjects",
         "question_subject",
@@ -2345,6 +2346,7 @@ public sealed class GoogleAccountManager : MonoBehaviour
             {
                 InfinitePracticeMode.ClearOutdoorHunt();
                 createMonster.monstersPos.Clear();
+                PlayerPrefs.DeleteKey(backpack.PendingStampsKey);
             }
 
             string incomingCustomJson = d.customQuestions ?? "";

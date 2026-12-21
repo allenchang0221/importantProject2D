@@ -461,6 +461,9 @@ public class questionHistory : MonoBehaviour, IJoyConBackHandler
     readonly List<GameObject> rows = new List<GameObject>();
     readonly List<GameObject> detailExplanationBlocks = new List<GameObject>();
 
+    internal static bool IsDetailVisible => instance != null && instance.detailGO != null &&
+        instance.detailGO.activeInHierarchy;
+
     public bool IsJoyConBackAvailable => canvasGO != null && canvasGO.activeInHierarchy &&
         ((panelGO != null && panelGO.activeSelf) || (detailGO != null && detailGO.activeSelf) || (detailZoomGO != null && detailZoomGO.activeSelf));
     public int JoyConBackPriority => canvasGO != null && canvasGO.GetComponent<Canvas>() != null ? canvasGO.GetComponent<Canvas>().sortingOrder : 0;

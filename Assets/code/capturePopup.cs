@@ -126,7 +126,7 @@ public class capturePopup : MonoBehaviour, IJoyConBackHandler
         Place(name.rectTransform, 0f, 1f, 0f, 0f, 20f, -20f, 150f, 230f);
 
         var sub = NewText(bg, font,
-            (isNew ? "<color=#" + ColorUtility.ToHtmlStringRGB(tierColor) + ">✦ 新怪物！已登錄到圖鑑</color>\n" : "") +
+            (isNew ? "<color=#" + ColorUtility.ToHtmlStringRGB(tierColor) + ">✦ 首次捕獲！</color>\n" : "") +
             "已放進背包", 28, TextAnchor.MiddleCenter, TextDim);
         Place(sub.rectTransform, 0f, 1f, 0f, 0f, 20f, -20f, 60f, 150f);
 

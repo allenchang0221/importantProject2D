@@ -33,17 +33,24 @@ public class monsterBook : MonoBehaviour, IJoyConBackHandler
                 // 第一次使用圖鑑時，把背包裡已經有的怪獸補登記進來
                 int before = caught.Count;
                 foreach (var n in backpack.Items) caught.Add(n);
-                if (caught.Count != before) Save();
+                if (caught.Count != before)
+                {
+                    StoreCaught();
+                    PlayerPrefs.Save();
+                    GoogleAccountManager.NotifyLocalDataChanged();
+                }
             }
             return caught;
         }
     }
 
-    /// <summary>登記捕獲（backpack.Add 會呼叫）</summary>
-    public static void Register(string spriteName)
+    // 必須先於背包新增，避免載入舊存檔時的補登記把本次首捕算成舊紀錄。
+    // 由 backpack.Add 一併保存圖鑑、待蓋章名單和背包，再通知雲端。
+    internal static bool RegisterCapture(string spriteName)
     {
-        if (string.IsNullOrEmpty(spriteName)) return;
-        if (Caught.Add(spriteName)) Save();
+        if (string.IsNullOrEmpty(spriteName) || !Caught.Add(spriteName)) return false;
+        StoreCaught();
+        return true;
     }
 
     /// <summary>重新從 PlayerPrefs 讀取（還原存檔代碼後呼叫）</summary>
@@ -51,12 +58,7 @@ public class monsterBook : MonoBehaviour, IJoyConBackHandler
 
     public static bool IsCaught(string spriteName) => Caught.Contains(spriteName);
 
-    static void Save()
-    {
-        PlayerPrefs.SetString(SaveKey, string.Join("|", caught));
-        PlayerPrefs.Save();
-        GoogleAccountManager.NotifyLocalDataChanged();
-    }
+    static void StoreCaught() => PlayerPrefs.SetString(SaveKey, string.Join("|", caught));
 
     // ───────────── 自動建立 ─────────────
     static monsterBook instance;
