@@ -3163,8 +3163,6 @@ MonoBehaviour:
   chartHeight: 460
   continueButton: {fileID: 965411476}
   nextScene: outDoor
-  MaxBackpackItems: 6
-  homeScene: home
 --- !u!114 &1723652362
 MonoBehaviour:
   m_ObjectHideFlags: 0

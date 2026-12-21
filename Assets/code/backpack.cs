@@ -23,6 +23,10 @@ public class backpack : MonoBehaviour, IJoyConBackHandler
     public static string pendingMonster = null;
 
     // ───────────── 資料 ─────────────
+    // 容量依捕獲總數計算，同種怪獸在畫面上合併成一格仍各算一隻。
+    public const int Capacity = 6;
+    public static bool IsFull => Items.Count >= Capacity;
+
     static List<string> items;
     public static List<string> Items
     {
@@ -158,6 +162,8 @@ public class backpack : MonoBehaviour, IJoyConBackHandler
             if (monsterBook.IsCaught(name) && pending.Remove(name)) stamps.Add(name);
         }
         Clear();
+        // 晚到的同步可能在玩家查看背包時才觸發入冊，關掉仍顯示舊怪獸的預覽。
+        if (instance != null && instance.panelGO.activeSelf) instance.ClosePanel();
         return stamps.ToArray();
     }
 

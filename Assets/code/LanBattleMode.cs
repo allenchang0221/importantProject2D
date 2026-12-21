@@ -89,7 +89,9 @@ public sealed class LanBattleMode : MonoBehaviour, IJoyConBackHandler
     Text submitAnswerLabel;
     Image[] answerButtonBackgrounds;
     RawImage questionImage;
+    ScrollRect questionScroll;
     TMPro.TextMeshProUGUI questionBody;
+    RectTransform questionFigureArea;
     RawImage questionFigure;
     Text[] answerOptionLetters;
     Text[] answerOptionLabels;
@@ -772,20 +774,33 @@ public sealed class LanBattleMode : MonoBehaviour, IJoyConBackHandler
         questionZoomButton.targetGraphic = imageBackground;
         questionZoomButton.transition = Selectable.Transition.None;
         questionZoomButton.onClick.AddListener(OpenQuestionZoom);
-        questionBody = NewRect("QuestionText", imageArea).gameObject.AddComponent<TMPro.TextMeshProUGUI>();
+        RectTransform content = NewRect("TextQuestion", imageArea);
+        content.anchorMin = new Vector2(0.06f, 0.05f);
+        content.anchorMax = new Vector2(0.94f, 0.95f);
+        content.offsetMin = content.offsetMax = Vector2.zero;
+
+        RectTransform viewport = NewRect("QuestionTextArea", content);
+        Stretch(viewport);
+        viewport.gameObject.AddComponent<RectMask2D>();
+        questionScroll = viewport.gameObject.AddComponent<ScrollRect>();
+        questionScroll.viewport = viewport;
+        questionScroll.horizontal = false;
+        questionScroll.movementType = ScrollRect.MovementType.Clamped;
+        questionScroll.scrollSensitivity = 36f;
+        questionBody = NewRect("QuestionText", viewport).gameObject.AddComponent<TMPro.TextMeshProUGUI>();
+        questionScroll.content = questionBody.rectTransform;
+        questionBody.rectTransform.pivot = new Vector2(0.5f, 1f);
+        questionBody.font = retroPixelTypography.LoadTMPFont();
         questionBody.color = new Color32(48, 32, 23, 255);
         questionBody.alignment = TMPro.TextAlignmentOptions.TopLeft;
-        questionBody.enableAutoSizing = true;
         questionBody.fontSizeMin = 22f;
         questionBody.fontSizeMax = 34f;
         questionBody.enableWordWrapping = true;
-        questionBody.raycastTarget = false;
+        questionBody.raycastTarget = true;
 
-        RectTransform figureRect = NewRect("QuestionFigure", imageArea);
-        figureRect.anchorMin = new Vector2(0.05f, 0.04f);
-        figureRect.anchorMax = new Vector2(0.95f, 0.47f);
-        figureRect.offsetMin = figureRect.offsetMax = Vector2.zero;
-        questionFigure = figureRect.gameObject.AddComponent<RawImage>();
+        questionFigureArea = NewRect("QuestionFigureArea", content);
+        Stretch(questionFigureArea);
+        questionFigure = NewRect("QuestionFigure", questionFigureArea).gameObject.AddComponent<RawImage>();
         questionFigure.raycastTarget = false;
         questionFigure.gameObject.SetActive(false);
 
@@ -909,11 +924,11 @@ public sealed class LanBattleMode : MonoBehaviour, IJoyConBackHandler
         answerOptionLabels[index].rectTransform.offsetMin = new Vector2(132f, 8f);
         answerOptionLabels[index].rectTransform.offsetMax = new Vector2(-22f, -8f);
 
-        RectTransform imageRect = NewRect("OptionImage", rect);
-        imageRect.anchorMin = Vector2.zero;
-        imageRect.anchorMax = Vector2.one;
-        imageRect.offsetMin = new Vector2(132f, 10f);
-        imageRect.offsetMax = new Vector2(-22f, -10f);
+        RectTransform imageArea = NewRect("OptionImageArea", rect);
+        Stretch(imageArea);
+        imageArea.offsetMin = new Vector2(132f, 10f);
+        imageArea.offsetMax = new Vector2(-22f, -10f);
+        RectTransform imageRect = NewRect("OptionImage", imageArea);
         answerOptionImages[index] = imageRect.gameObject.AddComponent<RawImage>();
         answerOptionImages[index].raycastTarget = true;
         answerOptionImages[index].gameObject.SetActive(false);
@@ -1490,14 +1505,8 @@ public sealed class LanBattleMode : MonoBehaviour, IJoyConBackHandler
     void ShowTextQuestion(QuestionBank.Question data)
     {
         Texture2D figure = images.Resolve(LanQuizImages.Figure(data.figure, data.figureUrl)) ?? QuestionBank.LoadFigure(data);
-        bool hasMainFigure = figure != null;
-        questionBody.text = data.stem ?? "";
-        questionBody.gameObject.SetActive(true);
-        RectTransform body = questionBody.rectTransform;
-        body.anchorMin = hasMainFigure ? new Vector2(0.06f, 0.49f) : new Vector2(0.06f, 0.05f);
-        body.anchorMax = new Vector2(0.94f, 0.95f);
-        body.offsetMin = body.offsetMax = Vector2.zero;
-        if (hasMainFigure) ShowFigure(questionFigure, figure);
+        LayoutQuestionText(data.stem, figure != null);
+        if (figure != null) ShowFigure(questionFigure, figure);
 
         for (int i = 0; i < answerOptionLabels.Length; i++)
         {
@@ -1511,6 +1520,36 @@ public sealed class LanBattleMode : MonoBehaviour, IJoyConBackHandler
         }
     }
 
+    void LayoutQuestionText(string stem, bool hasFigure)
+    {
+        questionScroll.StopMovement();
+        RectTransform viewport = questionScroll.viewport;
+        Stretch(viewport);
+        Stretch(questionBody.rectTransform);
+        questionBody.gameObject.SetActive(true);
+        questionBody.enableAutoSizing = true;
+        questionBody.text = stem ?? "";
+
+        if (hasFigure)
+        {
+            const float gap = 20f;
+            float height = viewport.rect.height;
+            float textHeight = Mathf.Min(Mathf.Ceil(questionBody.preferredHeight) + 4f, height * 0.6f);
+            viewport.offsetMin = new Vector2(0f, height - textHeight);
+            questionFigureArea.offsetMax = new Vector2(0f, -textHeight - gap);
+        }
+
+        questionBody.ForceMeshUpdate();
+        questionScroll.enabled = questionBody.isTextOverflowing;
+        if (questionScroll.enabled)
+        {
+            questionBody.enableAutoSizing = false;
+            questionBody.fontSize = questionBody.fontSizeMin;
+            float contentHeight = Mathf.Ceil(questionBody.preferredHeight) + 4f;
+            questionBody.rectTransform.SetSizeWithCurrentAnchors(RectTransform.Axis.Vertical, contentHeight);
+        }
+    }
+
     void ShowFigure(RawImage image, Texture2D texture)
     {
         image.texture = texture;
@@ -1521,15 +1560,7 @@ public sealed class LanBattleMode : MonoBehaviour, IJoyConBackHandler
             int index = System.Array.IndexOf(answerOptionImages, image);
             if (index >= 0) answerOptionZoomButtons[index].interactable = texture != null;
         }
-        StartCoroutine(FitImageAfterLayout(image, texture, 1.5f));
-    }
-
-    System.Collections.IEnumerator FitImageAfterLayout(RawImage image, Texture2D texture, float maxUpscale)
-    {
-        yield return null;
-        if (image == null || texture == null || !image.gameObject.activeInHierarchy) yield break;
-        Canvas.ForceUpdateCanvases();
-        UIFit.FitRawImage(image, texture, maxUpscale);
+        UIFit.FitRawImage(image, texture, 1.5f);
     }
 
     void SelectAnswer(char answer)

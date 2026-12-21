@@ -25,6 +25,7 @@ public sealed class InfinitePracticeMode : MonoBehaviour, IJoyConBackHandler
     static InfinitePracticeMode instance;
     static bool active;
     static bool outdoorHuntSubmitted;
+    static bool returningWithFullBackpack;
     static Vector2 practiceReturnPosition;
     static bool hasPracticeReturnPosition;
     static Vector2 classroomStatuePosition = ClassroomStatueFallbackPosition;
@@ -117,8 +118,13 @@ public sealed class InfinitePracticeMode : MonoBehaviour, IJoyConBackHandler
 
     void Update()
     {
+        string sceneName = SceneManager.GetActiveScene().name;
+        // 同步或讀檔可能在場景載入後才讓背包滿載。已送出的答案先交給結果頁結算。
+        if ((sceneName == OutdoorScene || sceneName == ResultScene ||
+             (sceneName == QuestionScene && !outdoorHuntSubmitted)) && ReturnHomeIfBackpackFull()) return;
+
         // 等圖鑑蓋章結束後再顯示返家提示，避免被圖鑑遮住。
-        if (returningForInsufficientFunds && SceneManager.GetActiveScene().name == HomeScene && !monsterBook.IsStamping)
+        if (returningForInsufficientFunds && sceneName == HomeScene && !monsterBook.IsStamping)
         {
             returningForInsufficientFunds = false;
             ShowFundsToast();
@@ -130,16 +136,17 @@ public sealed class InfinitePracticeMode : MonoBehaviour, IJoyConBackHandler
             if (remaining <= 0f) fundsToast.gameObject.SetActive(false);
         }
 
-        if (active && SceneManager.GetActiveScene().name == QuestionScene &&
+        if (active && sceneName == QuestionScene &&
             (GameInput.GetKeyDown(KeyCode.Escape) || GameInput.GetKeyDown(KeyCode.JoystickButton7)))
             ExitToHome();
 
-        if (SceneManager.GetActiveScene().name == HomeScene)
+        if (sceneName == HomeScene)
             UpdateStatueInteraction();
     }
 
     void OnSceneLoaded(Scene scene, LoadSceneMode mode)
     {
+        returningWithFullBackpack = false;
         // Start 的登入與授權完成後，由 startScreen.StartGame 接續狩獵。
         if (scene.name != "start" && HasPendingOutdoorHunt && !outdoorHuntSubmitted)
         {
@@ -214,6 +221,7 @@ public sealed class InfinitePracticeMode : MonoBehaviour, IJoyConBackHandler
         if (!HasPendingOutdoorHunt) return false;
         outdoorHuntSubmitted = false;
         active = false;
+        if (ReturnHomeIfBackpackFull()) return true;
         backpack.pendingMonster = PlayerPrefs.GetString(OutdoorHuntMonsterKey, "");
         showImage.forceQuestion = PlayerPrefs.GetString(OutdoorHuntQuestionKey, "");
         playerControl.playerPos = new Vector2(
@@ -240,6 +248,19 @@ public sealed class InfinitePracticeMode : MonoBehaviour, IJoyConBackHandler
         PlayerPrefs.DeleteKey(OutdoorHuntXKey);
         PlayerPrefs.DeleteKey(OutdoorHuntYKey);
         PlayerPrefs.Save();
+    }
+
+    internal static bool ReturnHomeIfBackpackFull()
+    {
+        // LoadScene 到下一幀才完成，避免同一幀的按鈕與更新重複要求切場景。
+        if (returningWithFullBackpack) return true;
+        if (active || !backpack.IsFull) return false;
+
+        ClearOutdoorHunt();
+        hasPracticeReturnPosition = false;
+        returningWithFullBackpack = true;
+        ExitToHome();
+        return true;
     }
 
     public static void ExitToHome()

@@ -330,11 +330,11 @@ public static class CloudSaveMerger
         List<string> cloudList = SplitPipeList(cloudRaw);
         List<string> localList = SplitPipeList(localRaw);
 
-        if (cloudList.Count == 0) return string.Join("|", localList);
-        if (localList.Count == 0) return string.Join("|", cloudList);
-
         if (!hasBase)
         {
+            if (cloudList.Count == 0) return string.Join("|", localList);
+            if (localList.Count == 0) return string.Join("|", cloudList);
+
             // 無共同基準時，取每種怪獸數量的最大值，避免把兩邊原有怪獸重複疊加。
             Dictionary<string, int> cloudCounts = CountItems(cloudList);
             Dictionary<string, int> localCounts = CountItems(localList);
@@ -348,32 +348,16 @@ public static class CloudSaveMerger
             return string.Join("|", merged);
         }
 
+        // 捕獲只會往尾端新增，返家則整包清空。任一端已入冊，就不再放回共同的舊背包。
         List<string> baseList = SplitPipeList(baseRaw);
-        Dictionary<string, int> baseCounts = CountItems(baseList);
-        Dictionary<string, int> localCountsWithBase = CountItems(localList);
+        bool cloudKeptBase = cloudList.Take(baseList.Count).SequenceEqual(baseList);
+        bool localKeptBase = localList.Take(baseList.Count).SequenceEqual(baseList);
 
-        // 保留雲端完整清單，再補上本機相對於 base 新捕獲的怪獸。
-        var result = new List<string>(cloudList);
-        var localAddedRemaining = new Dictionary<string, int>(StringComparer.Ordinal);
-        foreach (KeyValuePair<string, int> kv in localCountsWithBase)
-        {
-            baseCounts.TryGetValue(kv.Key, out int bCount);
-            int added = kv.Value - bCount;
-            if (added > 0) localAddedRemaining[kv.Key] = added;
-        }
-
-        // 依照 local 尾端順序擷取新增的怪獸，再維持原本捕獲順序附加。
-        var appended = new List<string>();
-        for (int i = localList.Count - 1; i >= 0 && localAddedRemaining.Count > 0; i--)
-        {
-            string item = localList[i];
-            if (!localAddedRemaining.TryGetValue(item, out int rem) || rem <= 0) continue;
-            appended.Add(item);
-            if (rem == 1) localAddedRemaining.Remove(item);
-            else localAddedRemaining[item] = rem - 1;
-        }
-        for (int i = appended.Count - 1; i >= 0; i--)
-            result.Add(appended[i]);
+        var result = new List<string>();
+        if (cloudKeptBase && localKeptBase) result.AddRange(baseList);
+        // 保留兩端後來各自捕獲的怪獸，包含同種及清空後重新捕獲的怪獸。
+        result.AddRange(cloudList.Skip(cloudKeptBase ? baseList.Count : 0));
+        result.AddRange(localList.Skip(localKeptBase ? baseList.Count : 0));
 
         return string.Join("|", result);
     }

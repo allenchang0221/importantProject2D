@@ -127,14 +127,12 @@ public class monsterBook : MonoBehaviour, IJoyConBackHandler
 
         BuildUI();
         SceneManager.sceneLoaded += OnSceneLoaded;
-        SceneManager.sceneLoaded += OnReturnHome;
         OnSceneLoaded(SceneManager.GetActiveScene(), LoadSceneMode.Single);
     }
 
     void OnDestroy()
     {
         SceneManager.sceneLoaded -= OnSceneLoaded;
-        SceneManager.sceneLoaded -= OnReturnHome;
     }
 
     void OnSceneLoaded(Scene scene, LoadSceneMode mode)
@@ -142,12 +140,17 @@ public class monsterBook : MonoBehaviour, IJoyConBackHandler
         ClosePanel();
         bool visible = visibleScenes.Contains(scene.name);
         canvasGO.SetActive(visible);
-        if (visible) GameInput.EnsureEventSystem();
+        if (!visible) return;
+        GameInput.EnsureEventSystem();
+        DepositBackpack();
     }
 
     void Update()
     {
-        if (!canvasGO.activeSelf || !panelGO.activeSelf) return;
+        if (!canvasGO.activeSelf) return;
+        // 同步可能在抵達 home 之後才送來滿載的背包。
+        if (backpack.IsFull) DepositBackpack();
+        if (!panelGO.activeSelf) return;
         if (IsStamping)
         {
             if (studyGuard.IsBlocked || Time.frameCount == stampStartFrame) return;
@@ -193,15 +196,16 @@ public class monsterBook : MonoBehaviour, IJoyConBackHandler
         if (openButtonGO != null) openButtonGO.SetActive(true);
     }
 
-    void OnReturnHome(Scene scene, LoadSceneMode mode)
+    void DepositBackpack()
     {
-        if (scene.name != "home") return;
+        // 若正在蓋章，直接接在後面，避免從第一隻重播。
+        bool wasStamping = stampEntries.Count > 0;
         foreach (string name in backpack.DepositInBook())
         {
             int index = allMonsters.FindIndex(sprite => sprite.name == name);
             if (index >= 0) stampEntries.Add(index);
         }
-        if (stampEntries.Count == 0) return;
+        if (wasStamping || stampEntries.Count == 0) return;
 
         stampIndex = 0;
         OpenSpread(stampEntries[0] / PerSpread);

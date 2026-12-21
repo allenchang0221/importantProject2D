@@ -46,9 +46,6 @@ public class showIsTrue : MonoBehaviour, IJoyConBackHandler
     [Header("繼續")]
     public Button continueButton;
     public string nextScene = "outDoor";
-    [Tooltip("背包達到這個數量時立即回家")]
-    public int MaxBackpackItems = 6;
-    public string homeScene = "home";
 
     showImage.PracticeQuestion question;
     bool leaving;
@@ -97,13 +94,14 @@ public class showIsTrue : MonoBehaviour, IJoyConBackHandler
         // 答對：把剛才挑戰的怪獸放進背包
         string monster = backpack.pendingMonster;
         backpack.pendingMonster = null;
-        if (monster != null && ReturnHomeIfFull()) return;
-        if (isCorrect && monster != null)
+        bool captured = isCorrect && !string.IsNullOrEmpty(monster);
+        bool isNew = captured && backpack.Add(monster);
+        if (InfinitePracticeMode.ReturnHomeIfBackpackFull())
         {
-            bool isNew = backpack.Add(monster);
-            if (ReturnHomeIfFull()) return;
-            capturePopup.Show(monster, isNew);
+            leaving = true;
+            return;
         }
+        if (captured) capturePopup.Show(monster, isNew);
 
         if (text != null)
         {
@@ -527,6 +525,7 @@ public class showIsTrue : MonoBehaviour, IJoyConBackHandler
     {
         if (leaving) return;
         leaving = true;
+        if (InfinitePracticeMode.ReturnHomeIfBackpackFull()) return;
 
         if (!InfinitePracticeMode.IsActive && InfinitePracticeMode.Coins < InfinitePracticeMode.MinimumCoinsToCaptureMonster)
         {
@@ -540,15 +539,6 @@ public class showIsTrue : MonoBehaviour, IJoyConBackHandler
             return;
         }
 
-        if (!ReturnHomeIfFull()) SceneManager.LoadScene(nextScene);
-    }
-
-    bool ReturnHomeIfFull()
-    {
-        if (backpack.Items.Count < MaxBackpackItems) return false;
-        leaving = true;
-        playerControl.playerPos = new Vector2(0, 23);
-        SceneManager.LoadScene(homeScene);
-        return true;
+        SceneManager.LoadScene(nextScene);
     }
 }
